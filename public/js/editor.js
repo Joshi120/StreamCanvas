@@ -278,6 +278,22 @@
     let html = `<div class="stage-outline" style="left:${px}px;top:${py}px;width:${stageW() * z}px;height:${stageH() * z}px">` +
       `<span class="stage-label">${stageW()} × ${stageH()} · stream</span></div>`;
 
+    // Every group gets a permanent dashed outline and a name tag, so grouped items are easy to spot.
+    const selGroup = selectedGroup();
+    const hovGroup = S.hover && byId(S.hover) ? byId(S.hover).groupId : null;
+    for (const g of S.scene.groups || []) {
+      if (selGroup && selGroup.id === g.id) continue;
+      const members = groupMembers(g.id);
+      if (!members.length) continue;
+      const b = bounds(members), pad = 6;
+      const gx = b.l * z + px - pad, gy = b.t * z + py - pad, gw = (b.r - b.l) * z + pad * 2, gh = (b.b - b.t) * z + pad * 2;
+      const hot = hovGroup === g.id || S.enteredGroup === g.id;
+      html += `<div class="group-outline ${hot ? 'hot' : ''} ${S.enteredGroup === g.id ? 'entered' : ''}" style="left:${gx}px;top:${gy}px;width:${gw}px;height:${gh}px"></div>`;
+      if (gw > 40) {
+        html += `<div class="group-tag ${hot ? 'hot' : ''}" data-group="${esc(g.id)}" style="left:${gx}px;top:${gy}px;max-width:${Math.max(120, gw)}px"
+          title="${S.enteredGroup === g.id ? 'Editing inside this group. ' : ''}Click to select the whole group, drag to move it">${icon('group', 11)}<span>${esc(g.name)}</span><em>${members.length}</em></div>`;
+      }
+    }
     const hov = S.hover && !S.drag && !S.sel.includes(S.hover) && byId(S.hover);
     if (hov && hov.visible) {
       if (hov.groupId && hov.groupId !== S.enteredGroup) {
@@ -616,6 +632,16 @@
   // Act on pointerdown: the overlay is redrawn on hover, which could swallow a click.
   ui.addEventListener('pointerdown', (e) => {
     if (e.button === 0 && zonePointerDown(e)) return;
+    const tag = e.button === 0 && e.target.closest('.group-tag');
+    if (tag) {
+      e.stopPropagation();
+      e.preventDefault();
+      hideMenus();
+      S.enteredGroup = null;
+      setSel(groupMembers(tag.dataset.group).map((i) => i.id));
+      startMove(toWorld(e.clientX, e.clientY), e);
+      return;
+    }
     if (!e.target.closest('.seltools')) return;
     e.stopPropagation();
     e.preventDefault();

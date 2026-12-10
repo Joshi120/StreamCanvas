@@ -79,7 +79,7 @@ The whole middle of the page is the canvas. The purple frame is your stream: any
 | Hidden items | Disappear from the stream but stay on the canvas as faint ghosts, so you can click them and show them again |
 | Locked items | Can't be moved. Clicks go through to whatever is underneath; click a spot where only the locked item is to select and unlock it |
 | Properties | A floating panel appears top-right for the selection. Drag its header to move it, or collapse it |
-| Groups | Select items and press **Ctrl+G**. Click any member to select the whole group, then move, scale or rotate it as one. Double-click a member to edit it on its own. **Ctrl+Shift+G** ungroups |
+| Groups | Every group has a dashed purple outline and a name tag on the canvas (editor only); click or drag the tag to select or move the whole group. Select items and press **Ctrl+G**. Click any member to select the whole group, then move, scale or rotate it as one. Double-click a member to edit it on its own. **Ctrl+Shift+G** ungroups |
 | Copy & paste | **Ctrl+C / Ctrl+X / Ctrl+V** for items and whole groups, also between editor tabs. Right-click → **Paste here** puts it where you clicked. **Ctrl+D** duplicates. Ctrl+V also pastes images copied from other apps |
 | Stream preview | **Preview** button toggles it (**H**); the arrow next to it picks the source: Twitch player, screen/window capture, or a camera such as OBS Virtual Camera |
 

@@ -534,3 +534,21 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
   content: "you"; position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); font-size: 8.5px; font-weight: 700;
   text-transform: uppercase; letter-spacing: .4px; padding: 0 4px; border-radius: 4px; background: var(--c); color: #0b0b10;
 }
+
+/* ---------- groups: always visible on the canvas (editor only) */
+.group-outline {
+  position: absolute; pointer-events: none; border-radius: 8px;
+  border: 2px dashed rgba(169,112,255,.8); background: rgba(169,112,255,.07);
+  box-shadow: 0 0 0 1px rgba(10,10,14,.6), inset 0 0 0 1px rgba(10,10,14,.35); /* stays readable on light images too */
+}
+.group-outline.hot { border-color: #c9a6ff; background: rgba(169,112,255,.12); }
+.group-outline.entered { border-style: solid; }
+.group-tag {
+  position: absolute; transform: translateY(calc(-100% + 1px)); display: flex; align-items: center; gap: 4px;
+  padding: 2px 8px 2px 6px; border-radius: 6px 6px 0 0; background: var(--accent); color: #fff; box-shadow: 0 -1px 6px rgba(0,0,0,.35);
+  font-size: 10.5px; font-weight: 700; white-space: nowrap; pointer-events: auto; cursor: grab;
+}
+.group-tag span { overflow: hidden; text-overflow: ellipsis; }
+.group-tag em { font-style: normal; font-weight: 600; font-size: 9.5px; padding: 0 4px; border-radius: 4px; background: rgba(0,0,0,.25); }
+.group-tag.hot, .group-tag:hover { background: var(--accent-2); }
+.group-tag .ico { width: 11px; height: 11px; }
