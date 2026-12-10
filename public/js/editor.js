@@ -1,0 +1,1803 @@
+/* StreamCanvas editor: infinite canvas with a 1:1 stream stage. */
+(() => {
+  'use strict';
+
+  // ------------------------------------------------------------------ helpers
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const rid = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const CLIENT_ID = rid();
+  const MIN_ZOOM = 0.0005, MAX_ZOOM = 64;
+  const CLIP_MARK = 'streamcanvas:items';
+  const VIDEO_EXT = /\.(mp4|m4v|webm|mov|ogv)(\?|#|$)/i;
+  const FONTS = ['Segoe UI', 'Arial', 'Arial Black', 'Impact', 'Verdana', 'Georgia', 'Consolas', 'Comic Sans MS', 'Bahnschrift',
+    'Montserrat', 'Poppins', 'Inter', 'Roboto', 'Oswald', 'Anton', 'Bebas Neue', 'Bangers', 'Luckiest Guy', 'Permanent Marker',
+    'Press Start 2P', 'Orbitron', 'Rubik', 'Lilita One', 'Fredoka', 'Russo One', 'Righteous', 'Pacifico', 'Silkscreen'];
+
+  const viewport = $('#viewport'), world = $('#world'), stageEl = $('#stage'), previewEl = $('#preview');
+  const itemsEl = $('#items'), ui = $('#ui'), gridEl = $('#grid');
+
+  const S = {
+    me: null, scene: null, sel: [], zoom: 1, panX: 0, panY: 0,
+    history: [], future: [], drag: null, hover: null, space: false,
+    capture: null, keepAspect: true, propBefore: null,
+    enteredGroup: null, // group whose members can be clicked one by one (double-click to enter)
+    audio: localStorage.getItem('sc-editor-audio') === '1',
+  };
+  let renderer;
+
+  const byId = (id) => S.scene.items.find((i) => i.id === id);
+  const selItems = () => S.sel.map(byId).filter(Boolean);
+  const stageW = () => S.scene.stage.width;
+  const stageH = () => S.scene.stage.height;
+  const groupById = (gid) => (S.scene.groups || []).find((g) => g.id === gid);
+  const groupMembers = (gid) => S.scene.items.filter((i) => i.groupId === gid);
+
+  // Clicking one member of a group selects the whole group (unless you double-clicked into it).
+  function expandGroups(ids) {
+    const out = new Set(ids);
+    for (const id of ids) {
+      const it = byId(id);
+      if (it && it.groupId && it.groupId !== S.enteredGroup) for (const m of groupMembers(it.groupId)) out.add(m.id);
+    }
+    return [...out];
+  }
+  // The group whose members are exactly the current selection, if any.
+  function selectedGroup() {
+    const sel = selItems();
+    if (!sel.length || !sel[0].groupId) return null;
+    const gid = sel[0].groupId;
+    if (!sel.every((i) => i.groupId === gid)) return null;
+    return groupMembers(gid).length === sel.length ? groupById(gid) : null;
+  }
+  // Keep group members next to each other in the layer order and drop empty groups.
+  function normalizeGroups() {
+    const sc = S.scene;
+    sc.groups = sc.groups || [];
+    const known = new Set(sc.groups.map((g) => g.id));
+    for (const it of sc.items) if (it.groupId && !known.has(it.groupId)) delete it.groupId;
+    const out = [], done = new Set();
+    for (let i = sc.items.length - 1; i >= 0; i--) {
+      const it = sc.items[i];
+      if (!it.groupId) { out.push(it); continue; }
+      if (done.has(it.groupId)) continue;
+      done.add(it.groupId);
+      const mem = sc.items.filter((x) => x.groupId === it.groupId);
+      for (let j = mem.length - 1; j >= 0; j--) out.push(mem[j]);
+    }
+    sc.items = out.reverse();
+    sc.groups = sc.groups.filter((g) => done.has(g.id));
+    if (S.enteredGroup && !done.has(S.enteredGroup)) S.enteredGroup = null;
+  }
+
+  // ------------------------------------------------------------------ boot
+  async function boot() {
+    hydrateIcons();
+    const meRes = await fetch('/api/me');
+    if (meRes.status === 401) { location.href = '/login'; return; }
+    S.me = await meRes.json();
+    S.scene = (await (await fetch('/api/scene')).json()).scene;
+    S.scene.groups = S.scene.groups || [];
+    renderer = new SceneRenderer(itemsEl, { mode: 'editor', audio: S.audio });
+    setupUser();
+    setupFontList();
+    if (!loadView()) fitStage();
+    renderAll();
+    connectEvents();
+    new ResizeObserver(() => renderUI()).observe(viewport);
+  }
+
+  function setupUser() {
+    $('#user-name').textContent = S.me.displayName;
+    if (S.me.avatar) $('#user-avatar').src = S.me.avatar;
+    $('#usermenu-head').innerHTML = `<b>${esc(S.me.displayName)}</b><small>${S.me.provider === 'twitch' ? 'Twitch · ' + esc(S.me.login) : 'Local account'}</small>`;
+  }
+  function setupFontList() {
+    const dl = document.createElement('datalist');
+    dl.id = 'font-list';
+    dl.innerHTML = FONTS.map((f) => `<option value="${esc(f)}">`).join('');
+    document.body.appendChild(dl);
+  }
+
+  // ------------------------------------------------------------------ view (pan / zoom)
+  function toWorld(clientX, clientY) {
+    const r = viewport.getBoundingClientRect();
+    return { x: (clientX - r.left - S.panX) / S.zoom, y: (clientY - r.top - S.panY) / S.zoom };
+  }
+  function applyView() {
+    world.style.transform = `translate(${S.panX}px, ${S.panY}px) scale(${S.zoom})`;
+    // Adaptive dot grid: spacing is a power of ten in world units, never denser than ~14px on screen.
+    const step = Math.pow(10, Math.ceil(Math.log10(14 / S.zoom)));
+    const s = step * S.zoom, big = s * 10;
+    gridEl.style.backgroundSize = `${s}px ${s}px, ${big}px ${big}px`;
+    gridEl.style.backgroundPosition = `${S.panX % s}px ${S.panY % s}px, ${S.panX % big}px ${S.panY % big}px`;
+    const p = S.zoom * 100;
+    $('#zoom-label').textContent = (p >= 10 ? Math.round(p) : p >= 1 ? p.toFixed(1) : p.toPrecision(2)) + '%';
+    renderUI();
+    saveViewSoon();
+  }
+  function zoomAt(sx, sy, factor) {
+    const nz = clamp(S.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+    const wx = (sx - S.panX) / S.zoom, wy = (sy - S.panY) / S.zoom;
+    S.zoom = nz;
+    S.panX = sx - wx * nz;
+    S.panY = sy - wy * nz;
+    applyView();
+  }
+  function zoomCenter(factor) {
+    const r = viewport.getBoundingClientRect();
+    zoomAt(r.width / 2, r.height / 2, factor);
+  }
+  function fitRect(l, t, r, b, margin = 70) {
+    const vr = viewport.getBoundingClientRect();
+    const w = Math.max(1, r - l), h = Math.max(1, b - t);
+    S.zoom = clamp(Math.min((vr.width - margin * 2) / w, (vr.height - margin * 2) / h), MIN_ZOOM, MAX_ZOOM);
+    S.panX = (vr.width - w * S.zoom) / 2 - l * S.zoom;
+    S.panY = (vr.height - h * S.zoom) / 2 - t * S.zoom;
+    applyView();
+  }
+  const fitStage = () => fitRect(0, 0, stageW(), stageH());
+  function fitAll() {
+    let l = 0, t = 0, r = stageW(), b = stageH();
+    for (const it of S.scene.items) {
+      if (!it.visible) continue;
+      const a = aabb(it);
+      l = Math.min(l, a.l); t = Math.min(t, a.t); r = Math.max(r, a.r); b = Math.max(b, a.b);
+    }
+    fitRect(l, t, r, b);
+  }
+  function viewCenterWorld() {
+    const r = viewport.getBoundingClientRect();
+    return toWorld(r.left + r.width / 2, r.top + r.height / 2);
+  }
+  let viewTimer;
+  function saveViewSoon() {
+    clearTimeout(viewTimer);
+    viewTimer = setTimeout(() => localStorage.setItem('sc-view-' + S.me.id, JSON.stringify({ z: S.zoom, x: S.panX, y: S.panY })), 300);
+  }
+  function loadView() {
+    try {
+      const v = JSON.parse(localStorage.getItem('sc-view-' + S.me.id));
+      if (!v || !Number.isFinite(v.z)) return false;
+      S.zoom = v.z; S.panX = v.x; S.panY = v.y;
+      applyView();
+      return true;
+    } catch { return false; }
+  }
+
+  // ------------------------------------------------------------------ geometry
+  function aabb(it) {
+    const rad = (it.rotation * Math.PI) / 180;
+    if (!rad) return { l: it.x, t: it.y, r: it.x + it.w, b: it.y + it.h };
+    const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+    const hw = (it.w * c + it.h * s) / 2, hh = (it.w * s + it.h * c) / 2;
+    const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+    return { l: cx - hw, t: cy - hh, r: cx + hw, b: cy + hh };
+  }
+  function pointInItem(it, p) {
+    const rad = (-it.rotation * Math.PI) / 180;
+    const dx = p.x - (it.x + it.w / 2), dy = p.y - (it.y + it.h / 2);
+    const lx = dx * Math.cos(rad) - dy * Math.sin(rad), ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+    return Math.abs(lx) <= it.w / 2 && Math.abs(ly) <= it.h / 2;
+  }
+  // Topmost item under the pointer. Locked items are clicked through (so you can reach what's
+  // behind them) but can still be picked when nothing else is there — that's how you unlock them.
+  function hitTest(clientX, clientY) {
+    let locked = null;
+    for (const el of document.elementsFromPoint(clientX, clientY)) {
+      const w = el.closest && el.closest('.sc-item');
+      if (!w || !itemsEl.contains(w)) continue;
+      const it = byId(w.dataset.id);
+      if (!it) continue;
+      if (!it.locked) return it;
+      if (!locked) locked = it;
+    }
+    return locked;
+  }
+  function bounds(items) {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const it of items) { const a = aabb(it); l = Math.min(l, a.l); t = Math.min(t, a.t); r = Math.max(r, a.r); b = Math.max(b, a.b); }
+    if (l === Infinity) return { l: 0, t: 0, r: 0, b: 0 };
+    return { l, t, r, b };
+  }
+  const offStage = (it) => { const a = aabb(it); return a.r <= 0 || a.b <= 0 || a.l >= stageW() || a.t >= stageH(); };
+
+  // ------------------------------------------------------------------ rendering
+  function renderAll() {
+    stageEl.style.width = stageW() + 'px';
+    stageEl.style.height = stageH() + 'px';
+    renderer.render(S.scene.items);
+    updatePreview();
+    updatePreviewPanel();
+   
+    renderProps();
+    renderUI();
+    updateUndoButtons();
+    $('#empty-hint').classList.toggle('hidden', S.scene.items.length > 0);
+    if (window.SC && SC.onRender) SC.onRender();
+  }
+  // Cheap refresh used while dragging or typing in the properties panel.
+  function liveRefresh() {
+    renderer.render(S.scene.items);
+    renderUI();
+    updatePropValues();
+  }
+
+  const HANDLES = { nw: [0, 0], n: [50, 0], ne: [100, 0], e: [100, 50], se: [100, 100], s: [50, 100], sw: [0, 100], w: [0, 50] };
+  const HANDLE_ANGLE = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
+  const CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
+
+  function renderUI() {
+    if (!S.scene) return;
+    const z = S.zoom, px = S.panX, py = S.panY;
+    const box = (it) => `left:${it.x * z + px}px;top:${it.y * z + py}px;width:${it.w * z}px;height:${it.h * z}px;transform:rotate(${it.rotation}deg)`;
+    let html = `<div class="stage-outline" style="left:${px}px;top:${py}px;width:${stageW() * z}px;height:${stageH() * z}px">` +
+      `<span class="stage-label">${stageW()} × ${stageH()} · stream</span></div>`;
+
+    const hov = S.hover && !S.drag && !S.sel.includes(S.hover) && byId(S.hover);
+    if (hov && hov.visible) {
+      if (hov.groupId && hov.groupId !== S.enteredGroup) {
+        const b = bounds(groupMembers(hov.groupId).filter((i) => i.visible));
+        html += `<div class="hover-frame group-hover" style="left:${b.l * z + px}px;top:${b.t * z + py}px;width:${(b.r - b.l) * z}px;height:${(b.b - b.t) * z}px"></div>`;
+      }
+      html += `<div class="hover-frame" style="${box(hov)}"></div>`;
+    }
+
+    const sel = selItems();
+    for (const it of sel) {
+      html += `<div class="frame ${sel.length > 1 ? 'multi' : ''} ${it.locked ? 'locked' : ''}" style="${box(it)}">`;
+      if (sel.length === 1 && !it.locked && !(S.drag && S.drag.kind === 'move')) {
+        for (const [h, [lx, ly]] of Object.entries(HANDLES)) {
+          const ang = ((((HANDLE_ANGLE[h] + it.rotation) % 180) + 180) % 180);
+          const cur = CURSORS[Math.round(ang / 45) % 4];
+          html += `<div class="handle" data-h="${h}" style="left:${lx}%;top:${ly}%;cursor:${cur}"></div>`;
+        }
+        html += '<div class="rot-stem"></div><div class="handle rot" data-h="rot" title="Rotate (Shift = 15° steps)"></div>';
+      }
+      html += '</div>';
+    }
+    if (sel.length > 1) {
+      // Multi-selection / group: one box around everything, with its own resize + rotate handles.
+      const { l, t, r, b } = bounds(sel);
+      const g = selectedGroup();
+      html += `<div class="frame group ${g ? 'is-group' : ''}" style="left:${l * z + px}px;top:${t * z + py}px;width:${(r - l) * z}px;height:${(b - t) * z}px">`;
+      if (g) html += `<span class="group-label">${icon('folder', 12)}${esc(g.name)}</span>`;
+      if (!(S.drag && S.drag.kind === 'move') && sel.some((i) => !i.locked)) {
+        for (const [h, [lx, ly]] of Object.entries(HANDLES)) {
+          html += `<div class="handle" data-h="${h}" style="left:${lx}%;top:${ly}%;cursor:${CURSORS[(HANDLE_ANGLE[h] % 180) / 45]}"></div>`;
+        }
+        html += '<div class="rot-stem"></div><div class="handle rot" data-h="rot" title="Rotate (Shift = 15° steps)"></div>';
+      }
+      html += '</div>';
+    }
+    const d = S.drag;
+    if (d && d.guides) {
+      for (const g of d.guides) {
+        html += g.axis === 'x'
+          ? `<div class="guide v" style="left:${g.v * z + px}px"></div>`
+          : `<div class="guide h" style="top:${g.v * z + py}px"></div>`;
+      }
+    }
+    if (d && d.kind === 'marquee') {
+      const l = Math.min(d.x0, d.x1), t = Math.min(d.y0, d.y1);
+      html += `<div class="marquee" style="left:${l * z + px}px;top:${t * z + py}px;width:${Math.abs(d.x1 - d.x0) * z}px;height:${Math.abs(d.y1 - d.y0) * z}px"></div>`;
+    }
+    if (d && d.label) html += `<div class="drag-label" style="left:${d.lx}px;top:${d.ly}px">${esc(d.label)}</div>`;
+    if (sel.length && !d) html += selectionToolbar(sel);
+    ui.innerHTML = html;
+  }
+
+  // ------------------------------------------------------------------ selection
+  function setSel(ids) {
+    S.sel = ids.filter((id) => byId(id));
+    if (S.enteredGroup && !S.sel.some((id) => byId(id).groupId === S.enteredGroup)) S.enteredGroup = null;
+   
+    renderProps();
+    renderUI();
+  }
+  function toggleSel(id) {
+    setSel(S.sel.includes(id) ? S.sel.filter((x) => x !== id) : [...S.sel, id]);
+  }
+
+  // ------------------------------------------------------------------ history
+  const snap = () => JSON.stringify({ items: S.scene.items, stage: S.scene.stage, groups: S.scene.groups });
+  function pushHistory(before) {
+    S.history.push(before);
+    if (S.history.length > 200) S.history.shift();
+    S.future = [];
+    updateUndoButtons();
+  }
+  function mutate(fn) {
+    const before = snap();
+    fn();
+    normalizeGroups();
+    if (snap() !== before) { pushHistory(before); save(); }
+    renderAll();
+  }
+  function restore(str) {
+    const o = JSON.parse(str);
+    S.scene.items = o.items;
+    S.scene.stage = o.stage;
+    S.scene.groups = o.groups || [];
+    S.sel = S.sel.filter((id) => byId(id));
+    renderAll();
+    save();
+  }
+  function undo() { if (S.history.length) { S.future.push(snap()); restore(S.history.pop()); } }
+  function redo() { if (S.future.length) { S.history.push(snap()); restore(S.future.pop()); } }
+  function updateUndoButtons() {
+    $('#btn-undo').disabled = !S.history.length;
+    $('#btn-redo').disabled = !S.future.length;
+  }
+
+  // ------------------------------------------------------------------ saving
+  let saveTimer = null, saving = false, saveAgain = false, lastSend = 0;
+  function setSaveState(state) {
+    const el = $('#status-save');
+    el.className = 'save-state ' + state;
+    el.textContent = { saved: 'Saved · live in OBS', pending: 'Saving…', error: 'Not saved — retrying' }[state];
+  }
+  function save(delay = 150) {
+    setSaveState('pending');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(flushSave, delay);
+  }
+  // During drags: push updates ~20x per second so the OBS overlay follows live.
+  function sendLive() {
+    const now = performance.now();
+    if (now - lastSend > 50) flushSave(); else save(55);
+  }
+  async function flushSave() {
+    clearTimeout(saveTimer);
+    if (saving) { saveAgain = true; return; }
+    saving = true;
+    lastSend = performance.now();
+    try {
+      const r = await fetch('/api/scene', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scene: S.scene, clientId: CLIENT_ID }),
+      });
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      setSaveState('saved');
+    } catch {
+      setSaveState('error');
+      saveTimer = setTimeout(flushSave, 2000);
+    } finally {
+      saving = false;
+      if (saveAgain) { saveAgain = false; flushSave(); }
+    }
+  }
+  window.addEventListener('beforeunload', (e) => {
+    if ($('#status-save').classList.contains('pending')) {
+      flushSave();
+      e.preventDefault();
+    }
+  });
+
+  // ------------------------------------------------------------------ live sync from other tabs
+  function connectEvents() {
+    const es = new EventSource('/api/events');
+    es.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type !== 'scene') { if (window.SC && SC.onEvent) SC.onEvent(msg); return; }
+      if (msg.origin !== CLIENT_ID && !S.drag) {
+        S.scene = msg.scene;
+        S.scene.groups = S.scene.groups || [];
+        S.sel = S.sel.filter((id) => byId(id));
+        renderAll();
+      }
+    };
+  }
+
+  // ------------------------------------------------------------------ pointer interaction
+  // Small toolbar under the selection: layers are handled right here on the canvas.
+  function selectionToolbar(sel) {
+    const z = S.zoom, b = bounds(sel), vr = viewport.getBoundingClientRect();
+    const cx = ((b.l + b.r) / 2) * z + S.panX;
+    let top = b.b * z + S.panY + 14;
+    if (top > vr.height - 52) top = Math.max(8, b.t * z + S.panY - 84); // no room below: put it above
+    const left = clamp(cx, 190, vr.width - 190);
+    const grp = selectedGroup();
+    const allLocked = sel.every((i) => i.locked), allHidden = sel.every((i) => !i.visible);
+    const t = (cmd, ic, title, cls = '') => `<button data-cmd="${cmd}" class="${cls}" title="${title}">${icon(ic, 16)}</button>`;
+    const vids = sel.filter((i) => i.type === 'video');
+    return `<div class="seltools" style="left:${left}px;top:${top}px">
+      ${t('front', 'front', 'Bring to front (Ctrl+])')}${t('forward', 'chevronUp', 'Bring forward (])')}
+      ${t('backward', 'chevronDown', 'Send backward ([)')}${t('back', 'back', 'Send to back (Ctrl+[)')}<i class="sep"></i>
+      ${t('duplicate', 'copy', 'Duplicate (Ctrl+D)')}
+      ${sel.length > 1 && !grp ? t('group', 'group', 'Group (Ctrl+G)') : ''}${grp ? t('ungroup', 'ungroup', 'Ungroup (Ctrl+Shift+G)') : ''}
+      ${vids.length ? t('mute', vids.every((v) => v.muted) ? 'mute' : 'volume', 'Mute / unmute on stream', vids.every((v) => v.muted) ? '' : 'on') : ''}
+      ${t('lock', allLocked ? 'lock' : 'unlock', allLocked ? 'Unlock (L)' : 'Lock (L)', allLocked ? 'active' : '')}
+      ${t('hide', allHidden ? 'eyeoff' : 'eye', allHidden ? 'Show on stream' : 'Hide from stream', allHidden ? 'active' : '')}<i class="sep"></i>
+      ${t('delete', 'trash', 'Delete (Del)', 'danger')}
+    </div>`;
+  }
+  // Act on pointerdown: the overlay is redrawn on hover, which could swallow a click.
+  ui.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.seltools')) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const b = e.target.closest('[data-cmd]');
+    if (b && e.button === 0) runCmd(b.dataset.cmd);
+  });
+
+  viewport.addEventListener('pointerdown', (e) => {
+    hideMenus();
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    const w = toWorld(e.clientX, e.clientY);
+
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && S.space)) {
+      S.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, panX: S.panX, panY: S.panY, button: e.button, moved: false };
+      viewport.setPointerCapture(e.pointerId);
+      viewport.classList.add('panning');
+      e.preventDefault();
+      return;
+    }
+    if (e.button !== 0) return;
+
+    const handle = e.target.closest('[data-h]');
+    if (handle && S.sel.length === 1) { startTransform(handle.dataset.h, selItems()[0], w, e); return; }
+    if (handle && S.sel.length > 1) { startGroupTransform(handle.dataset.h, w, e); return; }
+
+    if (!e.shiftKey && selItems().some((it) => !it.locked && pointInItem(it, w))) { startMove(w, e); return; }
+
+    const hit = hitTest(e.clientX, e.clientY);
+    if (hit) {
+      if (e.shiftKey) {
+        const ids = expandGroups([hit.id]);
+        const allIn = ids.every((id) => S.sel.includes(id));
+        setSel(allIn ? S.sel.filter((id) => !ids.includes(id)) : [...new Set([...S.sel, ...ids])]);
+        return;
+      }
+      setSel(hit.groupId && hit.groupId === S.enteredGroup ? [hit.id] : (S.enteredGroup = null, expandGroups([hit.id])));
+      startMove(w, e);
+      return;
+    }
+    S.enteredGroup = null;
+    S.drag = { kind: 'marquee', x0: w.x, y0: w.y, x1: w.x, y1: w.y, base: e.shiftKey ? [...S.sel] : [] };
+    if (!e.shiftKey) setSel([]);
+    viewport.setPointerCapture(e.pointerId);
+  });
+
+  function startMove(w, e) {
+    const before = snap();
+    if (e.altKey) duplicateSelection(0, false); // Alt-drag = drag a copy
+    const items = selItems().filter((i) => !i.locked);
+    if (!items.length) return;
+    S.drag = { kind: 'move', start: w, before, orig: items.map((i) => ({ id: i.id, x: i.x, y: i.y })), moved: false };
+    viewport.setPointerCapture(e.pointerId);
+  }
+
+  function startTransform(h, it, w, e) {
+    const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+    if (h === 'rot') {
+      S.drag = { kind: 'rotate', id: it.id, before: snap(), cx, cy, a0: Math.atan2(w.y - cy, w.x - cx), rot0: it.rotation };
+    } else {
+      const sx = h.includes('e') ? 1 : h.includes('w') ? -1 : 0;
+      const sy = h.includes('s') ? 1 : h.includes('n') ? -1 : 0;
+      const rad = (it.rotation * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+      const ax = (-sx * it.w) / 2, ay = (-sy * it.h) / 2;
+      S.drag = {
+        kind: 'resize', id: it.id, before: snap(), sx, sy, cos, sin, w0: it.w, h0: it.h,
+        anchor: { x: cx + ax * cos - ay * sin, y: cy + ax * sin + ay * cos },
+      };
+    }
+    viewport.setPointerCapture(e.pointerId);
+  }
+
+  // Resize / rotate several items (a group or multi-selection) around their shared bounding box.
+  function startGroupTransform(h, w, e) {
+    const items = selItems().filter((i) => !i.locked);
+    if (!items.length) return;
+    const b = bounds(items);
+    const orig = items.map((i) => JSON.parse(JSON.stringify(i)));
+    const d = { kind: 'gtransform', h, before: snap(), orig, b, cx: (b.l + b.r) / 2, cy: (b.t + b.b) / 2 };
+    if (h === 'rot') d.a0 = Math.atan2(w.y - d.cy, w.x - d.cx);
+    else {
+      d.sx = h.includes('e') ? 1 : h.includes('w') ? -1 : 0;
+      d.sy = h.includes('s') ? 1 : h.includes('n') ? -1 : 0;
+      d.ax = d.sx === 1 ? b.l : d.sx === -1 ? b.r : d.cx;
+      d.ay = d.sy === 1 ? b.t : d.sy === -1 ? b.b : d.cy;
+    }
+    S.drag = d;
+    viewport.setPointerCapture(e.pointerId);
+  }
+  const SCALE_KEYS = { text: ['fontSize', 'strokeWidth', 'padding', 'radius', 'shadowBlur', 'letterSpacing'], shape: ['borderWidth', 'radius'], image: ['radius'], video: ['radius'] };
+  function groupTransformMove(d, w, e) {
+    const byOrig = new Map(d.orig.map((o) => [o.id, o]));
+    const items = selItems().filter((i) => byOrig.has(i.id));
+    if (d.h === 'rot') {
+      let delta = ((Math.atan2(w.y - d.cy, w.x - d.cx) - d.a0) * 180) / Math.PI;
+      if (e.shiftKey) delta = Math.round(delta / 15) * 15;
+      const rad = (delta * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+      for (const it of items) {
+        const o = byOrig.get(it.id);
+        const ox = o.x + o.w / 2 - d.cx, oy = o.y + o.h / 2 - d.cy;
+        const ncx = d.cx + ox * cos - oy * sin, ncy = d.cy + ox * sin + oy * cos;
+        it.x = Math.round(ncx - o.w / 2); it.y = Math.round(ncy - o.h / 2);
+        let r = o.rotation + delta;
+        r = ((((r + 180) % 360) + 360) % 360) - 180;
+        it.rotation = Math.round(r * 10) / 10;
+      }
+      d.label = `${Math.round(delta * 10) / 10}°`;
+      return;
+    }
+    const W0 = d.b.r - d.b.l, H0 = d.b.b - d.b.t;
+    let fx = d.sx ? ((w.x - d.ax) * d.sx) / W0 : 1, fy = d.sy ? ((w.y - d.ay) * d.sy) / H0 : 1;
+    if (d.sx && d.sy && !e.shiftKey) { const f = (fx * W0 * W0 + fy * H0 * H0) / (W0 * W0 + H0 * H0); fx = fy = f; }
+    fx = Math.max(0.01, fx); fy = Math.max(0.01, fy);
+    const fs = Math.sqrt(fx * fy);
+    for (const it of items) {
+      const o = byOrig.get(it.id);
+      const ncx = d.ax + (o.x + o.w / 2 - d.ax) * fx, ncy = d.ay + (o.y + o.h / 2 - d.ay) * fy;
+      it.w = Math.max(1, Math.round(o.w * fx)); it.h = Math.max(1, Math.round(o.h * fy));
+      it.x = Math.round(ncx - it.w / 2); it.y = Math.round(ncy - it.h / 2);
+      for (const k of SCALE_KEYS[it.type] || []) if (typeof o[k] === 'number') it[k] = Math.round(o[k] * fs * 10) / 10;
+    }
+    d.label = `${Math.round(W0 * fx)} × ${Math.round(H0 * fy)}`;
+  }
+
+  viewport.addEventListener('pointermove', (e) => {
+    const w = toWorld(e.clientX, e.clientY);
+    const inStage = w.x >= 0 && w.y >= 0 && w.x <= stageW() && w.y <= stageH();
+    $('#status-pos').textContent = `${Math.round(w.x)}, ${Math.round(w.y)}${inStage ? '' : ' · outside stream'}`;
+    const d = S.drag;
+    if (!d) {
+      if (e.target.closest('.seltools')) return;
+      const h = S.space ? null : hitTest(e.clientX, e.clientY);
+      const id = h ? h.id : null;
+      if (id !== S.hover) { S.hover = id; renderUI(); }
+      return;
+    }
+    const vr = viewport.getBoundingClientRect();
+    d.lx = e.clientX - vr.left;
+    d.ly = e.clientY - vr.top;
+
+    if (d.kind === 'pan') {
+      const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+      if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
+      S.panX = d.panX + dx;
+      S.panY = d.panY + dy;
+      applyView();
+      return;
+    }
+    if (d.kind === 'gtransform') {
+      groupTransformMove(d, w, e);
+      liveRefresh();
+      sendLive();
+      return;
+    }
+    if (d.kind === 'marquee') {
+      d.x1 = w.x; d.y1 = w.y;
+      const l = Math.min(d.x0, d.x1), r = Math.max(d.x0, d.x1), t = Math.min(d.y0, d.y1), b = Math.max(d.y0, d.y1);
+      const hits = S.scene.items.filter((it) => {
+        if (it.locked) return false;
+        const a = aabb(it);
+        return a.r >= l && a.l <= r && a.b >= t && a.t <= b;
+      }).map((i) => i.id);
+      S.sel = [...new Set([...d.base, ...expandGroups(hits)])];
+      renderUI();
+      return;
+    }
+    if (d.kind === 'move') {
+      let dx = w.x - d.start.x, dy = w.y - d.start.y;
+      if (!d.moved && Math.hypot(dx, dy) * S.zoom < 3) return;
+      d.moved = true;
+      if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+      d.guides = [];
+      if (!e.ctrlKey && !e.metaKey) {
+        const sn = computeSnap(d, dx, dy);
+        dx += sn.dx; dy += sn.dy; d.guides = sn.guides;
+      }
+      for (const o of d.orig) { const it = byId(o.id); if (it) { it.x = Math.round(o.x + dx); it.y = Math.round(o.y + dy); } }
+      const first = byId(d.orig[0].id);
+      d.label = d.orig.length === 1 ? `X ${first.x}  Y ${first.y}` : `Δ ${Math.round(dx)}, ${Math.round(dy)}`;
+      liveRefresh();
+      sendLive();
+      return;
+    }
+    if (d.kind === 'resize') {
+      const it = byId(d.id);
+      if (!it) return;
+      const vx = w.x - d.anchor.x, vy = w.y - d.anchor.y;
+      const lx = vx * d.cos + vy * d.sin, ly = -vx * d.sin + vy * d.cos;
+      let nw = d.sx ? lx * d.sx : d.w0, nh = d.sy ? ly * d.sy : d.h0;
+      const media = it.type === 'image' || it.type === 'video';
+      if (d.sx && d.sy && media !== e.shiftKey) {
+        // Project the pointer onto the box diagonal so the corner follows the mouse naturally.
+        const s = (nw * d.w0 + nh * d.h0) / (d.w0 * d.w0 + d.h0 * d.h0);
+        nw = d.w0 * s; nh = d.h0 * s;
+      }
+      nw = Math.max(2, Math.round(nw));
+      nh = Math.max(2, Math.round(nh));
+      const hx = (d.sx * nw) / 2, hy = (d.sy * nh) / 2;
+      const cx = d.anchor.x + hx * d.cos - hy * d.sin, cy = d.anchor.y + hx * d.sin + hy * d.cos;
+      it.w = nw; it.h = nh;
+      it.x = Math.round(cx - nw / 2);
+      it.y = Math.round(cy - nh / 2);
+      d.label = `${nw} × ${nh}`;
+      liveRefresh();
+      sendLive();
+      return;
+    }
+    if (d.kind === 'rotate') {
+      const it = byId(d.id);
+      if (!it) return;
+      let rot = d.rot0 + ((Math.atan2(w.y - d.cy, w.x - d.cx) - d.a0) * 180) / Math.PI;
+      rot = ((((rot + 180) % 360) + 360) % 360) - 180;
+      if (e.shiftKey) rot = Math.round(rot / 15) * 15;
+      else { const near = Math.round(rot / 90) * 90; if (Math.abs(rot - near) < 2.5) rot = near; }
+      if (rot === -180) rot = 180;
+      it.rotation = Math.round(rot * 10) / 10;
+      d.label = `${it.rotation}°`;
+      liveRefresh();
+      sendLive();
+    }
+  });
+
+  function endDrag(e) {
+    const d = S.drag;
+    if (!d) return;
+    S.drag = null;
+    try { viewport.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
+    if (d.kind === 'pan') {
+      viewport.classList.remove('panning');
+      if (d.button === 2 && !d.moved && e.type === 'pointerup') {
+        const hit = hitTest(e.clientX, e.clientY);
+        if (hit && !S.sel.includes(hit.id)) setSel([hit.id]);
+        if (!hit) setSel([]);
+        showContextMenu(e.clientX, e.clientY);
+      }
+      return;
+    }
+    if (d.kind === 'marquee') { setSel(S.sel); return; }
+    if (snap() !== d.before) { pushHistory(d.before); save(); }
+   
+    renderProps();
+    renderUI();
+  }
+  viewport.addEventListener('pointerup', endDrag);
+  viewport.addEventListener('pointercancel', endDrag);
+  viewport.addEventListener('contextmenu', (e) => e.preventDefault());
+  viewport.addEventListener('pointerleave', () => { if (S.hover && !S.drag) { S.hover = null; renderUI(); } });
+  viewport.addEventListener('dblclick', (e) => {
+    const it = hitTest(e.clientX, e.clientY);
+    // Double-click a grouped item to work on it alone; the group stays "entered" until you click elsewhere.
+    if (it && it.groupId && S.enteredGroup !== it.groupId) {
+      S.enteredGroup = it.groupId;
+      setSel([it.id]);
+      return;
+    }
+    if (it && it.type === 'text') { setSel([it.id]); const ta = $('#props textarea'); if (ta) { ta.focus(); ta.select(); } }
+    if (it && it.type === 'web') { setSel([it.id]); const u = $('#props input[data-key=url]'); if (u) u.focus(); }
+  });
+
+  // Snap moving selection to stage edges/center and to other items.
+  function computeSnap(d, dx, dy) {
+    const th = 7 / S.zoom;
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    const moving = new Set(d.orig.map((o) => o.id));
+    for (const o of d.orig) {
+      const it = byId(o.id);
+      const a = aabb({ ...it, x: o.x + dx, y: o.y + dy });
+      l = Math.min(l, a.l); t = Math.min(t, a.t); r = Math.max(r, a.r); b = Math.max(b, a.b);
+    }
+    const xs = [0, stageW() / 2, stageW()], ys = [0, stageH() / 2, stageH()];
+    for (const it of S.scene.items) {
+      if (moving.has(it.id) || !it.visible) continue;
+      const a = aabb(it);
+      xs.push(a.l, (a.l + a.r) / 2, a.r);
+      ys.push(a.t, (a.t + a.b) / 2, a.b);
+    }
+    const best = (vals, targets) => {
+      let bd = Infinity, bt = null;
+      for (const v of vals) for (const t2 of targets) { const dd = t2 - v; if (Math.abs(dd) < Math.abs(bd) && Math.abs(dd) <= th) { bd = dd; bt = t2; } }
+      return bt === null ? null : { d: bd, v: bt };
+    };
+    const sx = best([l, (l + r) / 2, r], xs), sy = best([t, (t + b) / 2, b], ys);
+    const guides = [];
+    if (sx) guides.push({ axis: 'x', v: sx.v });
+    if (sy) guides.push({ axis: 'y', v: sy.v });
+    return { dx: sx ? sx.d : 0, dy: sy ? sy.d : 0, guides };
+  }
+
+  viewport.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = viewport.getBoundingClientRect();
+    const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    if (e.shiftKey && !e.ctrlKey) { S.panX -= dy; applyView(); return; }
+    zoomAt(e.clientX - r.left, e.clientY - r.top, Math.pow(2, -dy * (e.ctrlKey ? 0.01 : 0.0025)));
+  }, { passive: false });
+
+  // ------------------------------------------------------------------ commands
+  function newItem(fields) {
+    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, ...fields };
+  }
+  function addItem(it) {
+    mutate(() => S.scene.items.push(it));
+    setSel([it.id]);
+  }
+  function placeAt(w, h, at) {
+    const c = at || viewCenterWorld();
+    return { x: Math.round(c.x - w / 2), y: Math.round(c.y - h / 2) };
+  }
+  function deleteSel() {
+    if (!S.sel.length) return;
+    const ids = new Set(S.sel);
+    mutate(() => { S.scene.items = S.scene.items.filter((i) => !ids.has(i.id)); });
+    setSel([]);
+  }
+  function duplicateSelection(offset = 24, record = true) {
+    const sel = selItems();
+    if (!sel.length) return;
+    const run = () => {
+      const ids = [];
+      const newGid = groupCopier(sel);
+      for (const it of sel) {
+        const copy = { ...JSON.parse(JSON.stringify(it)), id: rid(), x: it.x + offset, y: it.y + offset, locked: false };
+        if (it.groupId) copy.groupId = newGid(it.groupId);
+        const idx = S.scene.items.indexOf(it);
+        S.scene.items.splice(idx + 1 + ids.length, 0, copy);
+        ids.push(copy.id);
+      }
+      S.sel = ids;
+    };
+    if (record) { mutate(run); setSel(S.sel); } else { run(); normalizeGroups(); renderer.render(S.scene.items); }
+  }
+  // "Group 1" → "Group 1 (2)", "Group 1 (3)"… so copies are easy to tell apart in Layers.
+  function uniqueGroupName(name) {
+    const base = String(name).replace(/ \(\d+\)$/, '');
+    const taken = new Set(S.scene.groups.map((g) => g.name));
+    if (!taken.has(base)) return base;
+    let n = 2;
+    while (taken.has(`${base} (${n})`)) n++;
+    return `${base} (${n})`;
+  }
+  // Copying a whole group makes a new group; copying one member keeps the copy in the same group.
+  function groupCopier(sel, groupsSource = S.scene.groups) {
+    const map = new Map();
+    return (gid) => {
+      if (map.has(gid)) return map.get(gid);
+      const whole = sel.filter((i) => i.groupId === gid).length >= groupMembers(gid).length || !groupById(gid);
+      let out = gid;
+      if (whole) {
+        const src = groupsSource.find((g) => g.id === gid);
+        out = rid();
+        S.scene.groups.push({ id: out, name: uniqueGroupName(src ? src.name : 'Group'), collapsed: false });
+      }
+      map.set(gid, out);
+      return out;
+    };
+  }
+  function groupSel() {
+    const sel = selItems();
+    if (sel.length < 2) { toast('Select at least two items to group them', 'warn', 2500); return; }
+    const gid = rid();
+    const names = new Set(S.scene.groups.map((g) => g.name));
+    let n = S.scene.groups.length + 1;
+    while (names.has('Group ' + n)) n++;
+    mutate(() => {
+      S.scene.groups.push({ id: gid, name: 'Group ' + n, collapsed: false });
+      for (const it of sel) it.groupId = gid;
+    });
+    S.enteredGroup = null;
+    setSel(sel.map((i) => i.id));
+  }
+  function ungroupSel() {
+    const gids = new Set(selItems().map((i) => i.groupId).filter(Boolean));
+    if (!gids.size) return;
+    mutate(() => { for (const it of S.scene.items) if (gids.has(it.groupId)) delete it.groupId; });
+    setSel(S.sel);
+  }
+  // Pull items out of their group but keep them selected.
+  function removeFromGroup() {
+    const sel = selItems().filter((i) => i.groupId);
+    if (!sel.length) return;
+    mutate(() => sel.forEach((it) => { delete it.groupId; }));
+    setSel(S.sel);
+  }
+
+  function reorder(mode) {
+    const ids = new Set(S.sel);
+    if (!ids.size) return;
+    mutate(() => {
+      const arr = S.scene.items;
+      const picked = arr.filter((i) => ids.has(i.id)), rest = arr.filter((i) => !ids.has(i.id));
+      if (mode === 'front') S.scene.items = [...rest, ...picked];
+      else if (mode === 'back') S.scene.items = [...picked, ...rest];
+      else if (mode === 'forward') {
+        for (let i = arr.length - 2; i >= 0; i--) if (ids.has(arr[i].id) && !ids.has(arr[i + 1].id)) [arr[i], arr[i + 1]] = [arr[i + 1], arr[i]];
+      } else if (mode === 'backward') {
+        for (let i = 1; i < arr.length; i++) if (ids.has(arr[i].id) && !ids.has(arr[i - 1].id)) [arr[i], arr[i - 1]] = [arr[i - 1], arr[i]];
+      }
+    });
+  }
+  // Align selection: to the stage when one item is selected, to the selection bounds otherwise.
+  function align(how) {
+    const sel = selItems().filter((i) => !i.locked);
+    if (!sel.length) return;
+    let L = 0, T = 0, R = stageW(), B = stageH();
+    if (sel.length > 1) {
+      L = Infinity; T = Infinity; R = -Infinity; B = -Infinity;
+      for (const it of sel) { const a = aabb(it); L = Math.min(L, a.l); T = Math.min(T, a.t); R = Math.max(R, a.r); B = Math.max(B, a.b); }
+    }
+    mutate(() => {
+      for (const it of sel) {
+        const a = aabb(it), ox = it.x - a.l, oy = it.y - a.t, aw = a.r - a.l, ah = a.b - a.t;
+        if (how === 'left') it.x = Math.round(L + ox);
+        if (how === 'hcenter') it.x = Math.round((L + R) / 2 - aw / 2 + ox);
+        if (how === 'right') it.x = Math.round(R - aw + ox);
+        if (how === 'top') it.y = Math.round(T + oy);
+        if (how === 'vmiddle') it.y = Math.round((T + B) / 2 - ah / 2 + oy);
+        if (how === 'bottom') it.y = Math.round(B - ah + oy);
+      }
+    });
+  }
+  function centerOnStage() {
+    mutate(() => { for (const it of selItems()) { it.x = Math.round((stageW() - it.w) / 2); it.y = Math.round((stageH() - it.h) / 2); } });
+  }
+  function fitToStage(fill) {
+    mutate(() => {
+      for (const it of selItems()) {
+        if (fill) { it.x = 0; it.y = 0; it.w = stageW(); it.h = stageH(); it.rotation = 0; continue; }
+        const s = Math.min(stageW() / it.w, stageH() / it.h);
+        it.w = Math.round(it.w * s); it.h = Math.round(it.h * s);
+        it.x = Math.round((stageW() - it.w) / 2); it.y = Math.round((stageH() - it.h) / 2);
+        it.rotation = 0;
+      }
+    });
+  }
+  function naturalSize() {
+    mutate(() => {
+      for (const it of selItems()) {
+        if (!it.natW || !it.natH) continue;
+        const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+        it.w = it.natW; it.h = it.natH;
+        it.x = Math.round(cx - it.w / 2); it.y = Math.round(cy - it.h / 2);
+      }
+    });
+  }
+  function toggleFlag(key) {
+    const sel = selItems();
+    if (!sel.length) return;
+    const val = !sel[0][key];
+    mutate(() => sel.forEach((it) => { it[key] = val; }));
+  }
+  function nudge(dx, dy) {
+    const sel = selItems().filter((i) => !i.locked);
+    if (!sel.length) return;
+    mutate(() => sel.forEach((it) => { it.x += dx; it.y += dy; }));
+  }
+
+  // Clipboard for canvas items. It lives in localStorage, so it also works between editor tabs.
+  // A marker also goes to the system clipboard, so pasting knows the items are what you copied last.
+  let lastBlurAt = 0;
+  window.addEventListener('blur', () => { lastBlurAt = Date.now(); });
+  const readJsonLS = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } };
+  // Items copied since you last left this window beat whatever else is on the system clipboard.
+  const itemClipFresh = () => Number(localStorage.getItem('sc-clipboard-time') || 0) > lastBlurAt && readJsonLS('sc-clipboard', []).length > 0;
+
+  function copySel() {
+    const sel = selItems();
+    if (!sel.length) return false;
+    localStorage.setItem('sc-clipboard', JSON.stringify(sel));
+    localStorage.setItem('sc-clipboard-groups', JSON.stringify(S.scene.groups.filter((g) => sel.some((i) => i.groupId === g.id))));
+    localStorage.setItem('sc-clipboard-time', String(Date.now()));
+    localStorage.setItem('sc-clipboard-pastes', '0');
+    if (navigator.clipboard) navigator.clipboard.writeText(CLIP_MARK).catch(() => {});
+    toast(`Copied ${sel.length} item${sel.length > 1 ? 's' : ''}. Ctrl+V to paste.`, 'ok', 1500);
+    return true;
+  }
+  // at: world point to centre the pasted items on (right-click → Paste). Otherwise they land
+  // slightly offset from the originals, stepping further with each paste, and are pulled into view if needed.
+  function pasteItems(at) {
+    const items = readJsonLS('sc-clipboard', []);
+    if (!Array.isArray(items) || !items.length) { toast('Nothing to paste yet: select something and press Ctrl+C', 'warn', 2500); return; }
+    const ids = [];
+    const srcGroups = readJsonLS('sc-clipboard-groups', []);
+    const n = Number(localStorage.getItem('sc-clipboard-pastes') || 0) + 1;
+    localStorage.setItem('sc-clipboard-pastes', String(n));
+    const b = bounds(items);
+    let dx = 24 * n, dy = 24 * n;
+    const vr = viewport.getBoundingClientRect();
+    const tl = toWorld(vr.left, vr.top), br = toWorld(vr.right, vr.bottom);
+    const visible = b.r + dx > tl.x && b.l + dx < br.x && b.b + dy > tl.y && b.t + dy < br.y;
+    const target = at || (visible ? null : viewCenterWorld());
+    if (target) { dx = target.x - (b.l + b.r) / 2; dy = target.y - (b.t + b.b) / 2; }
+    mutate(() => {
+      // Pasted groups always become new groups.
+      const map = new Map();
+      for (const g of srcGroups) {
+        const id = rid();
+        map.set(g.id, id);
+        S.scene.groups.push({ id, name: uniqueGroupName(g.name), collapsed: false });
+      }
+      for (const it of items) {
+        const copy = { ...it, id: rid(), x: Math.round(it.x + dx), y: Math.round(it.y + dy), locked: false };
+        if (copy.groupId) { if (map.has(copy.groupId)) copy.groupId = map.get(copy.groupId); else delete copy.groupId; }
+        S.scene.items.push(copy);
+        ids.push(copy.id);
+      }
+    });
+    S.enteredGroup = null;
+    setSel(ids);
+  }
+
+  // Ctrl+V. Browsers often don't send a "paste" event while the canvas (not a text field) has focus,
+  // so read the clipboard ourselves if no event shows up.
+  let pasteEventSeen = false;
+  function onPasteKey() {
+    pasteEventSeen = false;
+    setTimeout(async () => {
+      if (pasteEventSeen) return;
+      if (itemClipFresh()) { pasteItems(); return; }
+      try {
+        for (const entry of await navigator.clipboard.read()) {
+          const type = entry.types.find((t) => t.startsWith('image/'));
+          if (type) {
+            const blob = await entry.getType(type);
+            importFiles([new File([blob], 'pasted.' + (type.split('/')[1] || 'png'), { type })], null);
+            return;
+          }
+          if (entry.types.includes('text/plain')) {
+            const text = (await (await entry.getType('text/plain')).text()).trim();
+            if (/^https?:\/\/\S+$/i.test(text)) { addFromUrl(text, null); return; }
+          }
+        }
+      } catch { /* clipboard access denied: fall back to copied items */ }
+      pasteItems();
+    }, 60);
+  }
+  function cutSel() { if (copySel()) deleteSel(); }
+
+  // ------------------------------------------------------------------ adding content
+  function mediaSize(src, kind) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timeout')), 20000);
+      if (kind === 'video') {
+        const v = document.createElement('video');
+        v.preload = 'metadata';
+        v.muted = true;
+        v.onloadedmetadata = () => { clearTimeout(timer); resolve({ w: v.videoWidth || 640, h: v.videoHeight || 360 }); v.removeAttribute('src'); v.load(); };
+        v.onerror = () => { clearTimeout(timer); reject(new Error('Could not read video')); };
+        v.src = src;
+      } else {
+        const img = new Image();
+        img.onload = () => { clearTimeout(timer); resolve({ w: img.naturalWidth || 512, h: img.naturalHeight || 512 }); };
+        img.onerror = () => { clearTimeout(timer); reject(new Error('Could not read image')); };
+        img.src = src;
+      }
+    });
+  }
+  function addMedia(kind, src, name, dims, at) {
+    const s = Math.min(1, stageW() / dims.w, stageH() / dims.h);
+    const w = Math.max(2, Math.round(dims.w * s)), h = Math.max(2, Math.round(dims.h * s));
+    const it = newItem({
+      type: kind, src, name: name.replace(/\.[^.]+$/, '').slice(0, 120) || kind,
+      ...placeAt(w, h, at), w, h, natW: dims.w, natH: dims.h, fit: 'fill', radius: 0,
+    });
+    if (kind === 'video') Object.assign(it, { muted: true, loop: true, volume: 1 });
+    S.scene.items.push(it);
+    return it;
+  }
+  function upload(file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/media');
+      xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name || 'pasted.png'));
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+      xhr.onload = () => {
+        let body = {};
+        try { body = JSON.parse(xhr.responseText); } catch { /* ignore */ }
+        if (xhr.status === 200) resolve(body); else reject(new Error(body.error || 'HTTP ' + xhr.status));
+      };
+      xhr.onerror = () => reject(new Error('Network error'));
+      xhr.send(file);
+    });
+  }
+  async function importFiles(files, at) {
+    // Sound files go to the Studio soundboard, not onto the canvas.
+    const isAudio = (f) => (f.type || '').startsWith('audio/') || /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)$/i.test(f.name || '');
+    const audio = files.filter(isAudio);
+    if (audio.length && SC.addSoundFiles) SC.addSoundFiles(audio);
+    files = files.filter((f) => !isAudio(f));
+    if (!files.length) return;
+    const added = [];
+    const before = snap();
+    let n = 0;
+    for (const f of files) {
+      const t = toast(`Uploading ${f.name || 'file'}…`, 'info', 0, true);
+      try {
+        const res = await upload(f, (p) => t.progress(p));
+        const dims = await mediaSize(res.src, res.kind).catch(() => ({ w: 640, h: 360 }));
+        const pos = at ? { x: at.x + n * 30, y: at.y + n * 30 } : null;
+        added.push(addMedia(res.kind, res.src, f.name || 'pasted', dims, pos).id);
+        n++;
+        t.close();
+      } catch (err) {
+        t.close();
+        toast(`${f.name || 'File'}: ${err.message}`, 'error', 6000);
+      }
+    }
+    if (added.length) {
+      pushHistory(before);
+      save();
+      S.sel = added;
+      renderAll();
+    }
+  }
+  async function addFromUrl(url, at) {
+    if (!/^https?:\/\//i.test(url)) { toast('That is not a web address (it must start with http:// or https://)', 'error'); return; }
+    const kind = VIDEO_EXT.test(url) ? 'video' : 'image';
+    let dims;
+    try { dims = await mediaSize(url, kind); } catch { toast('Could not load that address as an image or video', 'error'); return; }
+    const before = snap();
+    const name = decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || kind);
+    const it = addMedia(kind, url, name, dims, at);
+    pushHistory(before);
+    save();
+    S.sel = [it.id];
+    renderAll();
+  }
+  function addText() {
+    addItem(newItem({
+      type: 'text', name: 'Text', text: 'Your text', ...placeAt(700, 140), w: 700, h: 140,
+      fontFamily: 'Segoe UI', fontSize: 80, color: '#ffffff', fontWeight: '800', italic: false, align: 'center', valign: 'middle',
+      lineHeight: 1.15, letterSpacing: 0, strokeColor: '#000000', strokeWidth: 0, shadow: true, shadowColor: '#000000', shadowBlur: 12,
+      bgColor: '#000000', bgAlpha: 0, padding: 0, radius: 0,
+    }));
+    const ta = $('#props textarea');
+    if (ta) { ta.focus(); ta.select(); }
+  }
+  function addShape() {
+    addItem(newItem({
+      type: 'shape', name: 'Shape', ...placeAt(480, 270), w: 480, h: 270,
+      shape: 'rect', fill: '#9146ff', fillAlpha: 0.35, borderColor: '#ffffff', borderWidth: 6, radius: 18,
+    }));
+  }
+  async function addWeb() {
+    const url = await promptModal({
+      title: 'Add browser source',
+      label: 'Page address',
+      placeholder: 'https://streamelements.com/overlay/…',
+      note: 'Alert boxes, chat widgets, goal bars… any web page. Transparent pages show through on stream, just like an OBS browser source.',
+    });
+    if (url === null) return;
+    const clean = url.trim();
+    if (clean && !/^https?:\/\//i.test(clean)) { toast('The address must start with http:// or https://', 'error'); return; }
+    let name = 'Browser source';
+    try { if (clean) name = new URL(clean).hostname; } catch { /* keep default */ }
+    addItem(newItem({ type: 'web', name, url: clean, nonce: 0, ...placeAt(800, 600), w: 800, h: 600 }));
+  }
+
+  // drag & drop / paste
+  let dragDepth = 0;
+  const hasDropData = (e) => [...(e.dataTransfer?.types || [])].some((t) => t === 'Files' || t === 'text/uri-list');
+  viewport.addEventListener('dragenter', (e) => { if (hasDropData(e)) { dragDepth++; viewport.classList.add('dropping'); } });
+  viewport.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; viewport.classList.remove('dropping'); } });
+  viewport.addEventListener('dragover', (e) => { if (hasDropData(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  viewport.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    viewport.classList.remove('dropping');
+    const at = toWorld(e.clientX, e.clientY);
+    const files = [...e.dataTransfer.files];
+    if (files.length) { importFiles(files, at); return; }
+    const url = (e.dataTransfer.getData('text/uri-list') || '').split('\n').find((l) => l && !l.startsWith('#'));
+    if (url) addFromUrl(url.trim(), at);
+  });
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => e.preventDefault());
+
+  const isTyping = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  document.addEventListener('paste', (e) => {
+    if (isTyping(e.target)) return;
+    pasteEventSeen = true;
+    e.preventDefault();
+    if (itemClipFresh()) { pasteItems(); return; }
+    const files = [...(e.clipboardData?.files || [])];
+    if (files.length) { e.preventDefault(); importFiles(files, null); return; }
+    const text = (e.clipboardData?.getData('text') || '').trim();
+    if (text === CLIP_MARK || !text) { pasteItems(); return; }
+    if (/^https?:\/\/\S+$/i.test(text)) { addFromUrl(text, null); return; }
+    pasteItems();
+  });
+
+  // ------------------------------------------------------------------ keyboard
+  document.addEventListener('keydown', (e) => {
+    if (isTyping(e.target)) {
+      if (e.key === 'Escape') e.target.blur();
+      return;
+    }
+    if ($('.modal-back')) return;
+    const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+    let handled = true;
+    if (e.code === 'Space') { if (!S.space) { S.space = true; viewport.classList.add('space'); } }
+    else if (mod && k === 'z' && !e.shiftKey) undo();
+    else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) redo();
+    else if (mod && k === 'd') duplicateSelection();
+    else if (mod && k === 'g' && e.shiftKey) ungroupSel();
+    else if (mod && k === 'g') groupSel();
+    else if (mod && k === 'a') setSel(S.scene.items.filter((i) => i.visible && !i.locked).map((i) => i.id));
+    else if (mod && k === 'c') copySel();
+    else if (mod && k === 'x') cutSel();
+    else if (mod && k === 'v') { onPasteKey(); handled = false; } // let the browser's paste event through too
+    else if (mod && e.key === ']') reorder('front');
+    else if (mod && e.key === '[') reorder('back');
+    else if (mod) handled = false;
+    else if (k === 'delete' || k === 'backspace') deleteSel();
+    else if (k === 'escape') { hideMenus(); setSel([]); }
+    else if (k.startsWith('arrow')) {
+      const step = e.shiftKey ? 10 : 1;
+      nudge(k === 'arrowleft' ? -step : k === 'arrowright' ? step : 0, k === 'arrowup' ? -step : k === 'arrowdown' ? step : 0);
+    }
+    else if (e.key === ']') reorder('forward');
+    else if (e.key === '[') reorder('backward');
+    else if (k === 'f' && e.shiftKey) fitAll();
+    else if (k === 'f' || k === '0') fitStage();
+    else if (k === '1') zoomCenter(1 / S.zoom);
+    else if (k === '+' || k === '=') zoomCenter(1.25);
+    else if (k === '-' || k === '_') zoomCenter(0.8);
+    else if (k === 'h') setPreview({ visible: !S.scene.preview.visible });
+    else if (k === 't') addText();
+    else if (k === 'l') toggleFlag('locked');
+    else handled = false;
+    if (handled) e.preventDefault();
+  });
+  document.addEventListener('keyup', (e) => {
+    if (e.code === 'Space') { S.space = false; viewport.classList.remove('space'); }
+  });
+  window.addEventListener('blur', () => { S.space = false; viewport.classList.remove('space'); });
+
+  // ------------------------------------------------------------------ properties panel
+  const numField = (key, label, kind = 'int', step = 1) =>
+    `<label class="num"><b data-scrub="${key}" data-step="${step}" title="Drag to change">${label}</b><input type="number" data-key="${key}" data-kind="${kind}" step="${step}"></label>`;
+  const rangeField = (key, label, min, max, step, kind = 'num', unit = '') =>
+    `<label class="row"><span>${label}</span><input type="range" data-key="${key}" data-kind="${kind}" min="${min}" max="${max}" step="${step}"><output data-out="${key}" data-unit="${unit}"></output></label>`;
+  const colorField = (key, label) => `<label class="row"><span>${label}</span><input type="color" data-key="${key}" data-kind="text"></label>`;
+  const checkField = (key, label) => `<label class="row check"><input type="checkbox" data-key="${key}" data-kind="check"> ${label}</label>`;
+  const seg = (key, opts) => `<div class="seg" data-seg="${key}">${opts.map(([v, l]) => `<button type="button" data-set="${key}" data-val="${v}">${l}</button>`).join('')}</div>`;
+  const btn = (cmd, ic, title, text = '') => `<button class="btn ${text ? '' : 'icon'}" data-cmd="${cmd}" title="${title}">${icon(ic, 15)}${text ? `<span>${text}</span>` : ''}</button>`;
+
+  const soundRow = (muted) => `<label class="row"><span>Volume</span>
+      <button type="button" class="btn icon small snd-btn ${muted ? '' : 'on'}" data-cmd="mute" title="${muted ? 'Muted on stream: click to unmute' : 'Click to mute on stream'}">${icon(muted ? 'mute' : 'volume', 15)}</button>
+      <input type="range" data-key="volume" data-kind="pct" min="0" max="100" step="1"><output data-out="volume" data-unit="%"></output></label>`;
+
+  function renderProps() {
+    const el = $('#props');
+    const sel = selItems();
+    $('#inspector').hidden = !sel.length;
+    if (!sel.length) { el.innerHTML = ''; return; }
+    const it = sel[0];
+    const multi = sel.length > 1;
+    const grp = multi ? selectedGroup() : null;
+    $('#props-title').textContent = grp ? grp.name : multi ? `${sel.length} items selected` : it.name;
+    let h = '';
+    const stored = sel.every(offStage), hidden = sel.every((i) => !i.visible);
+    if (hidden) h += `<p class="note-chip warn">${icon('eyeoff', 13)}<span>Hidden: not shown on stream.</span>${btn('hide', 'eye', 'Show on stream', 'Show')}</p>`;
+    else if (stored) h += `<p class="note-chip">${icon('folder', 13)}<span>In storage (outside the stream frame): not on stream.</span></p>`;
+    if (sel.some((i) => i.locked)) h += `<p class="note-chip warn">${icon('lock', 13)}<span>Locked: can't be moved.</span>${btn('lock', 'unlock', 'Unlock (L)', 'Unlock')}</p>`;
+    if (grp) {
+      h += `<label class="row"><span>Group</span><input type="text" id="group-name" value="${esc(grp.name)}" maxlength="120"></label>
+        <div class="btnrow">${btn('ungroup', 'ungroup', 'Ungroup (Ctrl+Shift+G)', 'Ungroup')}</div>
+        <p class="tip">Double-click an item in the group to edit it on its own.</p>`;
+    } else if (multi) {
+      h += `<div class="btnrow">${btn('group', 'group', 'Group these items (Ctrl+G)', 'Group')}</div>`;
+    } else if (it.groupId && groupById(it.groupId)) {
+      h += `<div class="btnrow">${btn('leaveGroup', 'ungroup', 'Take this item out of its group', 'Remove from “' + esc(groupById(it.groupId).name) + '”')}</div>`;
+    }
+    if (!multi) {
+      h += `<label class="row"><span>Name</span><input type="text" data-key="name" data-kind="text" maxlength="120"></label>`;
+      h += `<div class="grid2">${numField('x', 'X')}${numField('y', 'Y')}${numField('w', 'W')}${numField('h', 'H')}${numField('rotation', '°', 'num', 1)}
+        <button class="btn small ${S.keepAspect ? 'on' : ''}" data-cmd="aspect" title="Keep aspect ratio when typing W / H">${icon('link', 14)} Ratio</button></div>`;
+    }
+    h += rangeField('opacity', 'Opacity', 0, 100, 1, 'pct', '%');
+    h += `<div class="subhead">Arrange</div><div class="btnrow">
+      ${btn('alignL', 'alignL', multi ? 'Align left edges' : 'Stick to left edge of stream')}
+      ${btn('alignC', 'alignC', multi ? 'Align horizontal centers' : 'Center horizontally on stream')}
+      ${btn('alignR', 'alignR', multi ? 'Align right edges' : 'Stick to right edge of stream')}
+      ${btn('alignT', 'alignT', multi ? 'Align top edges' : 'Stick to top of stream')}
+      ${btn('alignM', 'alignM', multi ? 'Align vertical centers' : 'Center vertically on stream')}
+      ${btn('alignB', 'alignB', multi ? 'Align bottom edges' : 'Stick to bottom of stream')}
+      ${btn('flipX', 'flipH', 'Flip horizontally')}${btn('flipY', 'flipV', 'Flip vertically')}
+    </div><div class="btnrow">
+      ${btn('center', 'center', 'Center on the stream', 'Center')}
+      ${btn('fit', 'fit', 'Scale to fit inside the stream', 'Fit')}
+      ${btn('fill', 'expand', 'Stretch to cover the whole stream', 'Fill')}
+      ${!multi && it.natW ? btn('natural', 'image', 'Original pixel size', '1:1') : ''}
+    </div>`;
+
+    if (!multi && (it.type === 'image' || it.type === 'video')) {
+      h += `<div class="subhead">${it.type === 'video' ? 'Video' : 'Image'}</div>`;
+      h += `<label class="row"><span>Fit</span>${seg('fit', [['fill', 'Stretch'], ['contain', 'Contain'], ['cover', 'Cover']])}</label>`;
+      h += rangeField('radius', 'Corners', 0, Math.round(Math.min(it.w, it.h) / 2), 1, 'int', 'px');
+      if (it.type === 'video') {
+        h += checkField('loop', 'Loop');
+        h += soundRow(it.muted);
+        h += `<p class="tip">Sound plays in the OBS overlay. Switch on “Editor audio” in the top bar to hear it here too. In OBS, tick “Control audio via OBS” to mix it.</p>`;
+      }
+      if (/^https?:/.test(it.src)) h += `<p class="tip">Linked from the web: if that site removes the file it disappears.</p>`;
+    }
+    if (!multi && it.type === 'text') {
+      h += `<div class="subhead">Text</div>
+        <label class="row"><textarea data-key="text" data-kind="text" rows="3" spellcheck="false"></textarea></label>
+        <label class="row"><span>Font</span><input type="text" data-key="fontFamily" data-kind="text" list="font-list" spellcheck="false"></label>
+        <div class="grid2">${numField('fontSize', 'Px')}
+          <select data-key="fontWeight" data-kind="text" class="num" style="padding:0 6px">
+            ${[['300', 'Light'], ['400', 'Regular'], ['600', 'Semibold'], ['700', 'Bold'], ['800', 'Extra bold'], ['900', 'Black']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
+          </select></div>
+        ${colorField('color', 'Color')}
+        <label class="row"><span>Align</span>${seg('align', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']])}</label>
+        <label class="row"><span>Vertical</span>${seg('valign', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']])}</label>
+        ${checkField('italic', 'Italic')}
+        ${rangeField('lineHeight', 'Line h.', 0.6, 3, 0.05, 'num', '')}
+        ${rangeField('letterSpacing', 'Spacing', -10, 40, 0.5, 'num', 'px')}
+        <div class="subhead">Outline & shadow</div>
+        <label class="row"><span>Outline</span><input type="color" data-key="strokeColor" data-kind="text"><input type="range" data-key="strokeWidth" data-kind="num" min="0" max="30" step="0.5"><output data-out="strokeWidth" data-unit="px"></output></label>
+        ${checkField('shadow', 'Drop shadow')}
+        <label class="row"><span>Shadow</span><input type="color" data-key="shadowColor" data-kind="text"><input type="range" data-key="shadowBlur" data-kind="num" min="0" max="80" step="1"><output data-out="shadowBlur" data-unit="px"></output></label>
+        <div class="subhead">Background</div>
+        <label class="row"><span>Fill</span><input type="color" data-key="bgColor" data-kind="text"><input type="range" data-key="bgAlpha" data-kind="pct" min="0" max="100" step="1"><output data-out="bgAlpha" data-unit="%"></output></label>
+        ${rangeField('padding', 'Padding', 0, 200, 1, 'int', 'px')}
+        ${rangeField('radius', 'Corners', 0, 200, 1, 'int', 'px')}
+        <p class="tip">Any Google Font name works (e.g. “Bangers”), installed fonts too.</p>`;
+    }
+    if (!multi && it.type === 'shape') {
+      h += `<div class="subhead">Shape</div>
+        <label class="row"><span>Type</span>${seg('shape', [['rect', 'Rectangle'], ['ellipse', 'Ellipse']])}</label>
+        <label class="row"><span>Fill</span><input type="color" data-key="fill" data-kind="text"><input type="range" data-key="fillAlpha" data-kind="pct" min="0" max="100" step="1"><output data-out="fillAlpha" data-unit="%"></output></label>
+        <label class="row"><span>Border</span><input type="color" data-key="borderColor" data-kind="text"><input type="range" data-key="borderWidth" data-kind="int" min="0" max="60" step="1"><output data-out="borderWidth" data-unit="px"></output></label>
+        ${it.shape === 'rect' ? rangeField('radius', 'Corners', 0, Math.round(Math.min(it.w, it.h) / 2), 1, 'int', 'px') : ''}`;
+    }
+    if (!multi && it.type === 'web') {
+      h += `<div class="subhead">Browser source</div>
+        <label class="row"><input type="url" data-key="url" data-kind="url" placeholder="https://…" spellcheck="false"></label>
+        <div class="btnrow">${btn('reload', 'reload', 'Reload the page in the editor and in OBS', 'Reload')}</div>
+        <p class="tip">Alert boxes, chat, goals… The page is shown here as a preview and runs live in the OBS overlay.</p>`;
+    }
+    const vids = sel.filter((i) => i.type === 'video');
+    if (multi && vids.length) {
+      h += `<div class="subhead">Sound (${vids.length} video${vids.length > 1 ? 's' : ''})</div>` + soundRow(vids.every((v) => v.muted));
+    }
+    h += `<div class="btnrow" style="margin-top:12px">
+      ${btn('duplicate', 'copy', 'Duplicate (Ctrl+D)', 'Duplicate')}
+      ${btn('lock', it.locked ? 'unlock' : 'lock', 'Lock / unlock (L)', it.locked ? 'Unlock' : 'Lock')}
+      <span class="spacer"></span>
+      <button class="btn danger" data-cmd="delete" title="Delete (Del)">${icon('trash', 15)}<span>Delete</span></button></div>`;
+    el.innerHTML = h;
+    updatePropValues(true);
+  }
+
+  // Fill inputs from the first selected item without touching the field being typed in.
+  function updatePropValues(force) {
+    const sel = selItems(), it = sel[0];
+    if (!it) return;
+    for (const inp of $$('#props [data-key]')) {
+      if (!force && inp === document.activeElement) continue;
+      const key = inp.dataset.key, kind = inp.dataset.kind;
+      const src = sel.find((i) => i[key] !== undefined) || it; // e.g. volume comes from the first video
+      const v = src[key];
+      if (v === undefined) continue;
+      if (kind === 'check') inp.checked = !!v;
+      else if (kind === 'pct') inp.value = Math.round(v * 100);
+      else if (kind === 'num' && inp.type === 'number') inp.value = Math.round(v * 10) / 10;
+      else inp.value = v;
+      const out = $(`#props output[data-out="${key}"]`);
+      if (out) out.textContent = (kind === 'pct' ? Math.round(v * 100) : Math.round(v * 10) / 10) + (out.dataset.unit || '');
+    }
+    for (const sg of $$('#props [data-seg]')) {
+      const v = it[sg.dataset.seg];
+      for (const b of $$('button', sg)) b.classList.toggle('on', b.dataset.val === v);
+    }
+    for (const k of ['flipX', 'flipY']) { const b = $(`#props [data-cmd="${k}"]`); if (b) b.classList.toggle('on', !!it[k]); }
+  }
+
+  function parseInput(inp) {
+    const kind = inp.dataset.kind;
+    if (kind === 'check') return inp.checked;
+    if (kind === 'text') return inp.value;
+    if (kind === 'url') return inp.value.trim();
+    const n = Number(inp.value);
+    if (!Number.isFinite(n) || inp.value === '') return undefined;
+    if (kind === 'pct') return clamp(n / 100, 0, 1);
+    if (kind === 'int') return Math.round(n);
+    return n;
+  }
+  function applyProp(key, value) {
+    if (value === undefined) return;
+    for (const it of selItems()) {
+      // Turning the volume up means you want to hear it: unmute.
+      if (key === 'volume' && it.type === 'video' && value > 0) it.muted = false;
+      if (key === 'url' && value && !/^https?:\/\//i.test(value)) continue;
+      if (!(key in it) && key !== 'opacity') continue;
+      if ((key === 'w' || key === 'h')) {
+        value = Math.max(1, value);
+        if (S.keepAspect) {
+          const ratio = it.w / it.h;
+          const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+          if (key === 'w') { it.w = value; it.h = Math.max(1, Math.round(value / ratio)); }
+          else { it.h = value; it.w = Math.max(1, Math.round(value * ratio)); }
+          it.x = Math.round(cx - it.w / 2); it.y = Math.round(cy - it.h / 2);
+          continue;
+        }
+      }
+      it[key] = value;
+    }
+    liveRefresh();
+    if (key === 'name') { $('#props-title').textContent = value; }
+  }
+  const propsEl = $('#props');
+  propsEl.addEventListener('focusin', () => { S.propBefore = snap(); });
+  propsEl.addEventListener('input', (e) => {
+    const inp = e.target.closest('[data-key]');
+    if (!inp) return;
+    if (S.propBefore === null) S.propBefore = snap();
+    applyProp(inp.dataset.key, parseInput(inp));
+    sendLive();
+  });
+  propsEl.addEventListener('change', (e) => {
+    const inp = e.target.closest('[data-key]');
+    if (!inp) return;
+    applyProp(inp.dataset.key, parseInput(inp));
+    commitProps();
+    if (['url', 'shape', 'w', 'h', 'volume'].includes(inp.dataset.key)) renderProps();
+  });
+  // Group name field (not an item property).
+  propsEl.addEventListener('change', (e) => {
+    if (e.target.id !== 'group-name') return;
+    const g = selectedGroup(), val = e.target.value.trim().slice(0, 120);
+    if (g && val && val !== g.name) mutate(() => { g.name = val; });
+  });
+  function commitProps() {
+    if (S.propBefore !== null && snap() !== S.propBefore) { pushHistory(S.propBefore); save(); }
+    S.propBefore = snap();
+  }
+  propsEl.addEventListener('click', (e) => {
+    const set = e.target.closest('[data-set]');
+    if (set) {
+      const key = set.dataset.set, val = set.dataset.val;
+      mutate(() => selItems().forEach((it) => { it[key] = val; }));
+      return;
+    }
+    const b = e.target.closest('[data-cmd]');
+    if (b) runCmd(b.dataset.cmd);
+  });
+  // Drag the little X/Y/W/H labels to scrub values.
+  propsEl.addEventListener('pointerdown', (e) => {
+    const lab = e.target.closest('[data-scrub]');
+    if (!lab) return;
+    e.preventDefault();
+    const key = lab.dataset.scrub, step = Number(lab.dataset.step) || 1;
+    const it = selItems()[0];
+    if (!it) return;
+    const before = snap(), start = e.clientX, v0 = it[key];
+    lab.setPointerCapture(e.pointerId);
+    const move = (ev) => { applyProp(key, Math.round(v0 + (ev.clientX - start) * step * (ev.shiftKey ? 10 : 1))); sendLive(); };
+    const up = () => {
+      lab.removeEventListener('pointermove', move);
+      lab.removeEventListener('pointerup', up);
+      if (snap() !== before) { pushHistory(before); save(); }
+    };
+    lab.addEventListener('pointermove', move);
+    lab.addEventListener('pointerup', up);
+  });
+
+  function runCmd(cmd) {
+    const C = {
+      delete: deleteSel, duplicate: () => duplicateSelection(), copy: copySel, cut: cutSel,
+      paste: () => pasteItems(), pasteHere: () => pasteItems(S.ctxPoint),
+      front: () => reorder('front'), forward: () => reorder('forward'), backward: () => reorder('backward'), back: () => reorder('back'),
+      alignL: () => align('left'), alignC: () => align('hcenter'), alignR: () => align('right'),
+      alignT: () => align('top'), alignM: () => align('vmiddle'), alignB: () => align('bottom'),
+      center: centerOnStage, fit: () => fitToStage(false), fill: () => fitToStage(true), natural: naturalSize,
+      flipX: () => toggleFlag('flipX'), flipY: () => toggleFlag('flipY'), lock: () => toggleFlag('locked'), hide: () => toggleFlag('visible'),
+      aspect: () => { S.keepAspect = !S.keepAspect; renderProps(); },
+      group: groupSel, ungroup: ungroupSel, leaveGroup: removeFromGroup,
+      mute: () => {
+        const vids = selItems().filter((i) => i.type === 'video');
+        if (!vids.length) return;
+        const mute = !vids.every((v) => v.muted);
+        mutate(() => vids.forEach((v) => { v.muted = mute; if (!mute && !v.volume) v.volume = 1; }));
+      },
+      reload: () => mutate(() => selItems().forEach((it) => { if (it.type === 'web') it.nonce = Date.now(); })),
+      addText, addShape, addWeb, importFile: () => $('#file-input').click(),
+      fitStage, fitAll, togglePreview: () => setPreview({ visible: !S.scene.preview.visible }),
+      selectAll: () => setSel(S.scene.items.filter((i) => i.visible && !i.locked).map((i) => i.id)),
+      logout: async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; },
+    };
+    if (C[cmd]) C[cmd]();
+  }
+
+  // ------------------------------------------------------------------ stream preview
+  const PREVIEW_TIPS = {
+    twitch: 'The Twitch player runs a few seconds behind. If this overlay is already in OBS you will see it twice: the delayed copy is what viewers see.',
+    screen: 'Pick the OBS window or a fullscreen projector for a near-zero-delay preview. The capture is fit into the frame.',
+    camera: 'Start “Virtual Camera” in OBS and pick it here: you get the exact OBS output with almost no delay.',
+    none: 'The checkerboard is your transparent stream area.',
+  };
+  let previewKey = '';
+  function updatePreview() {
+    const p = S.scene.preview;
+    previewEl.style.opacity = p.opacity;
+    let key = p.visible ? `${p.source}|${p.channel}` : 'hidden';
+    if (p.visible && (p.source === 'screen' || p.source === 'camera')) key += '|' + (S.capture && S.capture.source === p.source ? S.capture.id : 'off');
+    if (key === previewKey) return;
+    previewKey = key;
+    previewEl.innerHTML = '';
+    if (!p.visible) return;
+    if (p.source === 'twitch' && p.channel) {
+      const f = document.createElement('iframe');
+      f.src = `https://player.twitch.tv/?channel=${encodeURIComponent(p.channel)}&parent=${encodeURIComponent(location.hostname)}&muted=true&autoplay=true`;
+      f.allow = 'autoplay; fullscreen';
+      f.tabIndex = -1;
+      previewEl.appendChild(f);
+    } else if ((p.source === 'screen' || p.source === 'camera') && S.capture && S.capture.source === p.source) {
+      const v = document.createElement('video');
+      v.muted = true; v.autoplay = true; v.playsInline = true;
+      v.srcObject = S.capture.stream;
+      previewEl.appendChild(v);
+    } else {
+      const msg = p.source === 'twitch' ? 'Enter a Twitch channel in the sidebar'
+        : p.source === 'screen' ? 'Click “Choose window…” in the sidebar'
+          : p.source === 'camera' ? 'Click “Start camera” in the sidebar' : '';
+      previewEl.innerHTML = `<div class="pv-placeholder">${stageW()} × ${stageH()}<small>${esc(msg)}</small></div>`;
+    }
+  }
+  function updatePreviewPanel() {
+    const p = S.scene.preview;
+    $('#pv-visible').checked = p.visible;
+    $('#pv-source').value = p.source;
+    if (document.activeElement !== $('#pv-channel')) $('#pv-channel').value = p.channel;
+    $('#pv-opacity').value = p.opacity;
+    $('#pv-opacity-out').textContent = Math.round(p.opacity * 100) + '%';
+    $('#pv-channel-row').hidden = p.source !== 'twitch';
+    $('#pv-device-row').hidden = p.source !== 'camera';
+    $('#pv-capture-row').hidden = !(p.source === 'screen' || p.source === 'camera');
+    const live = S.capture && S.capture.source === p.source;
+    $('#pv-capture').textContent = live ? 'Stop' : p.source === 'screen' ? 'Choose window…' : 'Start camera';
+    $('#pv-capture-state').textContent = live ? '● live' : '';
+    $('#pv-tip').textContent = PREVIEW_TIPS[p.source] || '';
+    $('#btn-preview').classList.toggle('on', p.visible);
+  }
+  function setPreview(patch) {
+    Object.assign(S.scene.preview, patch);
+    if (S.capture && S.capture.source !== S.scene.preview.source) stopCapture();
+    save();
+    updatePreview();
+    updatePreviewPanel();
+  }
+  function stopCapture() {
+    if (!S.capture) return;
+    S.capture.stream.getTracks().forEach((t) => t.stop());
+    S.capture = null;
+  }
+  async function startCapture() {
+    const p = S.scene.preview;
+    stopCapture();
+    try {
+      let stream;
+      if (p.source === 'screen') {
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 } }, audio: false });
+      } else {
+        const video = { width: { ideal: stageW() }, height: { ideal: stageH() } };
+        if (p.deviceId) video.deviceId = { exact: p.deviceId };
+        try { stream = await navigator.mediaDevices.getUserMedia({ video, audio: false }); }
+        catch (err) {
+          if (!p.deviceId) throw err;
+          delete video.deviceId;
+          stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+        }
+        refreshDevices();
+      }
+      const cap = { stream, source: p.source, id: rid() };
+      S.capture = cap;
+      stream.getVideoTracks()[0].addEventListener('ended', () => {
+        if (S.capture === cap) { S.capture = null; previewKey = ''; updatePreview(); updatePreviewPanel(); }
+      });
+    } catch (err) {
+      if (err.name !== 'NotAllowedError') toast('Could not start capture: ' + err.message, 'error');
+    }
+    previewKey = '';
+    updatePreview();
+    updatePreviewPanel();
+  }
+  async function refreshDevices() {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    const sel = $('#pv-device');
+    sel.innerHTML = '<option value="">Default camera</option>' + devs.map((d, i) =>
+      `<option value="${esc(d.deviceId)}">${esc(d.label || 'Camera ' + (i + 1))}</option>`).join('');
+    sel.value = S.scene.preview.deviceId || '';
+  }
+  $('#pv-visible').addEventListener('change', (e) => setPreview({ visible: e.target.checked }));
+  $('#pv-source').addEventListener('change', (e) => {
+    setPreview({ source: e.target.value, visible: true });
+    if (e.target.value === 'camera') refreshDevices();
+  });
+  $('#pv-channel').addEventListener('change', (e) => setPreview({ channel: e.target.value.trim().replace(/^.*twitch\.tv\//i, '').replace(/[^a-zA-Z0-9_]/g, '') }));
+  $('#pv-channel').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+  $('#pv-device').addEventListener('change', (e) => { setPreview({ deviceId: e.target.value }); if (S.capture) startCapture(); });
+  $('#pv-opacity').addEventListener('input', (e) => setPreview({ opacity: Number(e.target.value) }));
+  $('#pv-capture').addEventListener('click', () => {
+    if (S.capture && S.capture.source === S.scene.preview.source) { stopCapture(); previewKey = ''; updatePreview(); updatePreviewPanel(); }
+    else startCapture();
+  });
+
+  // ------------------------------------------------------------------ menus
+  function hideMenus() { $('#ctxmenu').hidden = true; $('#usermenu').hidden = true; }
+  function showMenuAt(menu, x, y) {
+    menu.hidden = false;
+    const r = menu.getBoundingClientRect();
+    menu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
+    menu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+  }
+  function showContextMenu(x, y) {
+    const sel = selItems();
+    const entry = (cmd, ic, label, kbd = '') => `<button data-cmd="${cmd}">${icon(ic, 15)}${label}${kbd ? `<kbd>${kbd}</kbd>` : ''}</button>`;
+    const hasClip = readJsonLS('sc-clipboard', []).length > 0;
+    S.ctxPoint = toWorld(x, y);
+    let h;
+    if (sel.length) {
+      const it = sel[0];
+      const grouping = sel.length > 1 && !selectedGroup() ? entry('group', 'group', 'Group', 'Ctrl+G') : '';
+      const ungrouping = sel.some((i) => i.groupId)
+        ? (selectedGroup() ? entry('ungroup', 'ungroup', 'Ungroup', 'Ctrl+Shift+G') : entry('leaveGroup', 'ungroup', 'Remove from group')) : '';
+      const sound = sel.some((i) => i.type === 'video')
+        ? entry('mute', sel.filter((i) => i.type === 'video').every((v) => v.muted) ? 'volume' : 'mute',
+          sel.filter((i) => i.type === 'video').every((v) => v.muted) ? 'Unmute on stream' : 'Mute on stream') : '';
+      h = entry('duplicate', 'copy', 'Duplicate', 'Ctrl+D') + entry('copy', 'copy', 'Copy', 'Ctrl+C') + entry('cut', 'copy', 'Cut', 'Ctrl+X') +
+        (hasClip ? entry('pasteHere', 'copy', 'Paste here', 'Ctrl+V') : '') + '<hr>' +
+        (grouping || ungrouping ? grouping + ungrouping + '<hr>' : '') + (sound ? sound + '<hr>' : '') +
+        entry('front', 'front', 'Bring to front', 'Ctrl+]') + entry('forward', 'front', 'Bring forward', ']') +
+        entry('backward', 'back', 'Send backward', '[') + entry('back', 'back', 'Send to back', 'Ctrl+[') + '<hr>' +
+        entry('center', 'center', 'Center on stream') + entry('fit', 'fit', 'Fit to stream') + entry('fill', 'expand', 'Fill stream') + '<hr>' +
+        entry('lock', it.locked ? 'unlock' : 'lock', it.locked ? 'Unlock' : 'Lock', 'L') + (sel.every((i) => !i.visible) ? entry('hide', 'eye', 'Show on stream') : entry('hide', 'eyeoff', 'Hide from stream')) +
+        entry('delete', 'trash', 'Delete', 'Del');
+    } else {
+      h = (hasClip ? entry('pasteHere', 'copy', 'Paste here', 'Ctrl+V') : '') + entry('importFile', 'upload', 'Import files…') + entry('addText', 'text', 'Add text', 'T') +
+        entry('addShape', 'shape', 'Add shape') + entry('addWeb', 'web', 'Add browser source') + '<hr>' +
+        entry('togglePreview', S.scene.preview.visible ? 'eyeoff' : 'eye', S.scene.preview.visible ? 'Hide preview' : 'Show preview', 'H') +
+        entry('fitStage', 'fit', 'Zoom to stream', 'F') + entry('fitAll', 'expand', 'Zoom to everything', 'Shift+F') +
+        entry('selectAll', 'check', 'Select all', 'Ctrl+A');
+    }
+    const menu = $('#ctxmenu');
+    menu.innerHTML = h;
+    showMenuAt(menu, x, y);
+  }
+  for (const m of ['#ctxmenu', '#usermenu']) {
+    $(m).addEventListener('click', (e) => {
+      const b = e.target.closest('[data-cmd]');
+      if (!b) return;
+      hideMenus();
+      runCmd(b.dataset.cmd);
+    });
+  }
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu') && !e.target.closest('#btn-user')) hideMenus(); });
+
+  // ------------------------------------------------------------------ modals & toasts
+  function modal({ title, body, buttons }) {
+    return new Promise((resolve) => {
+      const back = document.createElement('div');
+      back.className = 'modal-back';
+      back.innerHTML = `<div class="modal"><header>${esc(title)}</header><div class="body">${body}</div><footer>${buttons.map((b, i) =>
+        `<button class="btn ${b.primary ? 'primary' : ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</footer></div>`;
+      $('#modal-root').appendChild(back);
+      const close = (val) => { back.remove(); resolve(val); };
+      back.addEventListener('pointerdown', (e) => { if (e.target === back) close(null); });
+      back.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') close(null);
+        if (e.key === 'Enter' && e.target.tagName === 'INPUT') { const p = buttons.findIndex((b) => b.primary); if (p >= 0) close(buttons[p].value(back)); }
+      });
+      back.querySelector('footer').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-i]');
+        if (b) close(buttons[b.dataset.i].value ? buttons[b.dataset.i].value(back) : null);
+      });
+      hydrateIcons(back);
+      const first = back.querySelector('input, button.primary');
+      if (first) setTimeout(() => first.focus(), 0);
+      back._close = close;
+    });
+  }
+  function promptModal({ title, label, value = '', placeholder = '', note = '' }) {
+    return modal({
+      title,
+      body: `<label class="row"><span>${esc(label)}</span><input type="text" id="prompt-input" value="${esc(value)}" placeholder="${esc(placeholder)}" spellcheck="false"></label>${note ? `<p class="note">${esc(note)}</p>` : ''}`,
+      buttons: [{ label: 'Cancel' }, { label: 'Add', primary: true, value: (root) => $('#prompt-input', root).value }],
+    });
+  }
+  function toast(msg, kind = 'info', ms = 3500, withBar = false) {
+    const el = document.createElement('div');
+    el.className = 'toast ' + kind;
+    el.innerHTML = `<div class="msg"></div>${withBar ? '<div class="bar"><i></i></div>' : ''}`;
+    $('.msg', el).textContent = msg;
+    $('#toasts').appendChild(el);
+    const api = {
+      close: () => el.remove(),
+      set: (m) => { $('.msg', el).textContent = m; },
+      progress: (p) => { const b = $('.bar i', el); if (b) b.style.width = Math.round(p * 100) + '%'; },
+    };
+    if (ms) setTimeout(api.close, ms);
+    return api;
+  }
+
+  const overlayUrl = () => `${location.origin}/overlay/${S.me.overlayKey}`;
+  async function copyObsUrl() {
+    try {
+      await navigator.clipboard.writeText(overlayUrl());
+      toast(`Overlay URL copied. In OBS add a Browser Source with width ${stageW()} and height ${stageH()}.`, 'ok', 6000);
+    } catch {
+      openSettings();
+    }
+  }
+
+  const PRESETS = [[1920, 1080, '1080p (1920 × 1080)'], [2560, 1440, '1440p (2560 × 1440)'], [3840, 2160, '4K (3840 × 2160)'],
+    [1280, 720, '720p (1280 × 720)'], [1080, 1920, 'Vertical (1080 × 1920)'], [1080, 1080, 'Square (1080 × 1080)']];
+  async function openSettings() {
+    const W = stageW(), H = stageH();
+    const presetOpts = PRESETS.map(([w, h, l]) => `<option value="${w}x${h}" ${w === W && h === H ? 'selected' : ''}>${l}</option>`).join('');
+    const custom = !PRESETS.some(([w, h]) => w === W && h === H);
+    const p = modal({
+      title: 'Settings',
+      body: `
+        <h4>OBS overlay</h4>
+        <label class="row"><input type="text" id="set-url" readonly value="${esc(overlayUrl())}"><button class="btn small" id="set-copy">Copy</button><a class="btn small" href="${esc(overlayUrl())}" target="_blank" rel="noopener" id="set-open">Open</a></label>
+        <p class="note">In OBS: <b>Sources → + → Browser</b>, paste this URL, set width <b>${W}</b> and height <b>${H}</b>, and put it above your game/camera sources.
+          Changes you make here appear in OBS instantly. Tick <b>Control audio via OBS</b> if your videos play sound.</p>
+        <p class="note">Anyone with this link can see your overlay. <button class="btn small danger" id="set-regen">Make a new link</button> to invalidate the old one.</p>
+
+        <h4>Stream resolution</h4>
+        <label class="row"><span>Preset</span><select id="set-preset">${presetOpts}<option value="custom" ${custom ? 'selected' : ''}>Custom…</option></select></label>
+        <label class="row"><span>Size</span><input type="number" id="set-w" value="${W}" min="16" max="8192"> × <input type="number" id="set-h" value="${H}" min="16" max="8192"></label>
+        <label class="row check"><input type="checkbox" id="set-scale" checked> Scale everything to match the new size</label>
+        <p class="note">Use your OBS <b>Base (Canvas) Resolution</b> (Settings → Video).</p>
+
+        <h4>Shortcuts</h4>
+        <div class="keys">
+          <span><kbd>Wheel</kbd></span><span>Zoom at cursor (as far out as you like)</span>
+          <span><kbd>Right/Middle drag</kbd> · <kbd>Space</kbd>+drag</span><span>Pan the canvas</span>
+          <span><kbd>F</kbd> · <kbd>Shift</kbd>+<kbd>F</kbd> · <kbd>1</kbd></span><span>Zoom to stream · to everything · 100%</span>
+          <span><kbd>H</kbd></span><span>Show / hide stream preview</span>
+          <span><kbd>Shift</kbd> while resizing</span><span>Toggle keep-aspect</span>
+          <span><kbd>Shift</kbd> while rotating</span><span>Snap to 15°</span>
+          <span><kbd>Ctrl</kbd> while moving</span><span>No snapping</span>
+          <span><kbd>Alt</kbd>+drag</span><span>Drag a copy</span>
+          <span><kbd>Ctrl</kbd>+<kbd>G</kbd> · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></span><span>Group · ungroup</span>
+          <span><kbd>Double-click</kbd> a grouped item</span><span>Edit it on its own</span>
+          <span><kbd>Arrows</kbd> (+<kbd>Shift</kbd>)</span><span>Nudge 1 px (10 px)</span>
+          <span><kbd>[</kbd> <kbd>]</kbd> (+<kbd>Ctrl</kbd>)</span><span>Backward / forward (to back / front)</span>
+          <span><kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd>/<kbd>D</kbd>/<kbd>Z</kbd>/<kbd>Y</kbd></span><span>Copy · paste (also images) · duplicate · undo · redo</span>
+        </div>`,
+      buttons: [{ label: 'Close' }, {
+        label: 'Apply resolution', primary: true,
+        value: (root) => ({ w: Number($('#set-w', root).value), h: Number($('#set-h', root).value), scale: $('#set-scale', root).checked }),
+      }],
+    });
+    const root = $('#modal-root .modal-back:last-child');
+    $('#set-preset', root).addEventListener('change', (e) => {
+      if (e.target.value === 'custom') return;
+      const [w, h] = e.target.value.split('x');
+      $('#set-w', root).value = w; $('#set-h', root).value = h;
+    });
+    $('#set-copy', root).addEventListener('click', () => {
+      navigator.clipboard.writeText(overlayUrl()).then(() => toast('Overlay URL copied', 'ok', 2000), () => { $('#set-url', root).select(); });
+    });
+    $('#set-regen', root).addEventListener('click', async () => {
+      if (!confirm('Make a new overlay link? The old link stops working, so you will need to update OBS.')) return;
+      const r = await fetch('/api/overlay-key', { method: 'POST' });
+      const j = await r.json();
+      S.me.overlayKey = j.overlayKey;
+      $('#set-url', root).value = overlayUrl();
+      $('#set-open', root).href = overlayUrl();
+      toast('New overlay link created. Update the URL in OBS.', 'warn', 6000);
+    });
+    const res = await p;
+    if (!res) return;
+    const nw = Math.round(clamp(res.w || W, 16, 8192)), nh = Math.round(clamp(res.h || H, 16, 8192));
+    if (nw === W && nh === H) return;
+    mutate(() => {
+      if (res.scale) {
+        const sx = nw / W, sy = nh / H, sm = Math.min(sx, sy);
+        for (const it of S.scene.items) {
+          it.x = Math.round(it.x * sx); it.y = Math.round(it.y * sy);
+          it.w = Math.max(1, Math.round(it.w * sx)); it.h = Math.max(1, Math.round(it.h * sy));
+          if (it.type === 'text') { it.fontSize = Math.max(1, Math.round(it.fontSize * sm)); it.strokeWidth *= sm; it.padding = Math.round(it.padding * sm); }
+          if (it.type === 'shape') it.borderWidth = Math.round(it.borderWidth * sm);
+        }
+      }
+      S.scene.stage = { width: nw, height: nh };
+    });
+    previewKey = '';
+    updatePreview();
+    fitStage();
+    toast(`Stream size is now ${nw} × ${nh}. Set the same size on the OBS browser source.`, 'ok', 6000);
+  }
+
+  // ------------------------------------------------------------------ floating inspector
+  const inspector = $('#inspector');
+  (function setupInspector() {
+    const saved = readJsonLS('sc-inspector', null);
+    if (saved) { inspector.style.left = saved.x + 'px'; inspector.style.top = saved.y + 'px'; inspector.classList.toggle('collapsed', !!saved.c); }
+    const persist = () => localStorage.setItem('sc-inspector', JSON.stringify({ x: inspector.offsetLeft, y: inspector.offsetTop, c: inspector.classList.contains('collapsed') }));
+    const keepInside = () => {
+      if (inspector.hidden || !inspector.style.left) return; // docked top-right until you drag it
+      const wrap = $('#canvas-wrap').getBoundingClientRect();
+      inspector.style.left = clamp(inspector.offsetLeft, 0, Math.max(0, wrap.width - inspector.offsetWidth)) + 'px';
+      inspector.style.top = clamp(inspector.offsetTop, 0, Math.max(0, wrap.height - 40)) + 'px';
+    };
+    $('#inspector-collapse').addEventListener('click', () => { inspector.classList.toggle('collapsed'); persist(); });
+    $('#inspector-head').addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      const sx = e.clientX - inspector.offsetLeft, sy = e.clientY - inspector.offsetTop;
+      const head = e.currentTarget;
+      head.setPointerCapture(e.pointerId);
+      const move = (ev) => { inspector.style.left = ev.clientX - sx + 'px'; inspector.style.top = ev.clientY - sy + 'px'; keepInside(); };
+      const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); persist(); };
+      head.addEventListener('pointermove', move);
+      head.addEventListener('pointerup', up);
+    });
+    new ResizeObserver(keepInside).observe($('#canvas-wrap'));
+  })();
+
+  // ------------------------------------------------------------------ preview popover
+  const previewPop = $('#preview-pop');
+  $('#btn-preview-menu').addEventListener('click', () => {
+    previewPop.hidden = !previewPop.hidden;
+    if (!previewPop.hidden) {
+      const b = $('#btn-preview').getBoundingClientRect(), wrap = $('#canvas-wrap').getBoundingClientRect();
+      previewPop.style.left = clamp(b.left - wrap.left, 8, wrap.width - 330) + 'px';
+      if (S.scene.preview.source === 'camera') refreshDevices();
+    }
+    $('#btn-preview-menu').classList.toggle('on', !previewPop.hidden);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!previewPop.hidden && !e.target.closest('#preview-pop') && !e.target.closest('#btn-preview-menu')) {
+      previewPop.hidden = true;
+      $('#btn-preview-menu').classList.remove('on');
+    }
+  });
+
+  // ------------------------------------------------------------------ shared with studio.js
+  window.SC = {
+    S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS,
+    get renderer() { return renderer; },
+    onRender: null,     // studio.js: redraw the sound list
+    onEvent: null,      // studio.js: live sound messages
+    addSoundFiles: null, // studio.js: import audio files
+  };
+
+  // ------------------------------------------------------------------ toolbar wiring
+  $('#btn-import').addEventListener('click', () => $('#file-input').click());
+  $('#file-input').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) importFiles(files, null); });
+  $('#btn-url').addEventListener('click', async () => {
+    const url = await promptModal({ title: 'Add from URL', label: 'Address', placeholder: 'https://…/image.gif', note: 'Direct link to an image, GIF or video (.png .jpg .gif .webp .mp4 .webm). It is linked, not copied.' });
+    if (url && url.trim()) addFromUrl(url.trim(), null);
+  });
+  $('#btn-text').addEventListener('click', addText);
+  $('#btn-shape').addEventListener('click', addShape);
+  $('#btn-web').addEventListener('click', addWeb);
+  $('#btn-undo').addEventListener('click', undo);
+  $('#btn-redo').addEventListener('click', redo);
+  $('#btn-preview').addEventListener('click', () => setPreview({ visible: !S.scene.preview.visible }));
+  $('#btn-zoom-in').addEventListener('click', () => zoomCenter(1.25));
+  $('#btn-zoom-out').addEventListener('click', () => zoomCenter(0.8));
+  $('#zoom-label').addEventListener('click', fitStage);
+  $('#btn-fit-all').addEventListener('click', fitAll);
+  $('#btn-obs').addEventListener('click', copyObsUrl);
+  $('#btn-settings').addEventListener('click', openSettings);
+  $('#btn-user').addEventListener('click', (e) => {
+    const m = $('#usermenu');
+    if (!m.hidden) { m.hidden = true; return; }
+    const r = e.currentTarget.getBoundingClientRect();
+    showMenuAt(m, r.right - 220, r.bottom + 6);
+  });
+
+  boot().catch((err) => {
+    console.error(err);
+    document.body.innerHTML = `<div style="padding:40px;color:#fff;font:14px system-ui">Could not load the editor: ${esc(err.message)}. Is the server running?</div>`;
+  });
+})();

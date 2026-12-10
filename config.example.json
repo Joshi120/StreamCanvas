@@ -1,0 +1,12 @@
+{
+  "port": 7070,
+  "host": "127.0.0.1",
+  "baseUrl": "http://localhost:7070",
+  "dataDir": "data",
+  "twitchClientId": "",
+  "twitchClientSecret": "",
+  "allowedTwitchLogins": [],
+  "allowLocalLogin": true,
+  "maxUploadMB": 500,
+  "maxStorageMB": 2048
+}

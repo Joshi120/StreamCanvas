@@ -1,0 +1,308 @@
+/*
+ * Studio: a soundboard on the right side of the editor.
+ * Sounds are played by the OBS overlay page (so they go out on stream). The editor keeps its own
+ * silent copy of each sound to drive the progress bars; switch on the headphones to hear it here too.
+ */
+(() => {
+  'use strict';
+  const SC = window.SC;
+  const $ = (s, r = document) => r.querySelector(s);
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+  const fmt = (t) => {
+    t = Math.max(0, t || 0);
+    return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  };
+  const list = $('#sound-list');
+  const studio = $('#studio');
+  const players = new Map(); // sound id -> { audio, src }
+  let overlays = 0;
+
+  const sounds = () => (SC.S.scene.sounds = SC.S.scene.sounds || []);
+  const soundById = (id) => sounds().find((s) => s.id === id);
+  const master = () => (SC.S.scene.soundMaster == null ? 1 : SC.S.scene.soundMaster);
+
+  // ------------------------------------------------------------ local players
+  function player(so) {
+    let p = players.get(so.id);
+    if (!p || p.src !== so.src) {
+      if (p) p.audio.pause();
+      const audio = new Audio(so.src);
+      audio.preload = 'auto';
+      const id = so.id;
+      audio.addEventListener('loadedmetadata', () => {
+        const cur = soundById(id);
+        if (cur && !cur.duration && Number.isFinite(audio.duration)) { cur.duration = Math.round(audio.duration * 100) / 100; SC.save(); }
+        updateRow(id);
+      });
+      for (const ev of ['play', 'pause', 'ended']) audio.addEventListener(ev, () => updateRow(id));
+      p = { audio, src: so.src };
+      players.set(so.id, p);
+    }
+    applyAudioSettings(so, p.audio);
+    return p;
+  }
+  function applyAudioSettings(so, audio) {
+    audio.loop = !!so.loop;
+    audio.volume = so.muted ? 0 : clamp01(so.volume * master());
+    audio.muted = !SC.S.audio; // heard in the editor only with the headphones on
+  }
+  function send(action, id, extra = {}) {
+    return fetch('/api/sound', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, id, clientId: SC.CLIENT_ID, ...extra }),
+    }).catch(() => SC.toast('Could not reach the server', 'error'));
+  }
+
+  // ------------------------------------------------------------ transport
+  function toggle(id) {
+    const so = soundById(id);
+    if (!so) return;
+    const a = player(so).audio;
+    if (a.paused) {
+      if (a.ended || (a.duration && a.currentTime >= a.duration - 0.05)) a.currentTime = 0;
+      a.play().catch(() => {});
+      send('play', id, { time: a.currentTime });
+      if (!overlays) SC.toast('No OBS overlay is open, so this is not going out on stream right now.', 'warn', 3500);
+    } else {
+      a.pause();
+      send('pause', id, { time: a.currentTime });
+    }
+  }
+  function stop(id) {
+    const p = players.get(id);
+    if (p) { p.audio.pause(); p.audio.currentTime = 0; }
+    send('stop', id);
+    updateRow(id);
+  }
+  function stopAll() {
+    for (const [id, p] of players) { p.audio.pause(); p.audio.currentTime = 0; updateRow(id); }
+    send('stopall');
+  }
+  function seek(id, t, commit) {
+    const p = players.get(id);
+    if (!p) return;
+    p.audio.currentTime = t;
+    updateRow(id);
+    if (commit) send('seek', id, { time: t, playing: !p.audio.paused });
+  }
+  // Another editor tab (or a reconnect) changed playback: follow it.
+  function applyRemote(id, st) {
+    const so = soundById(id);
+    if (!so) return;
+    const a = player(so).audio;
+    let t = st.time || 0;
+    if (a.duration && so.loop) t %= a.duration;
+    if (!st.playing || Math.abs(a.currentTime - t) > 0.25) { try { a.currentTime = t; } catch { /* loading */ } }
+    if (st.playing) a.play().catch(() => {}); else a.pause();
+    updateRow(id);
+  }
+
+  // ------------------------------------------------------------ rendering
+  const I = (n, s = 16) => window.icon(n, s);
+  function render() {
+    renderHead();
+    const all = sounds();
+    if (document.activeElement && document.activeElement.closest('#sound-list .sname[contenteditable=true]')) return;
+    if (!all.length) {
+      list.innerHTML = `<div class="empty">${I('music', 28)}<br>No sounds yet.<br>Click <b>Add sounds</b> or drop MP3, WAV or OGG files here.<br>
+        Each sound gets its own play, pause, stop, loop and volume, and plays on stream through the OBS overlay.</div>`;
+    } else {
+      list.innerHTML = all.map((so) => `
+        <div class="sound" data-id="${so.id}">
+          <div class="sound-top">
+            <button class="play" data-act="toggle" title="Play / pause">${I('play')}</button>
+            <span class="sname" title="Double-click to rename">${SC.esc(so.name)}</span>
+            <button class="ibtn ${so.loop ? 'on' : ''}" data-act="loop" title="Loop ${so.loop ? 'on' : 'off'}">${I('loop')}</button>
+            <button class="ibtn" data-act="stop" title="Stop">${I('stop', 14)}</button>
+            <button class="ibtn del" data-act="delete" title="Remove sound">${I('trash')}</button>
+          </div>
+          <div class="seek" data-act="seek" title="Click or drag to jump"><div class="fill"></div><div class="knob"></div></div>
+          <div class="sound-bottom">
+            <span class="time">0:00 / ${fmt(so.duration)}</span>
+            <button class="ibtn ${so.muted ? 'off' : ''}" data-act="mute" title="${so.muted ? 'Muted: click to unmute' : 'Mute'}">${I(so.muted ? 'mute' : 'volume')}</button>
+            <input type="range" data-act="volume" min="0" max="100" step="1" value="${Math.round(so.volume * 100)}" title="Volume">
+            <output>${Math.round(so.volume * 100)}%</output>
+          </div>
+        </div>`).join('');
+    }
+    for (const so of all) { player(so); updateRow(so.id); }
+    // Drop players of removed sounds.
+    for (const [id, p] of players) if (!soundById(id)) { p.audio.pause(); players.delete(id); }
+  }
+  function renderHead() {
+    const st = $('#obs-status');
+    st.classList.toggle('live', overlays > 0);
+    st.textContent = overlays > 0
+      ? `OBS overlay connected${overlays > 1 ? ` (${overlays})` : ''}: sounds go out on stream`
+      : 'OBS overlay not open: sounds are only heard on stream while it is';
+    const m = $('#studio-master');
+    if (document.activeElement !== m) m.value = Math.round(master() * 100);
+    $('#studio-master-out').textContent = Math.round(master() * 100) + '%';
+    const mon = $('#studio-monitor');
+    mon.classList.toggle('on', !!SC.S.audio);
+    mon.title = SC.S.audio ? 'Hearing sounds and videos in the editor (click to stop)' : 'Also hear sounds and videos here in the editor';
+  }
+  function updateRow(id) {
+    const row = list.querySelector(`.sound[data-id="${id}"]`);
+    const p = players.get(id), so = soundById(id);
+    if (!row || !p || !so) return;
+    const a = p.audio;
+    const dur = Number.isFinite(a.duration) ? a.duration : so.duration || 0;
+    const playing = !a.paused && !a.ended;
+    row.classList.toggle('playing', playing);
+    const pb = row.querySelector('.play');
+    const want = playing ? 'pause' : 'play';
+    if (pb.dataset.icon !== want) { pb.dataset.icon = want; pb.innerHTML = I(want); }
+    const f = dur ? clamp01(a.currentTime / dur) : 0;
+    row.querySelector('.fill').style.width = f * 100 + '%';
+    row.querySelector('.knob').style.left = f * 100 + '%';
+    row.querySelector('.time').textContent = `${fmt(a.currentTime)} / ${fmt(dur)}`;
+  }
+  setInterval(() => { for (const [id, p] of players) if (!p.audio.paused) updateRow(id); }, 100);
+
+  // ------------------------------------------------------------ interaction
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    const row = e.target.closest('.sound');
+    if (!b || !row) return;
+    const id = row.dataset.id, so = soundById(id);
+    if (!so) return;
+    switch (b.dataset.act) {
+      case 'toggle': toggle(id); break;
+      case 'stop': stop(id); break;
+      case 'loop': so.loop = !so.loop; SC.save(); render(); break;
+      case 'mute': so.muted = !so.muted; SC.save(); render(); break;
+      case 'delete': removeSound(id); break;
+    }
+  });
+  list.addEventListener('input', (e) => {
+    if (e.target.dataset.act !== 'volume') return;
+    const row = e.target.closest('.sound'), so = soundById(row.dataset.id);
+    so.volume = Number(e.target.value) / 100;
+    if (so.volume > 0 && so.muted) { so.muted = false; const mb = row.querySelector('[data-act=mute]'); mb.classList.remove('off'); mb.innerHTML = I('volume'); }
+    row.querySelector('output').textContent = e.target.value + '%';
+    applyAudioSettings(so, player(so).audio);
+    SC.save(); // the overlay picks up the new volume live
+  });
+  // Seek bar: click or drag.
+  list.addEventListener('pointerdown', (e) => {
+    const bar = e.target.closest('.seek');
+    if (!bar) return;
+    const id = bar.closest('.sound').dataset.id, p = players.get(id);
+    if (!p || !Number.isFinite(p.audio.duration)) return;
+    const at = (ev) => { const r = bar.getBoundingClientRect(); return clamp01((ev.clientX - r.left) / r.width) * p.audio.duration; };
+    bar.setPointerCapture(e.pointerId);
+    seek(id, at(e), false);
+    const move = (ev) => seek(id, at(ev), false);
+    const up = (ev) => { bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); seek(id, at(ev), true); };
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('pointerup', up);
+  });
+  list.addEventListener('dblclick', (e) => {
+    const name = e.target.closest('.sname');
+    if (!name) return;
+    const so = soundById(name.closest('.sound').dataset.id);
+    name.contentEditable = 'true';
+    name.focus();
+    document.getSelection().selectAllChildren(name);
+    const finish = (commit) => {
+      name.removeEventListener('blur', onBlur);
+      name.contentEditable = 'false';
+      const val = name.textContent.trim().slice(0, 120);
+      if (commit && val) { so.name = val; SC.save(); }
+      render();
+    };
+    const onBlur = () => finish(true);
+    name.addEventListener('blur', onBlur);
+    name.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); name.blur(); }
+      if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+    });
+  });
+
+  function removeSound(id) {
+    const all = sounds(), idx = all.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+    const [so] = all.splice(idx, 1);
+    stop(id);
+    SC.save();
+    render();
+    // Undo straight from the notification.
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.innerHTML = `<div class="msg" style="display:flex;align-items:center;gap:10px">Removed “${SC.esc(so.name)}”
+      <button class="btn small" style="margin-left:auto">Undo</button></div>`;
+    $('#toasts').appendChild(el);
+    const timer = setTimeout(() => el.remove(), 7000);
+    el.querySelector('button').addEventListener('click', () => {
+      clearTimeout(timer);
+      el.remove();
+      sounds().splice(Math.min(idx, sounds().length), 0, so);
+      SC.save();
+      render();
+    });
+  }
+
+  async function addSoundFiles(files) {
+    for (const f of files) {
+      const t = SC.toast(`Uploading ${f.name}…`, 'info', 0, true);
+      try {
+        const res = await SC.upload(f, (p) => t.progress(p));
+        if (res.kind !== 'audio') throw new Error('not a sound file');
+        sounds().push({ id: SC.rid(), name: f.name.replace(/\.[^.]+$/, '').slice(0, 120) || 'Sound', src: res.src, volume: 1, loop: false, muted: false, duration: 0 });
+        SC.save();
+        render();
+      } catch (err) {
+        SC.toast(`${f.name}: ${err.message}`, 'error', 6000);
+      }
+      t.close();
+    }
+  }
+
+  // header controls
+  $('#studio-add').addEventListener('click', () => $('#sound-input').click());
+  $('#sound-input').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) addSoundFiles(files); });
+  $('#studio-stopall').addEventListener('click', stopAll);
+  $('#studio-master').addEventListener('input', (e) => {
+    SC.S.scene.soundMaster = Number(e.target.value) / 100;
+    $('#studio-master-out').textContent = e.target.value + '%';
+    for (const so of sounds()) applyAudioSettings(so, player(so).audio);
+    SC.save();
+  });
+  $('#studio-monitor').addEventListener('click', () => {
+    SC.S.audio = !SC.S.audio;
+    localStorage.setItem('sc-editor-audio', SC.S.audio ? '1' : '0');
+    SC.renderer.audio = SC.S.audio;
+    SC.renderer.render(SC.S.scene.items);
+    for (const so of sounds()) applyAudioSettings(so, player(so).audio);
+    renderHead();
+    SC.toast(SC.S.audio ? 'You now hear sounds and videos in the editor too' : 'Editor is silent again (stream audio is unchanged)', 'info', 2500);
+  });
+
+  // drop sound files onto the Studio
+  let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  studio.addEventListener('dragenter', (e) => { if (hasFiles(e)) { depth++; studio.classList.add('dropping'); } });
+  studio.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; studio.classList.remove('dropping'); } });
+  studio.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  studio.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    depth = 0;
+    studio.classList.remove('dropping');
+    const files = [...e.dataTransfer.files];
+    const audio = files.filter((f) => (f.type || '').startsWith('audio/') || /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)$/i.test(f.name));
+    if (files.length > audio.length) SC.toast('Images and videos go on the canvas: drop them there.', 'warn', 3500);
+    if (audio.length) addSoundFiles(audio);
+  });
+
+  // ------------------------------------------------------------ hooks from the editor
+  SC.addSoundFiles = addSoundFiles;
+  SC.onRender = render;
+  SC.onEvent = (msg) => {
+    if (msg.type === 'overlays') { overlays = msg.count; renderHead(); }
+    else if (msg.type === 'sound' && msg.origin !== SC.CLIENT_ID) applyRemote(msg.id, msg);
+    else if (msg.type === 'sounds') for (const [id, st] of Object.entries(msg.states || {})) applyRemote(id, st);
+  };
+})();

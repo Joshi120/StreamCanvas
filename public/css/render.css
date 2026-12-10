@@ -1,0 +1,16 @@
+/* Shared by editor and overlay: keep these identical so placement stays 1:1. */
+.sc-root { position: absolute; left: 0; top: 0; width: 0; height: 0; color-scheme: normal; }
+.sc-item { position: absolute; box-sizing: border-box; transform-origin: 50% 50%; }
+.sc-inner { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: 0; display: block; box-sizing: border-box; }
+img.sc-inner, video.sc-inner { object-fit: fill; }
+iframe.sc-inner { background: transparent; color-scheme: normal; }
+.sc-text {
+  display: flex; flex-direction: column; white-space: pre-wrap; overflow-wrap: break-word;
+  paint-order: stroke fill; overflow: visible;
+}
+
+/* editor-only helpers */
+.sc-editor .sc-inner { pointer-events: none; user-select: none; }
+.sc-editor .sc-item[data-type="web"] { outline: 1px dashed rgba(145, 70, 255, .7); outline-offset: -1px; }
+.sc-editor .sc-item[data-type="web"].sc-empty { background: repeating-linear-gradient(45deg, rgba(145,70,255,.10) 0 20px, rgba(145,70,255,.18) 20px 40px); }
+.sc-editor .sc-item.sc-ghost { opacity: .18 !important; outline: 1.5px dashed rgba(255,255,255,.6); outline-offset: -1px; }

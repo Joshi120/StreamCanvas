@@ -1,0 +1,28 @@
+# Render Blueprint: New → Blueprint on render.com, pick this repository, fill in the secret values.
+# A persistent disk keeps layouts and uploads across deploys. Disks need a paid instance (Starter or up).
+services:
+  - type: web
+    name: streamcanvas
+    runtime: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATA_DIR
+        value: /var/data
+      - key: TWITCH_CLIENT_ID
+        sync: false
+      - key: TWITCH_CLIENT_SECRET
+        sync: false
+      # Comma-separated Twitch logins allowed to use this server. Leave empty to allow anyone.
+      - key: ALLOWED_TWITCH_LOGINS
+        sync: false
+      - key: MAX_UPLOAD_MB
+        value: "500"
+      - key: MAX_STORAGE_MB
+        value: "2048"
+    disk:
+      name: streamcanvas-data
+      mountPath: /var/data
+      sizeGB: 5

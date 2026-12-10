@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamCanvas — Editor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%239146ff'/%3E%3Crect x='7' y='9' width='18' height='12' rx='2' fill='none' stroke='white' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/css/render.css">
+<link rel="stylesheet" href="/css/editor.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand"><span class="logo"></span>StreamCanvas</div>
+
+  <div class="group">
+    <button class="btn primary" id="btn-import" title="Import images, GIFs or videos (or drop / paste them onto the canvas)">
+      <i data-icon="upload"></i><span>Import</span></button>
+    <input type="file" id="file-input" multiple accept="image/*,video/*,audio/*,.gif,.webm,.mp4,.mov,.apng,.mp3,.wav,.ogg,.m4a" hidden>
+    <button class="btn" id="btn-url" title="Add an image, GIF or video from a web address"><i data-icon="link"></i><span>From URL</span></button>
+    <button class="btn" id="btn-text" title="Add text (T)"><i data-icon="text"></i><span>Text</span></button>
+    <button class="btn" id="btn-shape" title="Add a shape"><i data-icon="shape"></i><span>Shape</span></button>
+    <button class="btn" id="btn-web" title="Add a browser source (alerts, chat widgets…)"><i data-icon="web"></i><span>Browser source</span></button>
+  </div>
+
+  <div class="group">
+    <button class="btn icon" id="btn-undo" title="Undo (Ctrl+Z)"><i data-icon="undo"></i></button>
+    <button class="btn icon" id="btn-redo" title="Redo (Ctrl+Y)"><i data-icon="redo"></i></button>
+  </div>
+
+  <div class="spacer"></div>
+
+  <div class="group">
+    <div class="split">
+      <button class="btn toggle" id="btn-preview" title="Show / hide the stream preview (H)"><i data-icon="eye"></i><span>Preview</span></button>
+      <button class="btn icon toggle-caret" id="btn-preview-menu" title="Preview source (Twitch, screen capture, camera)"><i data-icon="chevron"></i></button>
+    </div>
+  </div>
+
+  <div class="group zoom">
+    <button class="btn icon" id="btn-zoom-out" title="Zoom out (-)"><i data-icon="minus"></i></button>
+    <button class="btn zoom-label" id="zoom-label" title="Zoom to fit the stream (F)">100%</button>
+    <button class="btn icon" id="btn-zoom-in" title="Zoom in (+)"><i data-icon="plus"></i></button>
+    <button class="btn icon" id="btn-fit-all" title="Show everything, including your storage area (Shift+F)"><i data-icon="fit"></i></button>
+  </div>
+
+  <div class="group">
+    <button class="btn accent" id="btn-obs" title="Copy the overlay URL for an OBS Browser Source"><i data-icon="obs"></i><span>OBS URL</span></button>
+    <button class="btn icon" id="btn-settings" title="Settings"><i data-icon="settings"></i></button>
+    <button class="user" id="btn-user" title="Account"><img id="user-avatar" alt=""><span id="user-name"></span></button>
+  </div>
+</header>
+
+<main id="workspace">
+  <div id="canvas-wrap">
+    <div id="viewport" tabindex="-1">
+      <div id="grid"></div>
+      <div id="world">
+        <div id="stage"><div id="preview"></div></div>
+        <div id="items"></div>
+      </div>
+      <div id="ui"></div>
+      <div id="drop-hint"><div><i data-icon="upload"></i>Drop to add to the canvas</div></div>
+      <div id="empty-hint">
+        <h2>Your canvas is empty</h2>
+        <p>Drop images, GIFs or videos anywhere, paste them with <kbd>Ctrl</kbd>+<kbd>V</kbd>, or use <b>Import</b>.<br>
+          Inside the purple frame = on stream, at exactly that spot. Outside it = your storage: zoom out and park things there.</p>
+      </div>
+    </div>
+
+    <!-- Floating inspector: appears for the selection -->
+    <section id="inspector" hidden>
+      <header id="inspector-head" title="Drag to move">
+        <i data-icon="sliders"></i><span id="props-title">Properties</span>
+        <button class="btn icon" id="inspector-collapse" title="Collapse"><i data-icon="chevron"></i></button>
+      </header>
+      <div id="props"></div>
+    </section>
+
+    <!-- Preview source popover -->
+    <section id="preview-pop" class="pop" hidden>
+      <h3><i data-icon="monitor"></i>Stream preview</h3>
+      <label class="row check"><input type="checkbox" id="pv-visible"> Show preview behind the overlay</label>
+      <label class="row"><span>Source</span>
+        <select id="pv-source">
+          <option value="twitch">Twitch channel (live player)</option>
+          <option value="screen">Screen / window capture</option>
+          <option value="camera">Camera (e.g. OBS Virtual Camera)</option>
+          <option value="none">None (transparent)</option>
+        </select>
+      </label>
+      <label class="row" id="pv-channel-row"><span>Channel</span><input type="text" id="pv-channel" placeholder="channel name" spellcheck="false"></label>
+      <label class="row" id="pv-device-row"><span>Camera</span><select id="pv-device"><option value="">Default camera</option></select></label>
+      <div class="row" id="pv-capture-row">
+        <button class="btn small" id="pv-capture">Start capture</button>
+        <span class="muted" id="pv-capture-state"></span>
+      </div>
+      <label class="row"><span>Opacity</span><input type="range" id="pv-opacity" min="0" max="1" step="0.05"><output id="pv-opacity-out"></output></label>
+      <p class="tip" id="pv-tip"></p>
+    </section>
+  </div>
+
+  <!-- Right side: Studio (soundboard) -->
+  <aside id="studio">
+    <div class="studio-tabs"><button class="tab on"><i data-icon="music"></i>Studio</button></div>
+    <div class="studio-head">
+      <div class="obs-status" id="obs-status" title="Sounds are played by the OBS overlay, so they go out on stream"></div>
+      <label class="row master"><span>Master</span>
+        <button type="button" class="btn icon small" id="studio-monitor" title="Also hear sounds and videos here in the editor"><i data-icon="headphones"></i></button>
+        <input type="range" id="studio-master" min="0" max="100" step="1"><output id="studio-master-out"></output></label>
+      <div class="studio-actions">
+        <button class="btn small primary" id="studio-add"><i data-icon="plus"></i><span>Add sounds</span></button>
+        <input type="file" id="sound-input" multiple accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus" hidden>
+        <button class="btn small" id="studio-stopall" title="Stop every sound"><i data-icon="stop"></i><span>Stop all</span></button>
+      </div>
+    </div>
+    <div id="sound-list"></div>
+    <div id="studio-drop"><div><i data-icon="music"></i>Drop sound files</div></div>
+  </aside>
+</main>
+
+<footer id="statusbar">
+  <span id="status-hint">Wheel: zoom · Right / middle drag or Space+drag: pan · Right-click an item for layer order, group, lock · Outside the frame = storage, not on stream</span>
+  <span class="spacer"></span>
+  <span id="status-pos"></span>
+  <span id="status-save" class="save-state">Saved</span>
+</footer>
+
+<div id="ctxmenu" class="menu" hidden></div>
+<div id="usermenu" class="menu" hidden>
+  <div class="menu-head" id="usermenu-head"></div>
+  <button data-cmd="logout"><i data-icon="logout"></i>Log out</button>
+</div>
+
+<div id="modal-root"></div>
+<div id="toasts"></div>
+
+<script src="/js/render.js"></script>
+<script src="/js/icons.js"></script>
+<script src="/js/editor.js"></script>
+<script src="/js/studio.js"></script>
+</body>
+</html>
