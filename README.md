@@ -19,7 +19,7 @@ Or double-click `start.bat`. Then open http://localhost:7070.
 3. Set the width and height to your stream size (1920 × 1080 by default). That size must match **Settings → Video → Base (Canvas) Resolution**.
 4. Put the source above your game and camera sources. Turn on **Control audio via OBS** if your videos play sound.
 
-Edits show up in OBS right away, even while you are still dragging. After you deploy a new version, the overlay in OBS reloads itself as soon as the server is back, so it always runs the same code as the editor.
+Edits show up in OBS right away, even while you are still dragging. After you deploy a new version, the overlay in OBS reloads itself as soon as the server is back, so it always runs the same code as the editor. If an OBS overlay still runs an old version (for example one loaded before this feature existed), the Studio shows a red warning: right-click the browser source in OBS → **Refresh** once. The status bar shows which version the server runs ("server aa763b0" = the git commit); if it isn't the latest commit on GitHub, the server hasn't been redeployed yet.
 
 ## Deploy on Render
 

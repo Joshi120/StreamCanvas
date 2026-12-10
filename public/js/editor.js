@@ -126,6 +126,10 @@
     // Moderators can edit everything, but the OBS link and moderator list belong to the owner.
     $('#btn-obs').hidden = !isOwner();
     document.title = `StreamCanvas — ${c.role === 'owner' ? 'My canvas' : c.displayName + "'s canvas"}`;
+    // Which code the server runs (on Render: the deployed commit). Compare with the latest commit on GitHub.
+    const v = a.server || {};
+    $('#status-version').textContent = `server ${v.version || '?'}`;
+    $('#status-version').title = `Code version running on the server (git commit ${v.version || 'unknown'}), started ${v.started ? new Date(v.started).toLocaleString() : 'unknown'}. If this isn't the latest commit on GitHub, the server hasn't been updated yet.`;
   }
   function setupFontList() {
     const dl = document.createElement('datalist');
@@ -450,7 +454,7 @@
         renderAll();
         flushSave();
         lastSelSent = null;
-        if (SC.onEvent) { SC.onEvent({ type: 'sounds', states: m.sounds }); SC.onEvent({ type: 'overlays', count: m.overlays }); }
+        if (SC.onEvent) { SC.onEvent({ type: 'sounds', states: m.sounds }); SC.onEvent({ type: 'overlays', count: m.overlays, outdated: m.overlaysOutdated }); }
         break;
       }
       case 'patch': applyRemote(m.patch); break;

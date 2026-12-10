@@ -510,3 +510,6 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 .peer-cursor.offscreen span { position: static; opacity: .85; }
 .peer-cursor span i { font-style: normal; margin-right: 3px; }
 .peer-cursor:not(.offscreen) span i { display: none; }
+.obs-status.outdated { color: #ffd59a; background: rgba(255,92,108,.12); border: 1px solid rgba(255,92,108,.45); border-radius: 7px; padding: 6px 8px; align-items: flex-start; }
+.obs-status.outdated::before { background: var(--err); margin-top: 4px; flex: none; }
+#status-version { font-variant-numeric: tabular-nums; opacity: .8; }

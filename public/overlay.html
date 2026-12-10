@@ -103,7 +103,7 @@
   function connect() {
     if (!wsWorked && wsFailures >= 3) return connectSSE();
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws/overlay?key=${encodeURIComponent(key)}`);
+    ws = new WebSocket(`${proto}://${location.host}/ws/overlay?key=${encodeURIComponent(key)}&v=3`);
     ws.onopen = () => { wsWorked = true; retryMs = 1000; status.textContent = 'live (websocket)'; };
     ws.onmessage = (ev) => { try { onMessage(JSON.parse(ev.data)); } catch { /* ignore bad message */ } };
     ws.onclose = () => {
@@ -114,7 +114,7 @@
     };
   }
   function connectSSE() {
-    es = new EventSource(`/api/overlay/${encodeURIComponent(key)}/events`);
+    es = new EventSource(`/api/overlay/${encodeURIComponent(key)}/events?v=3`);
     es.onopen = () => { status.textContent = 'live (fallback)'; };
     es.onmessage = (ev) => onMessage(JSON.parse(ev.data));
     es.onerror = () => {

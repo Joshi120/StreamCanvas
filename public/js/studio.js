@@ -15,7 +15,7 @@
   const list = $('#sound-list');
   const studio = $('#studio');
   const players = new Map(); // sound id -> { audio, src }
-  let overlays = 0;
+  let overlays = 0, outdated = 0;
 
   const sounds = () => (SC.S.scene.sounds = SC.S.scene.sounds || []);
   const soundById = (id) => sounds().find((s) => s.id === id);
@@ -136,10 +136,16 @@
   }
   function renderHead() {
     const st = $('#obs-status');
-    st.classList.toggle('live', overlays > 0);
-    st.textContent = overlays > 0
-      ? `OBS overlay connected${overlays > 1 ? ` (${overlays})` : ''}: sounds go out on stream`
-      : 'OBS overlay not open: sounds are only heard on stream while it is';
+    st.classList.toggle('live', overlays > 0 && !outdated);
+    st.classList.toggle('outdated', outdated > 0);
+    st.textContent = outdated > 0
+      ? `${outdated === overlays ? (overlays > 1 ? 'Your OBS overlays run an old version and ignore' : 'Your OBS overlay runs an old version and ignores') : `${outdated} of ${overlays} OBS overlays run an old version and ignore`} some changes (like stopping videos). In OBS: right-click the browser source → Refresh.`
+      : overlays > 0
+        ? `OBS overlay connected${overlays > 1 ? ` (${overlays})` : ''}: sounds go out on stream`
+        : 'OBS overlay not open: sounds are only heard on stream while it is';
+    renderVolumes();
+  }
+  function renderVolumes() {
     const m = $('#studio-master');
     if (document.activeElement !== m) m.value = Math.round(master() * 100);
     $('#studio-master-out').textContent = Math.round(master() * 100) + '%';
@@ -151,6 +157,7 @@
     mon.classList.toggle('on', !!SC.S.audio);
     mon.title = SC.S.audio ? 'Hearing sounds and videos in the editor (click to stop)' : 'Also hear sounds and videos here in the editor';
   }
+
   function updateRow(id) {
     const row = list.querySelector(`.sound[data-id="${id}"]`);
     const p = players.get(id), so = soundById(id);
@@ -320,7 +327,7 @@
   SC.addSoundFiles = addSoundFiles;
   SC.onRender = render;
   SC.onEvent = (msg) => {
-    if (msg.type === 'overlays') { overlays = msg.count; renderHead(); }
+    if (msg.type === 'overlays') { overlays = msg.count; outdated = msg.outdated || 0; renderHead(); }
     else if (msg.type === 'sound' && msg.origin !== SC.CLIENT_ID) applyRemote(msg.id, msg);
     else if (msg.type === 'sounds') for (const [id, st] of Object.entries(msg.states || {})) applyRemote(id, st);
   };

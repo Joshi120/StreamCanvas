@@ -392,8 +392,25 @@ const OVERLAY_BUILD = crypto.createHash('sha1')
   .update(['overlay.html', 'js/render.js', 'css/render.css'].map((f) => { try { return fs.readFileSync(path.join(PUBLIC_DIR, f)); } catch { return ''; } }).join('\n'))
   .digest('hex').slice(0, 12);
 const overlayCount = (uid) => (overlayStreams.get(uid) || new Set()).size + (overlaySockets.get(uid) || new Set()).size;
+// Current overlay pages connect with ?v=OVERLAY_PROTOCOL. Pages without it run old code (OBS never reloads by itself).
+const OVERLAY_PROTOCOL = 3;
+const overlayOutdated = (uid) => [...(overlayStreams.get(uid) || []), ...(overlaySockets.get(uid) || [])].filter((o) => !o.scCurrent).length;
+// Which code this server runs: the deployed commit on Render, the local git commit otherwise.
+const SERVER_VERSION = (() => {
+  if (process.env.RENDER_GIT_COMMIT) return process.env.RENDER_GIT_COMMIT.slice(0, 7);
+  try {
+    const head = fs.readFileSync(path.join(ROOT, '.git', 'HEAD'), 'utf8').trim();
+    if (!head.startsWith('ref:')) return head.slice(0, 7);
+    const ref = head.slice(5).trim();
+    try { return fs.readFileSync(path.join(ROOT, '.git', ref), 'utf8').trim().slice(0, 7); } catch { /* packed */ }
+    const line = fs.readFileSync(path.join(ROOT, '.git', 'packed-refs'), 'utf8').split('\n').find((l) => l.endsWith(' ' + ref));
+    return line ? line.slice(0, 7) : 'unknown';
+  } catch { return 'unknown'; }
+})();
+const SERVER_STARTED = Date.now();
 const sse = (obj) => `data: ${JSON.stringify(obj)}\n\n`;
-function openOverlayStream(req, res, uid) {
+function openOverlayStream(req, res, uid, current) {
+  res.scCurrent = current;
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -418,7 +435,7 @@ function closeOverlays(uid) {
 }
 // Editors show whether an OBS overlay is listening (that's where Studio sounds are heard).
 function notifyOverlayCount(uid) {
-  toRoom(uid, { type: 'overlays', count: overlayCount(uid) });
+  toRoom(uid, { type: 'overlays', count: overlayCount(uid), outdated: overlayOutdated(uid) });
 }
 
 // ---------------------------------------------------------------- editor rooms (WebSocket)
@@ -450,7 +467,7 @@ function joinRoom(ws, user, ownerId, role, cid) {
   rooms.get(ownerId).add(conn);
   ws.send({
     type: 'hello', you: { cid, color: conn.color }, scene: getScene(ownerId), sounds: soundSnapshot(ownerId),
-    overlays: overlayCount(ownerId),
+    overlays: overlayCount(ownerId), overlaysOutdated: overlayOutdated(ownerId),
   });
   sendPeers(ownerId);
   ws.onmessage = (text) => {
@@ -793,7 +810,7 @@ async function handle(req, res) {
   if (m && method === 'GET') {
     const owner = userByOverlayKey(m[1]);
     if (!owner || !isApproved(owner)) return sendJson(res, 404, { error: 'Unknown overlay' });
-    openOverlayStream(req, res, owner.id);
+    openOverlayStream(req, res, owner.id, Number(url.searchParams.get('v')) >= OVERLAY_PROTOCOL);
     res.write(sse({ type: 'build', build: OVERLAY_BUILD }));
     res.write(sse({ type: 'scene', scene: getScene(owner.id) }));
     res.write(sse({ type: 'sounds', states: soundSnapshot(owner.id) }));
@@ -831,6 +848,7 @@ async function handle(req, res) {
       note: user.note || '',
       isAdmin: admin,
       canvases: canvasesFor(user),
+      server: { version: SERVER_VERSION, started: SERVER_STARTED },
       pendingRequests: admin ? Object.values(users).filter((u) => accessStatus(u) === 'pending').length : 0,
     });
   }
@@ -967,6 +985,7 @@ server.on('upgrade', (req, socket) => {
     const ows = acceptUpgrade(req, socket);
     if (!ows) return rejectUpgrade(socket, 400, 'Bad Request');
     if (!overlaySockets.has(owner.id)) overlaySockets.set(owner.id, new Set());
+    ows.scCurrent = Number(url.searchParams.get('v')) >= OVERLAY_PROTOCOL;
     overlaySockets.get(owner.id).add(ows);
     ows.send({ type: 'build', build: OVERLAY_BUILD });
     ows.send({ type: 'scene', scene: getScene(owner.id) });
