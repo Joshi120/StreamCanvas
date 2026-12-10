@@ -426,3 +426,26 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 .mod-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line-2); font-size: 12.5px; }
 .mod-chip button { width: 20px; height: 20px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; }
 .mod-chip button:hover { background: rgba(255,92,108,.2); color: #ffc2c8; }
+
+/* ---------- zones (editor only, never on stream) */
+#zones { position: absolute; left: 0; top: 0; }
+.zone {
+  position: absolute; box-sizing: border-box; pointer-events: none; border-radius: calc(10px / var(--z, 1));
+  outline: calc(2px / var(--z, 1)) dashed var(--zc); outline-offset: 0;
+  background: color-mix(in srgb, var(--zc) 7%, transparent);
+}
+.zone.inbox { background: color-mix(in srgb, var(--zc) 10%, transparent); outline-style: solid; }
+.zone.sel { outline-width: calc(3px / var(--z, 1)); background: color-mix(in srgb, var(--zc) 13%, transparent); }
+.zone.danger { outline-color: var(--err); background: repeating-linear-gradient(45deg, rgba(255,92,108,.10) 0 calc(20px / var(--z, 1)), rgba(255,92,108,.04) 0 calc(40px / var(--z, 1))); }
+.zone-label {
+  position: absolute; transform: translateY(calc(-100% - 4px)); display: flex; align-items: center; gap: 5px; max-width: 320px;
+  padding: 2px 8px 2px 6px; border-radius: 6px; background: var(--zc); color: #0b0b10; font-size: 11.5px; font-weight: 700;
+  white-space: nowrap; pointer-events: auto; cursor: move; box-shadow: 0 2px 8px rgba(0,0,0,.35); z-index: 2;
+}
+.zone-label span { overflow: hidden; text-overflow: ellipsis; }
+.zone-label em { font-style: normal; font-weight: 600; font-size: 10px; padding: 0 5px; border-radius: 4px; background: rgba(0,0,0,.18); }
+.zone-label b { font-size: 10px; padding: 0 5px; border-radius: 4px; background: var(--err); color: #fff; }
+.zone-label.sel { box-shadow: 0 0 0 2px #fff, 0 2px 8px rgba(0,0,0,.35); }
+.zone-label.danger { background: var(--err); color: #fff; }
+.zone-frame { position: absolute; pointer-events: none; }
+.zone-frame .handle { border-color: #fff; background: var(--panel-2); }

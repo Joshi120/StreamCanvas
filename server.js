@@ -256,6 +256,26 @@ function sanitizeScene(s, uid) {
   }
   for (const it of out.items) if (it.groupId && !gseen.has(it.groupId)) delete it.groupId;
 
+  // Zones: labelled areas of the canvas for organising (editor only, never on stream). The "inbox" zone
+  // receives every newly imported or created item. Canvases from before zones existed get one next to the stream.
+  const rawZones = Array.isArray(s.zones) ? s.zones : s.zones === undefined ? [defaultInbox(out.stage)] : [];
+  out.zones = [];
+  const zseen = new Set();
+  let inboxSeen = false;
+  for (const z of rawZones.slice(0, 200)) {
+    if (!z || typeof z !== 'object') continue;
+    const id = typeof z.id === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(z.id) ? z.id : newKey(8);
+    if (zseen.has(id)) continue;
+    zseen.add(id);
+    const inbox = bool(z.inbox, false) && !inboxSeen;
+    if (inbox) inboxSeen = true;
+    out.zones.push({
+      id, name: str(z.name, 'Zone', 60) || 'Zone',
+      x: num(z.x, 0), y: num(z.y, 0), w: num(z.w, 800, 50, 1e6), h: num(z.h, 600, 50, 1e6),
+      color: color(z.color, '#4fa3ff'), inbox, catchDrops: bool(z.catchDrops, true), carry: bool(z.carry, true),
+    });
+  }
+
   // Studio sounds (soundboard). They play through the overlay, so they are heard on stream.
   out.soundMaster = num(s.soundMaster, 1, 0, 1);
   out.sounds = [];
@@ -273,6 +293,11 @@ function sanitizeScene(s, uid) {
     });
   }
   return out;
+}
+
+// Default "New media" zone: right of the stream with a gap, so new things never land on stream.
+function defaultInbox(stage) {
+  return { id: 'inbox', name: 'New media', x: Math.round(stage.width + 240), y: 0, w: Math.round(stage.width * 0.6), h: stage.height, color: '#3ddc97', inbox: true, catchDrops: true, carry: true };
 }
 
 function defaultScene(user) {

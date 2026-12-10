@@ -139,6 +139,7 @@
   }
   function applyView() {
     world.style.transform = `translate(${S.panX}px, ${S.panY}px) scale(${S.zoom})`;
+    world.style.setProperty('--z', S.zoom);
     // Adaptive dot grid: spacing is a power of ten in world units, never denser than ~14px on screen.
     const step = Math.pow(10, Math.ceil(Math.log10(14 / S.zoom)));
     const s = step * S.zoom, big = s * 10;
@@ -243,7 +244,7 @@
     renderer.render(S.scene.items);
     updatePreview();
     updatePreviewPanel();
-   
+    renderZones();
     renderProps();
     renderUI();
     updateUndoButtons();
@@ -323,6 +324,7 @@
         html += `<div class="peer-frame" style="${box(it)};--c:${p.color}">${n === 0 ? `<span>${esc(p.name)}</span>` : ''}</div>`;
       });
     }
+    html += zoneOverlay();
     if (sel.length && !d) html += selectionToolbar(sel);
     ui.innerHTML = html;
     sendSelection();
@@ -331,6 +333,7 @@
   // ------------------------------------------------------------------ selection
   function setSel(ids) {
     S.sel = ids.filter((id) => byId(id));
+    S.zoneSel = null;
     if (S.enteredGroup && !S.sel.some((id) => byId(id).groupId === S.enteredGroup)) S.enteredGroup = null;
    
     renderProps();
@@ -343,7 +346,7 @@
   // ------------------------------------------------------------------ history (your own steps only)
   // Each step remembers the canvas before and after it. Undo re-applies only what that step changed,
   // so it never throws away what someone else did on the shared canvas in the meantime.
-  const snap = () => JSON.stringify({ items: S.scene.items, stage: S.scene.stage, groups: S.scene.groups });
+  const snap = () => JSON.stringify({ items: S.scene.items, stage: S.scene.stage, groups: S.scene.groups, zones: S.scene.zones });
   function pushHistory(before) {
     S.history.push({ before, after: snap() });
     if (S.history.length > 200) S.history.shift();
@@ -473,6 +476,7 @@
     renderer.render(S.scene.items);
     updatePreview();
     updatePreviewPanel();
+    renderZones();
     if (inspector.contains(document.activeElement)) updatePropValues(); else renderProps();
     renderUI();
     $('#empty-hint').classList.toggle('hidden', S.scene.items.length > 0);
@@ -561,6 +565,7 @@
   }
   // Act on pointerdown: the overlay is redrawn on hover, which could swallow a click.
   ui.addEventListener('pointerdown', (e) => {
+    if (e.button === 0 && zonePointerDown(e)) return;
     if (!e.target.closest('.seltools')) return;
     e.stopPropagation();
     e.preventDefault();
@@ -700,6 +705,7 @@
     const vr = viewport.getBoundingClientRect();
     d.lx = e.clientX - vr.left;
     d.ly = e.clientY - vr.top;
+    if (d.kind === 'zmove' || d.kind === 'zresize') { zoneDragMove(d, w); return; }
 
     if (d.kind === 'pan') {
       const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
@@ -864,10 +870,237 @@
   function newItem(fields) {
     return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, ...fields };
   }
-  function addItem(it) {
+  function addItem(it, zone) {
     mutate(() => S.scene.items.push(it));
     setSel([it.id]);
+    announcePlacement([it], zone);
   }
+  let lastPlacedZone = null;
+  // ------------------------------------------------------------------ zones
+  // Labelled areas of the canvas for organising (never shown on stream). The "new media" zone (inbox)
+  // receives everything you import or create, so nothing lands on the stream by accident.
+  const zonesEl = $('#zones');
+  const ZONE_COLORS = ['#3ddc97', '#4fa3ff', '#ffb547', '#ff4fa3', '#a970ff', '#2dd4bf', '#ff7a45'];
+  const zones = () => (S.scene.zones = S.scene.zones || []);
+  const zoneById = (id) => zones().find((z) => z.id === id);
+  const inboxZone = () => zones().find((z) => z.inbox);
+  const zoneRect = (z) => ({ l: z.x, t: z.y, r: z.x + z.w, b: z.y + z.h });
+  const rectsOverlap = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+  const zoneOnStream = (z) => rectsOverlap(zoneRect(z), { l: 0, t: 0, r: stageW(), b: stageH() });
+
+  function renderZones() {
+    zonesEl.innerHTML = zones().map((z) => `<div class="zone ${z.inbox ? 'inbox' : ''} ${S.zoneSel === z.id ? 'sel' : ''} ${z.inbox && zoneOnStream(z) ? 'danger' : ''}"
+      style="left:${z.x}px;top:${z.y}px;width:${z.w}px;height:${z.h}px;--zc:${z.color}"></div>`).join('');
+  }
+  // Screen-space parts: name tags (drag to move the zone) and resize handles of the selected zone.
+  function zoneOverlay() {
+    const zm = S.zoom, px = S.panX, py = S.panY;
+    let html = '';
+    for (const z of zones()) {
+      const sx = z.x * zm + px, sy = z.y * zm + py, sw = z.w * zm, sh = z.h * zm;
+      const danger = z.inbox && zoneOnStream(z);
+      html += `<div class="zone-label ${S.zoneSel === z.id ? 'sel' : ''} ${danger ? 'danger' : ''}" data-zone="${z.id}" style="left:${sx}px;top:${sy}px;--zc:${z.color}"
+        title="Drag to move this zone${z.carry ? ' and everything in it' : ''}. Click for its settings.">${icon(z.inbox ? 'inbox' : 'folder', 12)}<span>${esc(z.name)}</span>
+        ${z.inbox ? '<em>new items</em>' : ''}${danger ? '<b>overlaps stream</b>' : ''}</div>`;
+      if (S.zoneSel === z.id && !(S.drag && S.drag.kind === 'zmove')) {
+        html += `<div class="zone-frame" style="left:${sx}px;top:${sy}px;width:${sw}px;height:${sh}px">` +
+          Object.entries(HANDLES).map(([h, [lx, ly]]) => `<div class="handle" data-zh="${h}" style="left:${lx}%;top:${ly}%;cursor:${CURSORS[(HANDLE_ANGLE[h] % 180) / 45]}"></div>`).join('') + '</div>';
+      }
+    }
+    return html;
+  }
+  function selectZone(id) {
+    S.sel = [];
+    S.enteredGroup = null;
+    S.zoneSel = id;
+    renderZones();
+    renderProps();
+    renderUI();
+  }
+  // Pointer down on a zone tag or handle (from the screen-space overlay).
+  function zonePointerDown(e) {
+    const label = e.target.closest('.zone-label'), handle = e.target.closest('[data-zh]');
+    if (!label && !handle) return false;
+    e.stopPropagation();
+    e.preventDefault();
+    hideMenus();
+    const w = toWorld(e.clientX, e.clientY);
+    const z = zoneById(label ? label.dataset.zone : S.zoneSel);
+    if (!z) return true;
+    if (S.zoneSel !== z.id) selectZone(z.id);
+    const before = snap();
+    if (handle) {
+      S.drag = { kind: 'zresize', id: z.id, h: handle.dataset.zh, z0: { ...z }, before };
+    } else {
+      // Carry along everything whose centre sits inside the zone.
+      const carried = z.carry ? S.scene.items.filter((it) => !it.locked && it.x + it.w / 2 >= z.x && it.x + it.w / 2 <= z.x + z.w
+        && it.y + it.h / 2 >= z.y && it.y + it.h / 2 <= z.y + z.h).map((it) => ({ id: it.id, x: it.x, y: it.y })) : [];
+      S.drag = { kind: 'zmove', id: z.id, start: w, z0: { ...z }, carried, before, moved: false };
+    }
+    viewport.setPointerCapture(e.pointerId);
+    return true;
+  }
+  function zoneDragMove(d, w) {
+    const z = zoneById(d.id);
+    if (!z) return;
+    if (d.kind === 'zmove') {
+      const dx = Math.round(w.x - d.start.x), dy = Math.round(w.y - d.start.y);
+      if (!d.moved && Math.hypot(dx, dy) * S.zoom < 3) return;
+      d.moved = true;
+      z.x = d.z0.x + dx; z.y = d.z0.y + dy;
+      for (const o of d.carried) { const it = byId(o.id); if (it) { it.x = o.x + dx; it.y = o.y + dy; } }
+      d.label = `${z.name}  X ${z.x}  Y ${z.y}${d.carried.length ? `  · ${d.carried.length} item${d.carried.length > 1 ? 's' : ''}` : ''}`;
+      renderer.render(S.scene.items);
+    } else {
+      let { x: l, y: t } = d.z0, r = d.z0.x + d.z0.w, b = d.z0.y + d.z0.h;
+      const min = 50;
+      if (d.h.includes('e')) r = Math.max(l + min, Math.round(w.x));
+      if (d.h.includes('w')) l = Math.min(r - min, Math.round(w.x));
+      if (d.h.includes('s')) b = Math.max(t + min, Math.round(w.y));
+      if (d.h.includes('n')) t = Math.min(b - min, Math.round(w.y));
+      Object.assign(z, { x: l, y: t, w: r - l, h: b - t });
+      d.label = `${z.w} × ${z.h}`;
+    }
+    renderZones();
+    renderUI();
+    updatePropValues();
+    sendLive();
+  }
+  function addZone(at) {
+    const vr = viewport.getBoundingClientRect();
+    const w = Math.round(Math.max(300, (vr.width / S.zoom) * 0.3)), h = Math.round(w * 0.6);
+    const c = at || viewCenterWorld();
+    const n = zones().length + 1;
+    const z = { id: rid(), name: `Zone ${n}`, x: Math.round(c.x - w / 2), y: Math.round(c.y - h / 2), w, h,
+      color: ZONE_COLORS[n % ZONE_COLORS.length], inbox: false, catchDrops: true, carry: true };
+    mutate(() => zones().push(z));
+    selectZone(z.id);
+  }
+  function deleteZone(id) {
+    mutate(() => { S.scene.zones = zones().filter((z) => z.id !== id); });
+    if (S.zoneSel === id) S.zoneSel = null;
+    renderProps();
+    renderUI();
+    toast('Zone removed. Everything that was in it is still on the canvas.', 'info', 3000);
+  }
+  function setInbox(id) {
+    mutate(() => { for (const z of zones()) z.inbox = z.id === id ? !z.inbox : false; });
+  }
+
+  // Where does a new w × h thing go? Into the new-media zone, packed next to what's already there.
+  // Returns { x, y, w, h, zone } (w/h shrink to fit the zone if needed).
+  function placeNew(w, h, at) {
+    const z = inboxZone();
+    if (!z || (at && !z.catchDrops)) return { ...placeAt(w, h, at), w, h, zone: null };
+    const pad = Math.round(Math.max(16, Math.min(z.w, z.h) * 0.03));
+    const s = Math.min(1, (z.w - 2 * pad) / w, (z.h - 2 * pad) / h);
+    w = Math.max(2, Math.round(w * s)); h = Math.max(2, Math.round(h * s));
+    const zr = zoneRect(z);
+    const taken = S.scene.items.map(aabb).filter((a) => rectsOverlap(a, zr));
+    const spots = [{ x: z.x + pad, y: z.y + pad }];
+    for (const a of taken) spots.push({ x: a.r + pad, y: a.t }, { x: a.l, y: a.b + pad }, { x: z.x + pad, y: a.b + pad });
+    spots.sort((p, q) => p.y - q.y || p.x - q.x);
+    for (const p of spots) {
+      const r = { l: p.x, t: p.y, r: p.x + w, b: p.y + h };
+      if (r.l < z.x + pad - 0.5 || r.t < z.y + pad - 0.5 || r.r > zr.r - pad + 0.5 || r.b > zr.b - pad + 0.5) continue;
+      if (taken.some((a) => rectsOverlap(a, r))) continue;
+      return { x: Math.round(p.x), y: Math.round(p.y), w, h, zone: z };
+    }
+    // Zone is full: stack them slightly offset in its corner.
+    const k = taken.length % 12;
+    return { x: Math.round(z.x + pad + k * 24), y: Math.round(z.y + pad + k * 24), w, h, zone: z };
+  }
+  // New items that landed in a zone overlapping the stream are hidden from stream, never shown by accident.
+  const placedVisible = (p) => !(p.zone && zoneOnStream(p.zone));
+  // Tell people where new things went (and offer to look) if that spot isn't on screen.
+  function announcePlacement(items, zone) {
+    if (!zone || !items.length) return;
+    if (items.some((it) => !it.visible)) {
+      toast(`“${zone.name}” overlaps the stream, so the new item${items.length > 1 ? 's were' : ' was'} added hidden from stream. Move the zone off the stream frame to avoid this.`, 'warn', 7000);
+    }
+    const vr = viewport.getBoundingClientRect();
+    const tl = toWorld(vr.left, vr.top), br = toWorld(vr.right, vr.bottom);
+    const b = bounds(items);
+    if (b.l >= tl.x && b.r <= br.x && b.t >= tl.y && b.b <= br.y) return; // already in view
+    const el = document.createElement('div');
+    el.className = 'toast ok';
+    el.innerHTML = `<div class="msg" style="display:flex;align-items:center;gap:10px"><span>Added to “${esc(zone.name)}”</span><button class="btn small" style="margin-left:auto">Show</button></div>`;
+    $('#toasts').appendChild(el);
+    const timer = setTimeout(() => el.remove(), 6000);
+    el.querySelector('button').addEventListener('click', () => {
+      clearTimeout(timer);
+      el.remove();
+      const r = zoneRect(zone);
+      fitRect(r.l, r.t, r.r, r.b);
+    });
+  }
+
+  // Zone settings in the inspector.
+  function renderZoneProps(el) {
+    const z = zoneById(S.zoneSel);
+    if (!z) { S.zoneSel = null; return false; }
+    $('#props-title').textContent = z.name;
+    const danger = z.inbox && zoneOnStream(z);
+    el.innerHTML = `
+      ${danger ? `<p class="note-chip warn">${icon('eyeoff', 13)}<span>This zone overlaps the stream frame. New items still land here, but hidden from stream until you show them.</span></p>` : ''}
+      <label class="row"><span>Name</span><input type="text" data-zkey="name" maxlength="60"></label>
+      <label class="row"><span>Colour</span><input type="color" data-zkey="color"></label>
+      <div class="grid2">${['x', 'y', 'w', 'h'].map((k) => `<label class="num"><b>${k.toUpperCase()}</b><input type="number" data-zkey="${k}"></label>`).join('')}</div>
+      <label class="row check"><input type="checkbox" data-zkey="inbox"> <span><b>New media zone</b>: everything imported or created goes here</span></label>
+      ${z.inbox ? '<label class="row check"><input type="checkbox" data-zkey="catchDrops"> Also catch files dropped anywhere on the canvas</label>' : ''}
+      <label class="row check"><input type="checkbox" data-zkey="carry"> Moving the zone moves what's inside it</label>
+      <p class="tip">Zones are only visible here in the editor, never on stream. Drag the name tag to move a zone.</p>
+      <div class="btnrow" style="margin-top:10px">
+        <button class="btn" data-zcmd="show">${icon('fit', 15)}<span>Zoom to zone</span></button>
+        <span class="spacer"></span>
+        <button class="btn danger" data-zcmd="delete">${icon('trash', 15)}<span>Delete zone</span></button>
+      </div>`;
+    updateZoneValues();
+    return true;
+  }
+  function updateZoneValues() {
+    const z = zoneById(S.zoneSel);
+    if (!z) return;
+    for (const inp of $$('#props [data-zkey]')) {
+      if (inp === document.activeElement) continue;
+      const k = inp.dataset.zkey;
+      if (inp.type === 'checkbox') inp.checked = !!z[k]; else inp.value = z[k];
+    }
+  }
+  $('#props').addEventListener('input', (e) => {
+    const inp = e.target.closest('[data-zkey]');
+    const z = inp && zoneById(S.zoneSel);
+    if (!z || inp.type === 'checkbox') return;
+    if (S.propBefore === null) S.propBefore = snap();
+    const k = inp.dataset.zkey;
+    if (k === 'name' || k === 'color') z[k] = inp.value;
+    else { const n = Math.round(Number(inp.value)); if (!Number.isFinite(n)) return; z[k] = k === 'w' || k === 'h' ? Math.max(50, n) : n; }
+    if (k === 'name') $('#props-title').textContent = z.name;
+    renderZones();
+    renderUI();
+    sendLive();
+  });
+  $('#props').addEventListener('change', (e) => {
+    const inp = e.target.closest('[data-zkey]');
+    const z = inp && zoneById(S.zoneSel);
+    if (!z) return;
+    if (inp.type === 'checkbox') {
+      const k = inp.dataset.zkey;
+      if (k === 'inbox') setInbox(z.id);
+      else mutate(() => { z[k] = inp.checked; });
+      return;
+    }
+    commitProps();
+    renderProps();
+  });
+  $('#props').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-zcmd]');
+    const z = b && zoneById(S.zoneSel);
+    if (!z) return;
+    if (b.dataset.zcmd === 'delete') deleteZone(z.id);
+    if (b.dataset.zcmd === 'show') { const r = zoneRect(z); fitRect(r.l, r.t, r.r, r.b); }
+  });
+
   function placeAt(w, h, at) {
     const c = at || viewCenterWorld();
     return { x: Math.round(c.x - w / 2), y: Math.round(c.y - h / 2) };
@@ -1122,10 +1355,11 @@
   }
   function addMedia(kind, src, name, dims, at) {
     const s = Math.min(1, stageW() / dims.w, stageH() / dims.h);
-    const w = Math.max(2, Math.round(dims.w * s)), h = Math.max(2, Math.round(dims.h * s));
+    const p = placeNew(Math.max(2, Math.round(dims.w * s)), Math.max(2, Math.round(dims.h * s)), at);
+    lastPlacedZone = p.zone;
     const it = newItem({
       type: kind, src, name: name.replace(/\.[^.]+$/, '').slice(0, 120) || kind,
-      ...placeAt(w, h, at), w, h, natW: dims.w, natH: dims.h, fit: 'fill', radius: 0,
+      x: p.x, y: p.y, w: p.w, h: p.h, visible: placedVisible(p), natW: dims.w, natH: dims.h, fit: 'fill', radius: 0,
     });
     if (kind === 'video') Object.assign(it, { muted: true, loop: true, volume: 1 });
     S.scene.items.push(it);
@@ -1175,7 +1409,9 @@
       pushHistory(before);
       save();
       S.sel = added;
+      S.zoneSel = null;
       renderAll();
+      announcePlacement(added.map(byId).filter(Boolean), lastPlacedZone);
     }
   }
   async function addFromUrl(url, at) {
@@ -1189,23 +1425,27 @@
     pushHistory(before);
     save();
     S.sel = [it.id];
+    S.zoneSel = null;
     renderAll();
+    announcePlacement([it], lastPlacedZone);
   }
   function addText() {
+    const p = placeNew(700, 140);
     addItem(newItem({
-      type: 'text', name: 'Text', text: 'Your text', ...placeAt(700, 140), w: 700, h: 140,
+      type: 'text', name: 'Text', text: 'Your text', x: p.x, y: p.y, w: p.w, h: p.h, visible: placedVisible(p),
       fontFamily: 'Segoe UI', fontSize: 80, color: '#ffffff', fontWeight: '800', italic: false, align: 'center', valign: 'middle',
       lineHeight: 1.15, letterSpacing: 0, strokeColor: '#000000', strokeWidth: 0, shadow: true, shadowColor: '#000000', shadowBlur: 12,
       bgColor: '#000000', bgAlpha: 0, padding: 0, radius: 0,
-    }));
+    }), p.zone);
     const ta = $('#props textarea');
     if (ta) { ta.focus(); ta.select(); }
   }
   function addShape() {
+    const p = placeNew(480, 270);
     addItem(newItem({
-      type: 'shape', name: 'Shape', ...placeAt(480, 270), w: 480, h: 270,
+      type: 'shape', name: 'Shape', x: p.x, y: p.y, w: p.w, h: p.h, visible: placedVisible(p),
       shape: 'rect', fill: '#9146ff', fillAlpha: 0.35, borderColor: '#ffffff', borderWidth: 6, radius: 18,
-    }));
+    }), p.zone);
   }
   async function addWeb() {
     const url = await promptModal({
@@ -1219,7 +1459,8 @@
     if (clean && !/^https?:\/\//i.test(clean)) { toast('The address must start with http:// or https://', 'error'); return; }
     let name = 'Browser source';
     try { if (clean) name = new URL(clean).hostname; } catch { /* keep default */ }
-    addItem(newItem({ type: 'web', name, url: clean, nonce: 0, ...placeAt(800, 600), w: 800, h: 600 }));
+    const p = placeNew(800, 600);
+    addItem(newItem({ type: 'web', name, url: clean, nonce: 0, x: p.x, y: p.y, w: p.w, h: p.h, visible: placedVisible(p) }), p.zone);
   }
 
   // drag & drop / paste
@@ -1277,8 +1518,9 @@
     else if (mod && e.key === ']') reorder('front');
     else if (mod && e.key === '[') reorder('back');
     else if (mod) handled = false;
+    else if ((k === 'delete' || k === 'backspace') && S.zoneSel) deleteZone(S.zoneSel);
     else if (k === 'delete' || k === 'backspace') deleteSel();
-    else if (k === 'escape') { hideMenus(); setSel([]); }
+    else if (k === 'escape') { hideMenus(); setSel([]); renderZones(); }
     else if (k.startsWith('arrow')) {
       const step = e.shiftKey ? 10 : 1;
       nudge(k === 'arrowleft' ? -step : k === 'arrowright' ? step : 0, k === 'arrowup' ? -step : k === 'arrowdown' ? step : 0);
@@ -1318,6 +1560,7 @@
   function renderProps() {
     const el = $('#props');
     const sel = selItems();
+    if (S.zoneSel && !sel.length && renderZoneProps(el)) { $('#inspector').hidden = false; return; }
     $('#inspector').hidden = !sel.length;
     if (!sel.length) { el.innerHTML = ''; return; }
     const it = sel[0];
@@ -1422,6 +1665,7 @@
 
   // Fill inputs from the first selected item without touching the field being typed in.
   function updatePropValues(force) {
+    if (S.zoneSel) { updateZoneValues(); return; }
     const sel = selItems(), it = sel[0];
     if (!it) return;
     for (const inp of $$('#props [data-key]')) {
@@ -1552,7 +1796,7 @@
         mutate(() => vids.forEach((v) => { v.muted = mute; if (!mute && !v.volume) v.volume = 1; }));
       },
       reload: () => mutate(() => selItems().forEach((it) => { if (it.type === 'web') it.nonce = Date.now(); })),
-      addText, addShape, addWeb, importFile: () => $('#file-input').click(),
+      addText, addShape, addWeb, addZone: () => addZone(S.ctxPoint), importFile: () => $('#file-input').click(),
       fitStage, fitAll, togglePreview: () => setPreview({ visible: !S.scene.preview.visible }),
       selectAll: () => setSel(S.scene.items.filter((i) => i.visible && !i.locked).map((i) => i.id)),
       logout: async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; },
@@ -1707,7 +1951,7 @@
         entry('delete', 'trash', 'Delete', 'Del');
     } else {
       h = (hasClip ? entry('pasteHere', 'copy', 'Paste here', 'Ctrl+V') : '') + entry('importFile', 'upload', 'Import files…') + entry('addText', 'text', 'Add text', 'T') +
-        entry('addShape', 'shape', 'Add shape') + entry('addWeb', 'web', 'Add browser source') + '<hr>' +
+        entry('addShape', 'shape', 'Add shape') + entry('addWeb', 'web', 'Add browser source') + entry('addZone', 'zone', 'Add zone here') + '<hr>' +
         entry('togglePreview', S.scene.preview.visible ? 'eyeoff' : 'eye', S.scene.preview.visible ? 'Hide preview' : 'Show preview', 'H') +
         entry('fitStage', 'fit', 'Zoom to stream', 'F') + entry('fitAll', 'expand', 'Zoom to everything', 'Shift+F') +
         entry('selectAll', 'check', 'Select all', 'Ctrl+A');
@@ -1969,6 +2213,7 @@
   $('#btn-text').addEventListener('click', addText);
   $('#btn-shape').addEventListener('click', addShape);
   $('#btn-web').addEventListener('click', addWeb);
+  $('#btn-zone').addEventListener('click', () => addZone(null));
   $('#btn-undo').addEventListener('click', undo);
   $('#btn-redo').addEventListener('click', redo);
   $('#btn-preview').addEventListener('click', () => setPreview({ visible: !S.scene.preview.visible }));

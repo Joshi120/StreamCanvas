@@ -12,7 +12,7 @@
   else root.ScenePatch = api;
 })(typeof self !== 'undefined' ? self : this, () => {
   'use strict';
-  const KEYS = ['stage', 'preview', 'groups', 'sounds', 'soundMaster'];
+  const KEYS = ['stage', 'preview', 'groups', 'sounds', 'soundMaster', 'zones'];
   const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
