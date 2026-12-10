@@ -470,3 +470,18 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 #hotkeys kbd .ico { width: 13px; height: 13px; }
 #empty-hint { bottom: calc(var(--hk-h, 40px) + 16px); }
 #inspector { max-height: calc(100% - var(--hk-h, 40px) - 28px); }
+
+/* zone media controls */
+.zone-label .zone-media { display: inline-flex; gap: 1px; margin-left: 4px; padding-left: 5px; border-left: 1px solid rgba(0,0,0,.25); }
+.zone-label .zone-media button {
+  width: 18px; height: 16px; display: grid; place-items: center; border: 0; border-radius: 4px; padding: 0;
+  background: rgba(0,0,0,.18); color: #0b0b10; cursor: pointer;
+}
+.zone-label .zone-media button:hover { background: rgba(0,0,0,.4); color: #fff; }
+.zone-label .zone-media button.on { background: rgba(0,0,0,.55); color: #fff; }
+.zone-label .zone-media button.off { color: #7a1020; }
+.zone-label .zone-media .ico { width: 11px; height: 11px; }
+.zone-media-row button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 12px; }
+.zone-media-row button:hover { border-color: var(--line-2); }
+.zone-media-row button.on { border-color: var(--ok); color: #b8f5d8; }
+.zone-media-row button.off { border-color: var(--warn); color: #ffd59a; }

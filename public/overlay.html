@@ -100,6 +100,9 @@
       if (es.readyState === EventSource.CLOSED) setTimeout(connect, 5000);
     };
   }
+  // Keep videos that should play actually playing (some browsers pause them while the page is hidden).
+  document.addEventListener('visibilitychange', () => renderer.resume());
+  setInterval(() => renderer.resume(), 3000);
   fit();
   connect();
 })();

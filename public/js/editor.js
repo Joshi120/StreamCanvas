@@ -906,7 +906,7 @@
       const danger = z.inbox && zoneOnStream(z);
       html += `<div class="zone-label ${S.zoneSel === z.id ? 'sel' : ''} ${danger ? 'danger' : ''}" data-zone="${z.id}" style="left:${sx}px;top:${sy}px;--zc:${z.color}"
         title="Drag to move this zone${z.carry ? ' and everything in it' : ''}. Click for its settings.">${icon(z.inbox ? 'inbox' : 'folder', 12)}<span>${esc(z.name)}</span>
-        ${z.inbox ? '<em>new items</em>' : ''}${danger ? '<b>overlaps stream</b>' : ''}</div>`;
+        ${z.inbox ? '<em>new items</em>' : ''}${danger ? '<b>overlaps stream</b>' : ''}${videosInZone(z).length ? `<span class="zone-media">${zoneMediaButtons(z, true)}</span>` : ''}</div>`;
       if (S.zoneSel === z.id && !(S.drag && S.drag.kind === 'zmove')) {
         html += `<div class="zone-frame" style="left:${sx}px;top:${sy}px;width:${sw}px;height:${sh}px">` +
           Object.entries(HANDLES).map(([h, [lx, ly]]) => `<div class="handle" data-zh="${h}" style="left:${lx}%;top:${ly}%;cursor:${CURSORS[(HANDLE_ANGLE[h] % 180) / 45]}"></div>`).join('') + '</div>';
@@ -924,6 +924,14 @@
   }
   // Pointer down on a zone tag or handle (from the screen-space overlay).
   function zonePointerDown(e) {
+    const mediaBtn = e.target.closest('.zone-label [data-zmedia]');
+    if (mediaBtn) {
+      e.stopPropagation();
+      e.preventDefault();
+      const zz = zoneById(mediaBtn.closest('.zone-label').dataset.zone);
+      if (zz) zoneMedia(zz, mediaBtn.dataset.zmedia);
+      return true;
+    }
     const label = e.target.closest('.zone-label'), handle = e.target.closest('[data-zh]');
     if (!label && !handle) return false;
     e.stopPropagation();
@@ -981,6 +989,37 @@
     mutate(() => zones().push(z));
     selectZone(z.id);
   }
+  // ---- media in a zone: everything whose centre sits inside it
+  const itemsInZone = (z) => S.scene.items.filter((it) => it.x + it.w / 2 >= z.x && it.x + it.w / 2 <= z.x + z.w
+    && it.y + it.h / 2 >= z.y && it.y + it.h / 2 <= z.y + z.h);
+  const videosInZone = (z) => itemsInZone(z).filter((it) => it.type === 'video');
+  // Play: start every video from the beginning. Stop: pause them at the start. Mute: toggle sound on stream.
+  function zoneMedia(z, action) {
+    const vids = videosInZone(z);
+    if (!vids.length) { toast(`There are no videos in “${z.name}”.`, 'info', 2500); return; }
+    const allMuted = vids.every((v) => v.muted);
+    mutate(() => {
+      for (const v of vids) {
+        if (action === 'play') { v.playing = true; v.playToken = Date.now(); }
+        if (action === 'stop') v.playing = false;
+        if (action === 'mute') { v.muted = !allMuted; if (!v.muted && !v.volume) v.volume = 1; }
+      }
+    });
+    const n = `${vids.length} video${vids.length > 1 ? 's' : ''}`;
+    const msg = { play: `Started ${n} in “${z.name}”`, stop: `Stopped ${n} in “${z.name}”`,
+      mute: allMuted ? `Unmuted ${n} in “${z.name}” on stream` : `Muted ${n} in “${z.name}” on stream` }[action];
+    toast(msg, 'ok', 2000);
+  }
+  function zoneMediaButtons(z, small) {
+    const vids = videosInZone(z);
+    if (!vids.length) return '';
+    const allMuted = vids.every((v) => v.muted), allStopped = vids.every((v) => v.playing === false);
+    const b = (act, ic, title, cls = '') => `<button type="button" data-zmedia="${act}" class="${cls}" title="${title}">${icon(ic, small ? 11 : 15)}${small ? '' : `<span>${title.split(' (')[0]}</span>`}</button>`;
+    return b('play', 'play', `Play all ${vids.length} video${vids.length > 1 ? 's' : ''} from the start`, allStopped ? '' : 'on')
+      + b('stop', 'stop', 'Stop all (rewind to the start)', allStopped ? 'on' : '')
+      + b('mute', allMuted ? 'mute' : 'volume', allMuted ? 'Unmute all on stream' : 'Mute all on stream', allMuted ? 'off' : '');
+  }
+
   function deleteZone(id) {
     mutate(() => { S.scene.zones = zones().filter((z) => z.id !== id); });
     if (S.zoneSel === id) S.zoneSel = null;
@@ -1054,6 +1093,9 @@
       <label class="row check"><input type="checkbox" data-zkey="inbox"> <span><b>New media zone</b>: everything imported or created goes here</span></label>
       ${z.inbox ? '<label class="row check"><input type="checkbox" data-zkey="catchDrops"> Also catch files dropped anywhere on the canvas</label>' : ''}
       <label class="row check"><input type="checkbox" data-zkey="carry"> Moving the zone moves what's inside it</label>
+      ${(() => { const vids = videosInZone(z); return vids.length ? `<div class="subhead">Media in this zone</div>
+        <p class="tip" style="margin-top:2px">${vids.length} video${vids.length > 1 ? 's' : ''}. Mute changes the sound on stream.</p>
+        <div class="btnrow zone-media-row">${zoneMediaButtons(z, false)}</div>` : ''; })()}
       <p class="tip">Zones are only visible here in the editor, never on stream. Drag the name tag to move a zone.</p>
       <div class="btnrow" style="margin-top:10px">
         <button class="btn" data-zcmd="show">${icon('fit', 15)}<span>Zoom to zone</span></button>
@@ -1099,6 +1141,8 @@
     renderProps();
   });
   $('#props').addEventListener('click', (e) => {
+    const m = e.target.closest('[data-zmedia]');
+    if (m && zoneById(S.zoneSel)) { zoneMedia(zoneById(S.zoneSel), m.dataset.zmedia); return; }
     const b = e.target.closest('[data-zcmd]');
     const z = b && zoneById(S.zoneSel);
     if (!z) return;
@@ -1612,6 +1656,8 @@
       h += `<label class="row"><span>Fit</span>${seg('fit', [['fill', 'Stretch'], ['contain', 'Contain'], ['cover', 'Cover']])}</label>`;
       h += rangeField('radius', 'Corners', 0, Math.round(Math.min(it.w, it.h) / 2), 1, 'int', 'px');
       if (it.type === 'video') {
+        const stopped = it.playing === false;
+        h += `<div class="btnrow">${btn('vplay', 'play', 'Play from the start (also on stream)', 'Play')}${btn('vstop', 'stop', 'Stop and rewind (also on stream)', 'Stop')}<span class="muted" style="align-self:center;font-size:12px">${stopped ? 'Stopped' : 'Playing'}</span></div>`;
         h += checkField('loop', 'Loop');
         h += soundRow(it.muted);
         h += `<p class="tip">Sound plays in the OBS overlay. Switch on “Editor audio” in the top bar to hear it here too. In OBS, tick “Control audio via OBS” to mix it.</p>`;
@@ -1794,6 +1840,8 @@
       flipX: () => toggleFlag('flipX'), flipY: () => toggleFlag('flipY'), lock: () => toggleFlag('locked'), hide: () => toggleFlag('visible'),
       aspect: () => { S.keepAspect = !S.keepAspect; renderProps(); },
       group: groupSel, ungroup: ungroupSel, leaveGroup: removeFromGroup,
+      vplay: () => mutate(() => selItems().filter((i) => i.type === 'video').forEach((v) => { v.playing = true; v.playToken = Date.now(); })),
+      vstop: () => mutate(() => selItems().filter((i) => i.type === 'video').forEach((v) => { v.playing = false; })),
       mute: () => {
         const vids = selItems().filter((i) => i.type === 'video');
         if (!vids.length) return;

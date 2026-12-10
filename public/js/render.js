@@ -99,6 +99,14 @@
       return { type: it.type, wrap, inner, last: {} };
     }
 
+    // Browsers hold back autoplay in hidden pages. Start any video that should be running but isn't.
+    resume() {
+      for (const rec of this.els.values()) {
+        const v = rec.inner;
+        if (rec.type === 'video' && rec.last.active && v.paused && !v.ended) this.playVideo(v);
+      }
+    }
+
     playVideo(v) {
       const p = v.play();
       if (p && p.catch) {
@@ -144,19 +152,26 @@
           v.style.objectFit = it.fit || 'fill';
           s.borderRadius = it.radius ? it.radius + 'px' : '';
           s.overflow = it.radius ? 'hidden' : '';
+          // A video runs when it's shown and not stopped. Stopping pauses it at the start;
+          // starting again (or pressing Play, which changes playToken) plays it from the beginning.
+          const active = it.visible && it.playing !== false;
+          const token = it.playToken || 0;
+          v.autoplay = active; // a stopped video must not start by itself when it loads
           if (L.src !== it.src) {
             v.src = it.src;
             L.src = it.src;
-            if (it.visible) this.playVideo(v);
-          } else if (it.visible && L.visible === false) {
-            v.currentTime = 0; // re-showing a video restarts it (handy for one-shot clips)
+            if (active) this.playVideo(v);
+          } else if (active && (L.active === false || L.token !== token)) {
+            v.currentTime = 0;
             this.playVideo(v);
-          } else if (!it.visible && !v.paused) {
+          } else if (!active && (L.active !== false || !v.paused)) {
             v.pause();
-          } else if (it.visible && v.paused && it.loop) {
+            if (v.readyState) v.currentTime = 0;
+          } else if (active && v.paused && it.loop) {
             this.playVideo(v);
           }
-          L.visible = it.visible;
+          L.active = active;
+          L.token = token;
           break;
         }
         case 'text': {

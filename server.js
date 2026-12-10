@@ -184,6 +184,8 @@ function sanitizeItem(it, uid) {
       o.muted = bool(it.muted, true);
       o.loop = bool(it.loop, true);
       o.volume = num(it.volume, 1, 0, 1);
+      o.playing = bool(it.playing, true);              // false = stopped (paused at the start)
+      o.playToken = num(it.playToken, 0, 0, 1e15);     // changes on "Play": restart from the beginning
     }
   } else if (type === 'text') {
     Object.assign(o, {
