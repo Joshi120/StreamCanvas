@@ -103,6 +103,30 @@
       <label class="row"><span>Opacity</span><input type="range" id="pv-opacity" min="0" max="1" step="0.05"><output id="pv-opacity-out"></output></label>
       <p class="tip" id="pv-tip"></p>
     </section>
+    <!-- Permanent hotkey reference -->
+    <div id="hotkeys" aria-label="Keyboard shortcuts">
+      <span class="hk"><kbd class="ico-key"><i data-icon="mouse"></i></kbd><em>Wheel: zoom</em></span>
+      <span class="hk"><kbd class="ico-key"><i data-icon="mouse"></i></kbd><em>Right/middle drag: pan</em></span>
+      <span class="hk"><kbd>Space</kbd>+drag<em>Pan</em></span>
+      <span class="hk"><kbd>F</kbd> <kbd>Shift</kbd><kbd>F</kbd> <kbd>1</kbd><em>Stream · all · 100%</em></span>
+      <span class="hk"><kbd>H</kbd><em>Preview</em></span>
+      <span class="hk"><kbd>T</kbd><em>Text</em></span>
+      <span class="hk"><kbd>Ctrl</kbd><kbd>C</kbd><kbd>X</kbd><kbd>V</kbd><em>Copy · cut · paste</em></span>
+      <span class="hk"><kbd>Ctrl</kbd><kbd>D</kbd><em>Duplicate</em></span>
+      <span class="hk"><kbd>Ctrl</kbd><kbd>Z</kbd> <kbd>Ctrl</kbd><kbd>Y</kbd><em>Undo · redo</em></span>
+      <span class="hk"><kbd>Ctrl</kbd><kbd>G</kbd> <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>G</kbd><em>Group · ungroup</em></span>
+      <span class="hk"><kbd>Ctrl</kbd><kbd>A</kbd><em>Select all</em></span>
+      <span class="hk"><kbd>Del</kbd><em>Delete</em></span>
+      <span class="hk"><kbd>L</kbd><em>Lock</em></span>
+      <span class="hk"><kbd>[</kbd><kbd>]</kbd><em>Back · forward</em></span>
+      <span class="hk"><kbd>Ctrl</kbd><kbd>[</kbd><kbd>]</kbd><em>To back · front</em></span>
+      <span class="hk"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd><em>Nudge (Shift: 10 px)</em></span>
+      <span class="hk"><kbd>Shift</kbd><em>Resize: ratio · rotate: 15°</em></span>
+      <span class="hk"><kbd>Ctrl</kbd>+drag<em>No snapping</em></span>
+      <span class="hk"><kbd>Alt</kbd>+drag<em>Drag a copy</em></span>
+      <span class="hk"><kbd class="ico-key"><i data-icon="mouse"></i></kbd>×2<em>Edit item in group</em></span>
+      <span class="hk"><kbd>Esc</kbd><em>Deselect</em></span>
+    </div>
   </div>
 
   <!-- Right side: Studio (soundboard) -->
@@ -128,7 +152,7 @@
 </main>
 
 <footer id="statusbar">
-  <span id="status-hint">Wheel: zoom · Right / middle drag or Space+drag: pan · Right-click an item for layer order, group, lock · Outside the frame = storage, not on stream</span>
+  <span id="status-hint">Inside the purple frame = on stream · outside = storage · right-click an item for more</span>
   <span class="spacer"></span>
   <span id="status-pos"></span>
   <span id="status-save" class="save-state">Saved</span>

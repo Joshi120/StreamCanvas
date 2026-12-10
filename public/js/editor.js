@@ -99,6 +99,7 @@
     renderAll();
     connectLive();
     new ResizeObserver(() => renderUI()).observe(viewport);
+    new ResizeObserver(() => $('#canvas-wrap').style.setProperty('--hk-h', hotkeyBarHeight() + 'px')).observe($('#hotkeys'));
   }
   const isOwner = () => S.canvas.role === 'owner';
   const apiBase = () => `/api/c/${encodeURIComponent(S.canvas.id)}`;
@@ -164,8 +165,11 @@
     const r = viewport.getBoundingClientRect();
     zoomAt(r.width / 2, r.height / 2, factor);
   }
+  // Height of the hotkey bar at the bottom of the canvas (kept clear when fitting things into view).
+  const hotkeyBarHeight = () => $('#hotkeys').offsetHeight || 0;
   function fitRect(l, t, r, b, margin = 70) {
-    const vr = viewport.getBoundingClientRect();
+    const full = viewport.getBoundingClientRect();
+    const vr = { width: full.width, height: Math.max(100, full.height - hotkeyBarHeight()) };
     const w = Math.max(1, r - l), h = Math.max(1, b - t);
     S.zoom = clamp(Math.min((vr.width - margin * 2) / w, (vr.height - margin * 2) / h), MIN_ZOOM, MAX_ZOOM);
     S.panX = (vr.width - w * S.zoom) / 2 - l * S.zoom;
