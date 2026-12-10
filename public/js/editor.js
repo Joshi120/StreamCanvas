@@ -558,12 +558,16 @@
   function renderOnline() {
     const el = $('#online');
     const people = [...new Map([...S.peers.values()].map((p) => [p.uid, p])).values()];
-    const row = (color, name, role, you, cid) => `<button class="online-row" ${cid ? `data-jump="${esc(cid)}" title="Jump to ${esc(name)}'s cursor"` : 'disabled'}>
-      <i style="background:${color}"></i><span>${esc(name)}</span>${you ? '<em>you</em>' : `<em>${role === 'owner' ? 'owner' : 'mod'}</em>`}</button>`;
-    el.innerHTML = `<div class="online-head"><b></b>${people.length + 1} online</div>`
-      + row(S.me.color || 'var(--accent)', S.me.displayName, S.canvas.role, true, null)
-      + people.map((p) => row(p.color, p.name, p.role, false, p.cid)).join('');
+    // Twitch avatar in the person's colour; name and role on hover. Click someone to jump to their cursor.
+    const face = (color, name, avatar, role, you, cid) => `<button class="online-face ${you ? 'you' : ''}" style="--c:${color}"
+      ${cid ? `data-jump="${esc(cid)}"` : 'disabled'} title="${esc(name)}${you ? ' (you)' : role === 'owner' ? ' (owner)' : ' (moderator)'}${cid ? ': click to jump to their cursor' : ''}">
+      ${avatar ? `<img src="${esc(avatar)}" alt="${esc(name)}">` : `<b>${esc((name || '?')[0].toUpperCase())}</b>`}
+      ${role === 'owner' ? '<em title="Owner">★</em>' : ''}</button>`;
+    el.innerHTML = `<div class="online-head"><b></b>${people.length + 1} online</div><div class="online-faces">`
+      + face(S.me.color || 'var(--accent)', S.me.displayName, S.me.avatar, S.canvas.role, true, null)
+      + people.map((p) => face(p.color, p.name, p.avatar, p.role, false, p.cid)).join('') + '</div>';
   }
+
   $('#online').addEventListener('click', (e) => {
     const b = e.target.closest('[data-jump]');
     const p = b && S.peers.get(b.dataset.jump);
