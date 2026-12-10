@@ -597,6 +597,8 @@
       ${t('backward', 'chevronDown', 'Send backward ([)')}${t('back', 'back', 'Send to back (Ctrl+[)')}<i class="sep"></i>
       ${t('duplicate', 'copy', 'Duplicate (Ctrl+D)')}
       ${sel.length > 1 && !grp ? t('group', 'group', 'Group (Ctrl+G)') : ''}${grp ? t('ungroup', 'ungroup', 'Ungroup (Ctrl+Shift+G)') : ''}
+      ${vids.length ? t('vplay', 'play', `Play ${vids.length > 1 ? `all ${vids.length} videos` : 'video'} from the start (also on stream)`, vids.every((v) => v.playing === false) ? '' : 'on') : ''}
+      ${vids.length ? t('vstop', 'stop', `Stop ${vids.length > 1 ? `all ${vids.length} videos` : 'video'} (also on stream)`, vids.every((v) => v.playing === false) ? 'active' : '') : ''}
       ${vids.length ? t('mute', vids.every((v) => v.muted) ? 'mute' : 'volume', 'Mute / unmute on stream', vids.every((v) => v.muted) ? '' : 'on') : ''}
       ${t('lock', allLocked ? 'lock' : 'unlock', allLocked ? 'Unlock (L)' : 'Lock (L)', allLocked ? 'active' : '')}
       ${t('hide', allHidden ? 'eyeoff' : 'eye', allHidden ? 'Show on stream' : 'Hide from stream', allHidden ? 'active' : '')}<i class="sep"></i>
@@ -1738,7 +1740,11 @@
     }
     const vids = sel.filter((i) => i.type === 'video');
     if (multi && vids.length) {
-      h += `<div class="subhead">Sound (${vids.length} video${vids.length > 1 ? 's' : ''})</div>` + soundRow(vids.every((v) => v.muted));
+      const allStopped = vids.every((v) => v.playing === false);
+      h += `<div class="subhead">Videos (${vids.length})</div>`
+        + `<div class="btnrow">${btn('vplay', 'play', 'Play all from the start (also on stream)', 'Play all')}${btn('vstop', 'stop', 'Stop all and rewind (also on stream)', 'Stop all')}`
+        + `<span class="muted" style="align-self:center;font-size:12px">${allStopped ? 'Stopped' : vids.some((v) => v.playing === false) ? 'Some stopped' : 'Playing'}</span></div>`
+        + soundRow(vids.every((v) => v.muted));
     }
     h += `<div class="btnrow" style="margin-top:12px">
       ${btn('duplicate', 'copy', 'Duplicate (Ctrl+D)', 'Duplicate')}

@@ -386,6 +386,11 @@ function mediaUsage(uid) {
 // The OBS overlay only listens, so plain SSE is enough (and works in every OBS version).
 const overlayStreams = new Map(); // ownerId -> Set<res>   (fallback: Server-Sent Events)
 const overlaySockets = new Map(); // ownerId -> Set<ws>    (preferred: WebSocket, never buffered by proxies)
+// Fingerprint of the overlay's own code. Overlays reload themselves when it changes (after a deploy),
+// because an OBS browser source otherwise keeps running whatever code it loaded first.
+const OVERLAY_BUILD = crypto.createHash('sha1')
+  .update(['overlay.html', 'js/render.js', 'css/render.css'].map((f) => { try { return fs.readFileSync(path.join(PUBLIC_DIR, f)); } catch { return ''; } }).join('\n'))
+  .digest('hex').slice(0, 12);
 const overlayCount = (uid) => (overlayStreams.get(uid) || new Set()).size + (overlaySockets.get(uid) || new Set()).size;
 const sse = (obj) => `data: ${JSON.stringify(obj)}\n\n`;
 function openOverlayStream(req, res, uid) {
@@ -789,6 +794,7 @@ async function handle(req, res) {
     const owner = userByOverlayKey(m[1]);
     if (!owner || !isApproved(owner)) return sendJson(res, 404, { error: 'Unknown overlay' });
     openOverlayStream(req, res, owner.id);
+    res.write(sse({ type: 'build', build: OVERLAY_BUILD }));
     res.write(sse({ type: 'scene', scene: getScene(owner.id) }));
     res.write(sse({ type: 'sounds', states: soundSnapshot(owner.id) }));
     return;
@@ -962,6 +968,7 @@ server.on('upgrade', (req, socket) => {
     if (!ows) return rejectUpgrade(socket, 400, 'Bad Request');
     if (!overlaySockets.has(owner.id)) overlaySockets.set(owner.id, new Set());
     overlaySockets.get(owner.id).add(ows);
+    ows.send({ type: 'build', build: OVERLAY_BUILD });
     ows.send({ type: 'scene', scene: getScene(owner.id) });
     ows.send({ type: 'sounds', states: soundSnapshot(owner.id) });
     notifyOverlayCount(owner.id);

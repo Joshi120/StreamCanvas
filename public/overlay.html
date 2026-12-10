@@ -76,7 +76,14 @@
     else a.pause();
   }
 
+  let build = null;
   function onMessage(msg) {
+    if (msg.type === 'build') {
+      // The server runs newer overlay code than this page: reload to pick it up (OBS never does this by itself).
+      if (build && build !== msg.build) { location.reload(); return; }
+      build = msg.build;
+      return;
+    }
     if (msg.type === 'scene') {
       W = msg.scene.stage.width;
       H = msg.scene.stage.height;

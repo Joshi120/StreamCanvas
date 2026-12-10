@@ -19,7 +19,7 @@ Or double-click `start.bat`. Then open http://localhost:7070.
 3. Set the width and height to your stream size (1920 × 1080 by default). That size must match **Settings → Video → Base (Canvas) Resolution**.
 4. Put the source above your game and camera sources. Turn on **Control audio via OBS** if your videos play sound.
 
-Edits show up in OBS right away, even while you are still dragging.
+Edits show up in OBS right away, even while you are still dragging. After you deploy a new version, the overlay in OBS reloads itself as soon as the server is back, so it always runs the same code as the editor.
 
 ## Deploy on Render
 
@@ -74,6 +74,7 @@ The whole middle of the page is the canvas. The purple frame is your stream: any
 | Layers | On the canvas: the toolbar under a selection has bring to front, forward, backward and to back, plus duplicate, group, lock, hide and delete. The right-click menu and **[ ]** / **Ctrl+[ ]** do the same |
 | Zones | Labelled areas for organising your storage. **Zone** in the toolbar (or right-click → Add zone here) adds one. Drag its name tag to move it, together with everything inside; select it to resize, rename, recolour or delete it. Zones are only visible in the editor, never on stream |
 | New media zone | One zone receives everything you import, paste, drop or create, packed next to what's already there, so nothing lands on stream by accident. Every canvas starts with one called "New media" next to the stream; tick **New media zone** on another zone to switch. If that zone ever overlaps the stream frame it turns red, and new items are added hidden from stream |
+| Group / selection media | Select a group (or several videos) and use **Play** / **Stop** in the toolbar under the selection, or **Play all** / **Stop all** in the inspector. OBS follows |
 | Zone media | When a zone holds videos, its name tag gets **play**, **stop** and **mute** buttons (also under **Media in this zone** in its settings). Play starts every video in the zone from the beginning, Stop pauses them at the start, Mute switches their sound on stream. A single video has the same Play / Stop in its own settings. OBS follows instantly |
 | Hidden items | Disappear from the stream but stay on the canvas as faint ghosts, so you can click them and show them again |
 | Locked items | Can't be moved. Clicks go through to whatever is underneath; click a spot where only the locked item is to select and unlock it |
