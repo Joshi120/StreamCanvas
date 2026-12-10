@@ -384,7 +384,9 @@ function mediaUsage(uid) {
 
 // ---------------------------------------------------------------- overlay channel (Server-Sent Events)
 // The OBS overlay only listens, so plain SSE is enough (and works in every OBS version).
-const overlayStreams = new Map(); // ownerId -> Set<res>
+const overlayStreams = new Map(); // ownerId -> Set<res>   (fallback: Server-Sent Events)
+const overlaySockets = new Map(); // ownerId -> Set<ws>    (preferred: WebSocket, never buffered by proxies)
+const overlayCount = (uid) => (overlayStreams.get(uid) || new Set()).size + (overlaySockets.get(uid) || new Set()).size;
 const sse = (obj) => `data: ${JSON.stringify(obj)}\n\n`;
 function openOverlayStream(req, res, uid) {
   res.writeHead(200, {
@@ -400,15 +402,18 @@ function openOverlayStream(req, res, uid) {
   req.on('close', () => { overlayStreams.get(uid)?.delete(res); notifyOverlayCount(uid); });
 }
 function toOverlays(uid, obj) {
-  const msg = sse(obj);
+  const text = JSON.stringify(obj);
+  for (const ws of overlaySockets.get(uid) || []) ws.send(text);
+  const msg = `data: ${text}\n\n`;
   for (const res of overlayStreams.get(uid) || []) res.write(msg);
 }
 function closeOverlays(uid) {
   for (const res of overlayStreams.get(uid) || []) res.end();
+  for (const ws of overlaySockets.get(uid) || []) ws.close(4004);
 }
 // Editors show whether an OBS overlay is listening (that's where Studio sounds are heard).
 function notifyOverlayCount(uid) {
-  toRoom(uid, { type: 'overlays', count: (overlayStreams.get(uid) || new Set()).size });
+  toRoom(uid, { type: 'overlays', count: overlayCount(uid) });
 }
 
 // ---------------------------------------------------------------- editor rooms (WebSocket)
@@ -416,7 +421,7 @@ function notifyOverlayCount(uid) {
 const rooms = new Map(); // ownerId -> Set<conn>
 const PEER_COLORS = ['#ff4fa3', '#4fa3ff', '#3ddc97', '#ffb547', '#a970ff', '#ff7a45', '#2dd4bf', '#f472b6', '#facc15', '#60a5fa'];
 const colorFor = (uid) => PEER_COLORS[[...String(uid)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % PEER_COLORS.length];
-const peerInfo = (c) => ({ cid: c.cid, uid: c.user.id, name: c.user.displayName || c.user.login || 'Streamer', avatar: c.user.avatar || '', color: c.color, role: c.role });
+const peerInfo = (c) => ({ cid: c.cid, uid: c.user.id, name: c.user.displayName || c.user.login || 'Streamer', avatar: c.user.avatar || '', color: c.color, role: c.role, cursor: c.cursor || null });
 function toRoom(uid, obj, except) {
   const msg = JSON.stringify(obj);
   for (const c of rooms.get(uid) || []) if (c !== except) c.ws.send(msg);
@@ -430,12 +435,17 @@ function kickFromRoom(uid, predicate, reason) {
 }
 
 function joinRoom(ws, user, ownerId, role, cid) {
-  const conn = { ws, user, role, cid, color: colorFor(user.id) };
   if (!rooms.has(ownerId)) rooms.set(ownerId, new Set());
+  // Everyone in a room gets a different colour (the same person keeps theirs across tabs).
+  const others = [...rooms.get(ownerId)];
+  const mine = others.find((c) => c.user.id === user.id);
+  const taken = new Set(others.filter((c) => c.user.id !== user.id).map((c) => c.color));
+  const color = mine ? mine.color : !taken.has(colorFor(user.id)) ? colorFor(user.id) : PEER_COLORS.find((c) => !taken.has(c)) || colorFor(user.id);
+  const conn = { ws, user, role, cid, color };
   rooms.get(ownerId).add(conn);
   ws.send({
     type: 'hello', you: { cid, color: conn.color }, scene: getScene(ownerId), sounds: soundSnapshot(ownerId),
-    overlays: (overlayStreams.get(ownerId) || new Set()).size,
+    overlays: overlayCount(ownerId),
   });
   sendPeers(ownerId);
   ws.onmessage = (text) => {
@@ -444,8 +454,12 @@ function joinRoom(ws, user, ownerId, role, cid) {
     if (!m || typeof m !== 'object') return;
     if (roleOn(users[user.id], ownerId) === null) { ws.send({ type: 'kicked', reason: 'Your access to this canvas ended.' }); ws.close(4003); return; }
     if (m.type === 'patch' && m.patch && typeof m.patch === 'object') applyEditorPatch(ownerId, conn, m.patch);
+    else if (m.type === 'ping') ws.send({ type: 'pong', t: m.t });
     else if (m.type === 'cursor') {
-      const out = m.gone ? { type: 'cursor', cid, gone: true } : { type: 'cursor', cid, x: num(m.x, 0, -1e9, 1e9), y: num(m.y, 0, -1e9, 1e9) };
+      // "gone" = their pointer left the canvas: keep the last spot, shown as idle.
+      const x = m.gone && conn.cursor ? conn.cursor.x : num(m.x, 0, -1e9, 1e9), y = m.gone && conn.cursor ? conn.cursor.y : num(m.y, 0, -1e9, 1e9);
+      conn.cursor = { x, y, idle: !!m.gone };
+      const out = { type: 'cursor', cid, ...conn.cursor };
       toRoom(ownerId, out, conn);
     } else if (m.type === 'sel' && Array.isArray(m.ids)) {
       toRoom(ownerId, { type: 'sel', cid, ids: m.ids.filter((x) => typeof x === 'string').slice(0, 500) }, conn);
@@ -475,6 +489,13 @@ function applyEditorPatch(ownerId, conn, patch) {
 
 setInterval(() => {
   for (const set of overlayStreams.values()) for (const res of set) res.write(': ping\n\n');
+  for (const set of overlaySockets.values()) {
+    for (const ws of set) {
+      if (!ws.alive) { ws.close(1001); continue; }
+      ws.alive = false;
+      ws.ping();
+    }
+  }
   for (const room of rooms.values()) {
     for (const c of room) {
       if (!c.ws.alive) { c.ws.close(1001); continue; }
@@ -934,6 +955,20 @@ const server = http.createServer((req, res) => {
 server.on('upgrade', (req, socket) => {
   socket.on('error', () => {});
   const url = new URL(req.url, 'http://x');
+  if (url.pathname === '/ws/overlay') {
+    const owner = userByOverlayKey(url.searchParams.get('key') || '');
+    if (!owner || !isApproved(owner)) return rejectUpgrade(socket, 404, 'Not Found');
+    const ows = acceptUpgrade(req, socket);
+    if (!ows) return rejectUpgrade(socket, 400, 'Bad Request');
+    if (!overlaySockets.has(owner.id)) overlaySockets.set(owner.id, new Set());
+    overlaySockets.get(owner.id).add(ows);
+    ows.send({ type: 'scene', scene: getScene(owner.id) });
+    ows.send({ type: 'sounds', states: soundSnapshot(owner.id) });
+    notifyOverlayCount(owner.id);
+    ows.onmessage = () => {}; // the overlay only listens
+    ows.onclose = () => { overlaySockets.get(owner.id)?.delete(ows); notifyOverlayCount(owner.id); };
+    return;
+  }
   if (url.pathname !== '/ws') return rejectUpgrade(socket, 404, 'Not Found');
   if (!sameOrigin(req)) return rejectUpgrade(socket, 403, 'Forbidden');
   const user = currentUser(req);

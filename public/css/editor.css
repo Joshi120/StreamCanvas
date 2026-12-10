@@ -485,3 +485,28 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 .zone-media-row button:hover { border-color: var(--line-2); }
 .zone-media-row button.on { border-color: var(--ok); color: #b8f5d8; }
 .zone-media-row button.off { border-color: var(--warn); color: #ffd59a; }
+
+/* ---------- who's online (on the canvas) */
+#online {
+  position: absolute; left: 14px; bottom: calc(var(--hk-h, 40px) + 12px); z-index: 6; min-width: 170px; max-width: 240px;
+  padding: 6px; background: rgba(26,26,33,.94); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+}
+#online:empty { display: none; }
+.online-head { display: flex; align-items: center; gap: 7px; padding: 2px 6px 5px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+.online-head b { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.online-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 6px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.online-row:hover:not(:disabled) { background: var(--panel-2); }
+.online-row:disabled { cursor: default; }
+.online-row i { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: 0 0 0 2px rgba(255,255,255,.15); }
+.online-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.online-row em { font-style: normal; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+
+/* cursors: idle = pointer left the canvas; offscreen = pinned to the edge of your view */
+.peer-cursor.idle { opacity: .5; }
+.peer-cursor.offscreen svg { display: none; }
+.peer-cursor.offscreen span { position: static; opacity: .85; }
+.peer-cursor span i { font-style: normal; margin-right: 3px; }
+.peer-cursor:not(.offscreen) span i { display: none; }

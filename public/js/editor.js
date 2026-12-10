@@ -387,16 +387,17 @@
   function setSaveState(state) {
     const el = $('#status-save');
     el.className = 'save-state ' + state;
-    el.textContent = { saved: 'Saved · live', pending: 'Saving…', offline: 'Offline: reconnecting… (your changes are kept)' }[state];
+    el.textContent = { saved: `Saved · live${S.latency != null ? ` · ${S.latency} ms` : ''}`, pending: 'Saving…', offline: 'Offline: reconnecting… (your changes are kept)' }[state];
+    el.title = S.latency != null ? `Round trip to the server: ${S.latency} ms. Edits reach OBS in about half of that.` : '';
   }
-  function save(delay = 120) {
+  function save(delay = 0) {
     setSaveState('pending');
     clearTimeout(sendTimer);
     sendTimer = setTimeout(flushSave, delay);
   }
   // During drags: push updates ~20x per second so OBS and the other editors follow live.
   function sendLive() {
-    if (performance.now() - lastSend > 50) flushSave(); else save(55);
+    if (performance.now() - lastSend > 33) flushSave(); else save(34);
   }
   function flushSave() {
     clearTimeout(sendTimer);
@@ -414,6 +415,7 @@
     if (synced && ScenePatch.diff(synced, S.scene)) { flushSave(); if (!wsReady) e.preventDefault(); }
   });
 
+  setInterval(() => wsSend({ type: 'ping', t: performance.now() }), 5000);
   function connectLive() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}/ws?c=${encodeURIComponent(S.canvas.id)}&client=${CLIENT_ID}`);
@@ -422,6 +424,7 @@
       wsReady = false;
       S.peers.clear();
       renderPresence();
+      renderOnline();
       renderCursors();
       if (kicked) return;
       setSaveState('offline');
@@ -439,6 +442,7 @@
         if (pending) ScenePatch.apply(S.scene, pending);
         S.scene.groups = S.scene.groups || [];
         S.me.cid = m.you.cid;
+        S.me.color = m.you.color;
         retryMs = 1000;
         wsReady = true;
         normalizeGroups();
@@ -450,6 +454,7 @@
         break;
       }
       case 'patch': applyRemote(m.patch); break;
+      case 'pong': S.latency = Math.round(performance.now() - m.t); setSaveState($('#status-save').className.includes('pending') ? 'pending' : 'saved'); break;
       case 'peers': setPeers(m.peers); break;
       case 'cursor': peerCursor(m); break;
       case 'sel': { const p = S.peers.get(m.cid); if (p) { p.sel = m.ids; renderUI(); } break; }
@@ -495,22 +500,24 @@
     for (const p of list) {
       if (p.cid === CLIENT_ID) continue;
       const old = S.peers.get(p.cid);
-      next.set(p.cid, { ...p, x: old ? old.x : null, y: old ? old.y : null, sel: old ? old.sel : [] });
+      const c = p.cursor || (old && old.x != null ? { x: old.x, y: old.y, idle: old.idle } : null);
+      next.set(p.cid, { ...p, x: c ? c.x : null, y: c ? c.y : null, idle: c ? !!c.idle : false, sel: old ? old.sel : [] });
     }
     S.peers = next;
     renderPresence();
+    renderOnline();
     renderCursors();
     renderUI();
   }
   function peerCursor(m) {
     const p = S.peers.get(m.cid);
     if (!p) return;
-    if (m.gone) { p.x = null; p.y = null; } else { p.x = m.x; p.y = m.y; }
+    p.x = m.x; p.y = m.y; p.idle = !!m.idle;
     placeCursor(p);
   }
   function sendCursor(w) {
     const now = performance.now();
-    if (now - lastCursorAt < 40) return;
+    if (now - lastCursorAt < 33) return;
     lastCursorAt = now;
     wsSend({ type: 'cursor', x: Math.round(w.x * 10) / 10, y: Math.round(w.y * 10) / 10 });
   }
@@ -525,7 +532,7 @@
     cursorsEl.innerHTML = [...S.peers.values()].map((p) => `
       <div class="peer-cursor" data-cid="${esc(p.cid)}" style="--c:${p.color}">
         <svg width="18" height="20" viewBox="0 0 18 20"><path d="M1 1l6.2 17 2.4-7.1L17 8.4z" fill="${p.color}" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
-        <span>${esc(p.name)}</span></div>`).join('');
+        <span><i></i>${esc(p.name)}</span></div>`).join('');
     for (const p of S.peers.values()) placeCursor(p);
   }
   function placeCursor(p) {
@@ -533,8 +540,36 @@
     if (!el) return;
     if (p.x == null) { el.style.display = 'none'; return; }
     el.style.display = '';
-    el.style.transform = `translate(${p.x * S.zoom + S.panX}px, ${p.y * S.zoom + S.panY}px)`;
+    const vw = viewport.clientWidth, vh = viewport.clientHeight - hotkeyBarHeight();
+    const sx = p.x * S.zoom + S.panX, sy = p.y * S.zoom + S.panY;
+    const m = 10, off = sx < m || sy < m || sx > vw - 90 || sy > vh - 34;
+    const cx = clamp(sx, m, vw - 90), cy = clamp(sy, m, vh - 34);
+    el.classList.toggle('offscreen', off);
+    el.classList.toggle('idle', !!p.idle);
+    el.title = off ? `${p.name} is outside your view` : '';
+    if (off) el.querySelector('i').textContent = (sy < m ? '↑' : sy > vh - 34 ? '↓' : '') + (sx < m ? '←' : sx > vw - 90 ? '→' : '');
+    el.style.transform = `translate(${cx}px, ${cy}px)`;
   }
+  // Small box on the canvas: who's here right now. Click someone to jump to their cursor.
+  function renderOnline() {
+    const el = $('#online');
+    const people = [...new Map([...S.peers.values()].map((p) => [p.uid, p])).values()];
+    const row = (color, name, role, you, cid) => `<button class="online-row" ${cid ? `data-jump="${esc(cid)}" title="Jump to ${esc(name)}'s cursor"` : 'disabled'}>
+      <i style="background:${color}"></i><span>${esc(name)}</span>${you ? '<em>you</em>' : `<em>${role === 'owner' ? 'owner' : 'mod'}</em>`}</button>`;
+    el.innerHTML = `<div class="online-head"><b></b>${people.length + 1} online</div>`
+      + row(S.me.color || 'var(--accent)', S.me.displayName, S.canvas.role, true, null)
+      + people.map((p) => row(p.color, p.name, p.role, false, p.cid)).join('');
+  }
+  $('#online').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-jump]');
+    const p = b && S.peers.get(b.dataset.jump);
+    if (!p) return;
+    if (p.x == null) { toast(`${p.name} hasn't moved their cursor yet`, 'info', 2000); return; }
+    const vr = viewport.getBoundingClientRect();
+    S.panX = vr.width / 2 - p.x * S.zoom;
+    S.panY = (vr.height - hotkeyBarHeight()) / 2 - p.y * S.zoom;
+    applyView();
+  });
   function renderPresence() {
     const el = $('#presence');
     const peers = [...S.peers.values()];

@@ -76,30 +76,47 @@
     else a.pause();
   }
 
-  let es;
+  function onMessage(msg) {
+    if (msg.type === 'scene') {
+      W = msg.scene.stage.width;
+      H = msg.scene.stage.height;
+      fit();
+      renderer.render(msg.scene.items);
+      syncSounds(msg.scene);
+    } else if (msg.type === 'sound') {
+      applySound(msg.id, msg);
+    } else if (msg.type === 'sounds') {
+      for (const [id, st] of Object.entries(msg.states || {})) applySound(id, st);
+    }
+  }
+
+  // Live channel: WebSocket first (instant, never buffered by hosting proxies).
+  // If it can't connect at all, fall back to Server-Sent Events.
+  let ws, es, wsWorked = false, wsFailures = 0, retryMs = 1000;
   function connect() {
-    es = new EventSource(`/api/overlay/${encodeURIComponent(key)}/events`);
-    es.onopen = () => { status.textContent = 'live'; };
-    es.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.type === 'scene') {
-        W = msg.scene.stage.width;
-        H = msg.scene.stage.height;
-        fit();
-        renderer.render(msg.scene.items);
-        syncSounds(msg.scene);
-      } else if (msg.type === 'sound') {
-        applySound(msg.id, msg);
-      } else if (msg.type === 'sounds') {
-        for (const [id, st] of Object.entries(msg.states || {})) applySound(id, st);
-      }
+    if (!wsWorked && wsFailures >= 3) return connectSSE();
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}/ws/overlay?key=${encodeURIComponent(key)}`);
+    ws.onopen = () => { wsWorked = true; retryMs = 1000; status.textContent = 'live (websocket)'; };
+    ws.onmessage = (ev) => { try { onMessage(JSON.parse(ev.data)); } catch { /* ignore bad message */ } };
+    ws.onclose = () => {
+      if (!wsWorked) wsFailures++;
+      status.textContent = 'reconnecting…';
+      setTimeout(connect, retryMs);
+      retryMs = Math.min(retryMs * 2, 10000);
     };
+  }
+  function connectSSE() {
+    es = new EventSource(`/api/overlay/${encodeURIComponent(key)}/events`);
+    es.onopen = () => { status.textContent = 'live (fallback)'; };
+    es.onmessage = (ev) => onMessage(JSON.parse(ev.data));
     es.onerror = () => {
       status.textContent = 'reconnecting…';
       // EventSource retries by itself; if it gave up (e.g. server restarted with errors), start over.
-      if (es.readyState === EventSource.CLOSED) setTimeout(connect, 5000);
+      if (es.readyState === EventSource.CLOSED) setTimeout(connectSSE, 5000);
     };
   }
+
   // Keep videos that should play actually playing (some browsers pause them while the page is hidden).
   document.addEventListener('visibilitychange', () => renderer.resume());
   setInterval(() => renderer.resume(), 3000);
