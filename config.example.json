@@ -5,6 +5,7 @@
   "dataDir": "data",
   "twitchClientId": "",
   "twitchClientSecret": "",
+  "adminTwitchLogins": [],
   "allowedTwitchLogins": [],
   "allowLocalLogin": true,
   "maxUploadMB": 500,

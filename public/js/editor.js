@@ -25,6 +25,9 @@
     capture: null, keepAspect: true, propBefore: null,
     enteredGroup: null, // group whose members can be clicked one by one (double-click to enter)
     audio: localStorage.getItem('sc-editor-audio') === '1',
+    account: null,  // /api/me: who you are, your access, which canvases you can open
+    canvas: null,   // the canvas open right now: { id, role: 'owner' | 'mod', displayName, overlayKey? }
+    peers: new Map(), // other people in this canvas: cid -> { name, color, x, y, sel }
   };
   let renderer;
 
@@ -77,22 +80,50 @@
     hydrateIcons();
     const meRes = await fetch('/api/me');
     if (meRes.status === 401) { location.href = '/login'; return; }
-    S.me = await meRes.json();
-    S.scene = (await (await fetch('/api/scene')).json()).scene;
+    S.account = await meRes.json();
+    S.me = S.account.user;
+    // Which canvas? ?c=<id> if you may open it, else your own, else the first one you moderate.
+    const want = new URLSearchParams(location.search).get('c');
+    const list = S.account.canvases;
+    S.canvas = list.find((c) => c.id === want) || list.find((c) => c.role === 'owner') || list[0];
+    if (!S.canvas) { location.href = '/apply'; return; }
+    const res = await fetch(`/api/c/${encodeURIComponent(S.canvas.id)}/scene`);
+    if (!res.ok) { location.href = '/apply'; return; }
+    S.scene = (await res.json()).scene;
     S.scene.groups = S.scene.groups || [];
     renderer = new SceneRenderer(itemsEl, { mode: 'editor', audio: S.audio });
     setupUser();
     setupFontList();
     if (!loadView()) fitStage();
     renderAll();
-    connectEvents();
+    connectLive();
     new ResizeObserver(() => renderUI()).observe(viewport);
   }
+  const isOwner = () => S.canvas.role === 'owner';
+  const apiBase = () => `/api/c/${encodeURIComponent(S.canvas.id)}`;
 
   function setupUser() {
     $('#user-name').textContent = S.me.displayName;
     if (S.me.avatar) $('#user-avatar').src = S.me.avatar;
+    const a = S.account;
+    const ownsOne = a.canvases.some((c) => c.role === 'owner');
     $('#usermenu-head').innerHTML = `<b>${esc(S.me.displayName)}</b><small>${S.me.provider === 'twitch' ? 'Twitch · ' + esc(S.me.login) : 'Local account'}</small>`;
+    $('#usermenu-extra').innerHTML =
+      (a.isAdmin ? `<a href="/admin">${icon('check', 15)}Canvas requests${a.pendingRequests ? `<span class="badge">${a.pendingRequests}</span>` : ''}</a>` : '') +
+      (!ownsOne ? `<a href="/apply">${icon('plus', 15)}Request your own canvas</a>` : '');
+    if (a.isAdmin && a.pendingRequests) $('#btn-user').classList.add('has-badge');
+
+    // Canvas switcher: shows whose canvas this is, and lets you jump to the others you can edit.
+    const c = S.canvas;
+    $('#canvas-switch').innerHTML = `${c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : ''}<span>${c.role === 'owner' ? 'My canvas' : esc(c.displayName) + "'s canvas"}</span>
+      ${c.role === 'mod' ? '<em>moderator</em>' : ''}${a.canvases.length > 1 ? icon('chevronDown', 14) : ''}`;
+    $('#canvas-menu').innerHTML = `<div class="menu-head"><b>Canvases you can edit</b><small>Switch to work on another streamer's canvas</small></div>` +
+      a.canvases.map((x) => `<a href="/editor?c=${encodeURIComponent(x.id)}" class="${x.id === c.id ? 'current' : ''}">
+        ${x.avatar ? `<img src="${esc(x.avatar)}" alt="">` : icon('monitor', 15)}${x.role === 'owner' ? 'My canvas' : esc(x.displayName)}
+        <kbd>${x.role === 'owner' ? 'owner' : 'moderator'}</kbd></a>`).join('');
+    // Moderators can edit everything, but the OBS link and moderator list belong to the owner.
+    $('#btn-obs').hidden = !isOwner();
+    document.title = `StreamCanvas — ${c.role === 'owner' ? 'My canvas' : c.displayName + "'s canvas"}`;
   }
   function setupFontList() {
     const dl = document.createElement('datalist');
@@ -116,6 +147,7 @@
     const p = S.zoom * 100;
     $('#zoom-label').textContent = (p >= 10 ? Math.round(p) : p >= 1 ? p.toFixed(1) : p.toPrecision(2)) + '%';
     renderUI();
+    for (const p of S.peers.values()) placeCursor(p);
     saveViewSoon();
   }
   function zoomAt(sx, sy, factor) {
@@ -155,11 +187,11 @@
   let viewTimer;
   function saveViewSoon() {
     clearTimeout(viewTimer);
-    viewTimer = setTimeout(() => localStorage.setItem('sc-view-' + S.me.id, JSON.stringify({ z: S.zoom, x: S.panX, y: S.panY })), 300);
+    viewTimer = setTimeout(() => localStorage.setItem('sc-view-' + S.canvas.id, JSON.stringify({ z: S.zoom, x: S.panX, y: S.panY })), 300);
   }
   function loadView() {
     try {
-      const v = JSON.parse(localStorage.getItem('sc-view-' + S.me.id));
+      const v = JSON.parse(localStorage.getItem('sc-view-' + S.canvas.id));
       if (!v || !Number.isFinite(v.z)) return false;
       S.zoom = v.z; S.panX = v.x; S.panY = v.y;
       applyView();
@@ -285,8 +317,15 @@
       html += `<div class="marquee" style="left:${l * z + px}px;top:${t * z + py}px;width:${Math.abs(d.x1 - d.x0) * z}px;height:${Math.abs(d.y1 - d.y0) * z}px"></div>`;
     }
     if (d && d.label) html += `<div class="drag-label" style="left:${d.lx}px;top:${d.ly}px">${esc(d.label)}</div>`;
+    for (const p of S.peers.values()) {
+      const theirs = (p.sel || []).map(byId).filter(Boolean);
+      theirs.forEach((it, n) => {
+        html += `<div class="peer-frame" style="${box(it)};--c:${p.color}">${n === 0 ? `<span>${esc(p.name)}</span>` : ''}</div>`;
+      });
+    }
     if (sel.length && !d) html += selectionToolbar(sel);
     ui.innerHTML = html;
+    sendSelection();
   }
 
   // ------------------------------------------------------------------ selection
@@ -301,10 +340,12 @@
     setSel(S.sel.includes(id) ? S.sel.filter((x) => x !== id) : [...S.sel, id]);
   }
 
-  // ------------------------------------------------------------------ history
+  // ------------------------------------------------------------------ history (your own steps only)
+  // Each step remembers the canvas before and after it. Undo re-applies only what that step changed,
+  // so it never throws away what someone else did on the shared canvas in the meantime.
   const snap = () => JSON.stringify({ items: S.scene.items, stage: S.scene.stage, groups: S.scene.groups });
   function pushHistory(before) {
-    S.history.push(before);
+    S.history.push({ before, after: snap() });
     if (S.history.length > 200) S.history.shift();
     S.future = [];
     updateUndoButtons();
@@ -316,81 +357,183 @@
     if (snap() !== before) { pushHistory(before); save(); }
     renderAll();
   }
-  function restore(str) {
-    const o = JSON.parse(str);
-    S.scene.items = o.items;
-    S.scene.stage = o.stage;
-    S.scene.groups = o.groups || [];
+  function replay(fromStr, toStr) {
+    const change = ScenePatch.diff(JSON.parse(fromStr), JSON.parse(toStr));
+    if (change) ScenePatch.apply(S.scene, change);
+    normalizeGroups();
     S.sel = S.sel.filter((id) => byId(id));
     renderAll();
     save();
   }
-  function undo() { if (S.history.length) { S.future.push(snap()); restore(S.history.pop()); } }
-  function redo() { if (S.future.length) { S.history.push(snap()); restore(S.future.pop()); } }
+  function undo() { const e = S.history.pop(); if (!e) return; S.future.push(e); replay(e.after, e.before); }
+  function redo() { const e = S.future.pop(); if (!e) return; S.history.push(e); replay(e.before, e.after); }
   function updateUndoButtons() {
     $('#btn-undo').disabled = !S.history.length;
     $('#btn-redo').disabled = !S.future.length;
   }
 
-  // ------------------------------------------------------------------ saving
-  let saveTimer = null, saving = false, saveAgain = false, lastSend = 0;
+  // ------------------------------------------------------------------ live connection (WebSocket)
+  // Edits go out as small patches; other people's edits, cursors and selections come in.
+  let ws = null, wsReady = false, synced = null, kicked = false, retryMs = 1000;
+  let sendTimer = null, lastSend = 0;
   function setSaveState(state) {
     const el = $('#status-save');
     el.className = 'save-state ' + state;
-    el.textContent = { saved: 'Saved · live in OBS', pending: 'Saving…', error: 'Not saved — retrying' }[state];
+    el.textContent = { saved: 'Saved · live', pending: 'Saving…', offline: 'Offline: reconnecting… (your changes are kept)' }[state];
   }
-  function save(delay = 150) {
+  function save(delay = 120) {
     setSaveState('pending');
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(flushSave, delay);
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(flushSave, delay);
   }
-  // During drags: push updates ~20x per second so the OBS overlay follows live.
+  // During drags: push updates ~20x per second so OBS and the other editors follow live.
   function sendLive() {
-    const now = performance.now();
-    if (now - lastSend > 50) flushSave(); else save(55);
+    if (performance.now() - lastSend > 50) flushSave(); else save(55);
   }
-  async function flushSave() {
-    clearTimeout(saveTimer);
-    if (saving) { saveAgain = true; return; }
-    saving = true;
+  function flushSave() {
+    clearTimeout(sendTimer);
+    if (!wsReady || !synced) { setSaveState('offline'); return; }
     lastSend = performance.now();
-    try {
-      const r = await fetch('/api/scene', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scene: S.scene, clientId: CLIENT_ID }),
-      });
-      if (r.status === 401) { location.href = '/login'; return; }
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      setSaveState('saved');
-    } catch {
-      setSaveState('error');
-      saveTimer = setTimeout(flushSave, 2000);
-    } finally {
-      saving = false;
-      if (saveAgain) { saveAgain = false; flushSave(); }
+    const change = ScenePatch.diff(synced, S.scene);
+    if (change) {
+      ws.send(JSON.stringify({ type: 'patch', patch: change }));
+      ScenePatch.apply(synced, change);
     }
+    setSaveState('saved');
   }
+  const wsSend = (obj) => { if (wsReady) ws.send(JSON.stringify(obj)); };
   window.addEventListener('beforeunload', (e) => {
-    if ($('#status-save').classList.contains('pending')) {
-      flushSave();
-      e.preventDefault();
-    }
+    if (synced && ScenePatch.diff(synced, S.scene)) { flushSave(); if (!wsReady) e.preventDefault(); }
   });
 
-  // ------------------------------------------------------------------ live sync from other tabs
-  function connectEvents() {
-    const es = new EventSource('/api/events');
-    es.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.type !== 'scene') { if (window.SC && SC.onEvent) SC.onEvent(msg); return; }
-      if (msg.origin !== CLIENT_ID && !S.drag) {
-        S.scene = msg.scene;
+  function connectLive() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}/ws?c=${encodeURIComponent(S.canvas.id)}&client=${CLIENT_ID}`);
+    ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onLive(m); };
+    ws.onclose = () => {
+      wsReady = false;
+      S.peers.clear();
+      renderPresence();
+      renderCursors();
+      if (kicked) return;
+      setSaveState('offline');
+      setTimeout(connectLive, retryMs);
+      retryMs = Math.min(retryMs * 2, 15000);
+    };
+  }
+  function onLive(m) {
+    switch (m.type) {
+      case 'hello': {
+        // (Re)connected: take the server's canvas, then put back anything we changed while offline.
+        const pending = synced ? ScenePatch.diff(synced, S.scene) : null;
+        synced = ScenePatch.clone(m.scene);
+        S.scene = ScenePatch.clone(m.scene);
+        if (pending) ScenePatch.apply(S.scene, pending);
         S.scene.groups = S.scene.groups || [];
+        S.me.cid = m.you.cid;
+        retryMs = 1000;
+        wsReady = true;
+        normalizeGroups();
         S.sel = S.sel.filter((id) => byId(id));
         renderAll();
+        flushSave();
+        lastSelSent = null;
+        if (SC.onEvent) { SC.onEvent({ type: 'sounds', states: m.sounds }); SC.onEvent({ type: 'overlays', count: m.overlays }); }
+        break;
       }
-    };
+      case 'patch': applyRemote(m.patch); break;
+      case 'peers': setPeers(m.peers); break;
+      case 'cursor': peerCursor(m); break;
+      case 'sel': { const p = S.peers.get(m.cid); if (p) { p.sel = m.ids; renderUI(); } break; }
+      case 'kicked':
+        kicked = true;
+        modal({ title: 'Canvas closed', body: `<p>${esc(m.reason || 'You no longer have access to this canvas.')}</p>`, buttons: [{ label: 'OK', primary: true, value: () => 1 }] })
+          .then(() => { location.href = '/editor'; });
+        break;
+      default: if (SC.onEvent) SC.onEvent(m); // Studio: sound, overlays
+    }
+  }
+  // Someone else changed the canvas. Items you're changing right now keep your version.
+  function applyRemote(change) {
+    if (!synced) return;
+    const keep = new Set();
+    const was = new Map(synced.items.map((i) => [i.id, JSON.stringify(i)]));
+    for (const it of S.scene.items) if (was.get(it.id) !== JSON.stringify(it)) keep.add(it.id);
+    const d = S.drag;
+    if (d) for (const o of d.orig || []) keep.add(o.id);
+    if (d && d.id) keep.add(d.id);
+    ScenePatch.apply(synced, change);
+    ScenePatch.apply(S.scene, change, keep);
+    S.scene.groups = S.scene.groups || [];
+    normalizeGroups();
+    S.sel = S.sel.filter((id) => byId(id));
+    // Light refresh: don't rebuild the inspector while you're typing in it.
+    stageEl.style.width = stageW() + 'px';
+    stageEl.style.height = stageH() + 'px';
+    renderer.render(S.scene.items);
+    updatePreview();
+    updatePreviewPanel();
+    if (inspector.contains(document.activeElement)) updatePropValues(); else renderProps();
+    renderUI();
+    $('#empty-hint').classList.toggle('hidden', S.scene.items.length > 0);
+    if (SC.onRender) SC.onRender();
+  }
+
+  // ------------------------------------------------------------------ presence: who's here, cursors, selections
+  let lastSelSent = null, lastCursorAt = 0;
+  function setPeers(list) {
+    const next = new Map();
+    for (const p of list) {
+      if (p.cid === CLIENT_ID) continue;
+      const old = S.peers.get(p.cid);
+      next.set(p.cid, { ...p, x: old ? old.x : null, y: old ? old.y : null, sel: old ? old.sel : [] });
+    }
+    S.peers = next;
+    renderPresence();
+    renderCursors();
+    renderUI();
+  }
+  function peerCursor(m) {
+    const p = S.peers.get(m.cid);
+    if (!p) return;
+    if (m.gone) { p.x = null; p.y = null; } else { p.x = m.x; p.y = m.y; }
+    placeCursor(p);
+  }
+  function sendCursor(w) {
+    const now = performance.now();
+    if (now - lastCursorAt < 40) return;
+    lastCursorAt = now;
+    wsSend({ type: 'cursor', x: Math.round(w.x * 10) / 10, y: Math.round(w.y * 10) / 10 });
+  }
+  function sendSelection() {
+    const key = S.sel.join(',');
+    if (!wsReady || key === lastSelSent) return;
+    lastSelSent = key;
+    wsSend({ type: 'sel', ids: S.sel });
+  }
+  const cursorsEl = $('#cursors');
+  function renderCursors() {
+    cursorsEl.innerHTML = [...S.peers.values()].map((p) => `
+      <div class="peer-cursor" data-cid="${esc(p.cid)}" style="--c:${p.color}">
+        <svg width="18" height="20" viewBox="0 0 18 20"><path d="M1 1l6.2 17 2.4-7.1L17 8.4z" fill="${p.color}" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        <span>${esc(p.name)}</span></div>`).join('');
+    for (const p of S.peers.values()) placeCursor(p);
+  }
+  function placeCursor(p) {
+    const el = cursorsEl.querySelector(`[data-cid="${CSS.escape(p.cid)}"]`);
+    if (!el) return;
+    if (p.x == null) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    el.style.transform = `translate(${p.x * S.zoom + S.panX}px, ${p.y * S.zoom + S.panY}px)`;
+  }
+  function renderPresence() {
+    const el = $('#presence');
+    const peers = [...S.peers.values()];
+    // One avatar per person, even with several tabs open.
+    const people = [...new Map(peers.map((p) => [p.uid, p])).values()];
+    el.innerHTML = people.map((p) => `<span class="peer" style="--c:${p.color}" title="${esc(p.name)}${p.role === 'owner' ? ' (owner)' : ' (moderator)'} is here">
+      ${p.avatar ? `<img src="${esc(p.avatar)}" alt="">` : `<b>${esc((p.name || '?')[0].toUpperCase())}</b>`}</span>`).join('');
+    el.hidden = !people.length;
   }
 
   // ------------------------------------------------------------------ pointer interaction
@@ -544,6 +687,7 @@
   viewport.addEventListener('pointermove', (e) => {
     const w = toWorld(e.clientX, e.clientY);
     const inStage = w.x >= 0 && w.y >= 0 && w.x <= stageW() && w.y <= stageH();
+    sendCursor(w);
     $('#status-pos').textContent = `${Math.round(w.x)}, ${Math.round(w.y)}${inStage ? '' : ' · outside stream'}`;
     const d = S.drag;
     if (!d) {
@@ -663,7 +807,10 @@
   viewport.addEventListener('pointerup', endDrag);
   viewport.addEventListener('pointercancel', endDrag);
   viewport.addEventListener('contextmenu', (e) => e.preventDefault());
-  viewport.addEventListener('pointerleave', () => { if (S.hover && !S.drag) { S.hover = null; renderUI(); } });
+  viewport.addEventListener('pointerleave', () => {
+    wsSend({ type: 'cursor', gone: true });
+    if (S.hover && !S.drag) { S.hover = null; renderUI(); }
+  });
   viewport.addEventListener('dblclick', (e) => {
     const it = hitTest(e.clientX, e.clientY);
     // Double-click a grouped item to work on it alone; the group stays "entered" until you click elsewhere.
@@ -987,7 +1134,7 @@
   function upload(file, onProgress) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/media');
+      xhr.open('POST', apiBase() + '/media');
       xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name || 'pasted.png'));
       xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
       xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
@@ -1529,7 +1676,7 @@
   });
 
   // ------------------------------------------------------------------ menus
-  function hideMenus() { $('#ctxmenu').hidden = true; $('#usermenu').hidden = true; }
+  function hideMenus() { $('#ctxmenu').hidden = true; $('#usermenu').hidden = true; $('#canvas-menu').hidden = true; }
   function showMenuAt(menu, x, y) {
     menu.hidden = false;
     const r = menu.getBoundingClientRect();
@@ -1577,7 +1724,7 @@
       runCmd(b.dataset.cmd);
     });
   }
-  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu') && !e.target.closest('#btn-user')) hideMenus(); });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu') && !e.target.closest('#btn-user') && !e.target.closest('#canvas-switch')) hideMenus(); });
 
   // ------------------------------------------------------------------ modals & toasts
   function modal({ title, body, buttons }) {
@@ -1625,7 +1772,7 @@
     return api;
   }
 
-  const overlayUrl = () => `${location.origin}/overlay/${S.me.overlayKey}`;
+  const overlayUrl = () => `${location.origin}/overlay/${S.canvas.overlayKey}`;
   async function copyObsUrl() {
     try {
       await navigator.clipboard.writeText(overlayUrl());
@@ -1637,6 +1784,38 @@
 
   const PRESETS = [[1920, 1080, '1080p (1920 × 1080)'], [2560, 1440, '1440p (2560 × 1440)'], [3840, 2160, '4K (3840 × 2160)'],
     [1280, 720, '720p (1280 × 720)'], [1080, 1920, 'Vertical (1080 × 1920)'], [1080, 1080, 'Square (1080 × 1080)']];
+  // Owner only: add / remove moderators by Twitch name.
+  function setupModerators(root) {
+    const list = $('#mod-list', root), input = $('#mod-input', root);
+    const show = (mods) => {
+      list.innerHTML = mods.length
+        ? mods.map((m) => `<span class="mod-chip">${esc(m)}<button data-remove="${esc(m)}" title="Remove ${esc(m)}">×</button></span>`).join('')
+        : '<span class="note">No moderators yet.</span>';
+    };
+    const call = async (method, path, body) => {
+      const r = await fetch(apiBase() + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      const j = await r.json();
+      if (!r.ok) { toast(j.error || 'Something went wrong', 'error'); return; }
+      show(j.mods);
+      return j;
+    };
+    call('GET', '/mods');
+    const add = async () => {
+      const login = input.value.trim();
+      if (!login) return;
+      if (await call('POST', '/mods', { login })) {
+        input.value = '';
+        toast(`${login} can now edit this canvas after logging in with Twitch.`, 'ok', 4000);
+      }
+    };
+    $('#mod-add', root).addEventListener('click', add);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); add(); } });
+    list.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-remove]');
+      if (b) call('DELETE', '/mods/' + encodeURIComponent(b.dataset.remove));
+    });
+  }
+
   async function openSettings() {
     const W = stageW(), H = stageH();
     const presetOpts = PRESETS.map(([w, h, l]) => `<option value="${w}x${h}" ${w === W && h === H ? 'selected' : ''}>${l}</option>`).join('');
@@ -1644,11 +1823,18 @@
     const p = modal({
       title: 'Settings',
       body: `
+        ${isOwner() ? `
         <h4>OBS overlay</h4>
         <label class="row"><input type="text" id="set-url" readonly value="${esc(overlayUrl())}"><button class="btn small" id="set-copy">Copy</button><a class="btn small" href="${esc(overlayUrl())}" target="_blank" rel="noopener" id="set-open">Open</a></label>
         <p class="note">In OBS: <b>Sources → + → Browser</b>, paste this URL, set width <b>${W}</b> and height <b>${H}</b>, and put it above your game/camera sources.
           Changes you make here appear in OBS instantly. Tick <b>Control audio via OBS</b> if your videos play sound.</p>
         <p class="note">Anyone with this link can see your overlay. <button class="btn small danger" id="set-regen">Make a new link</button> to invalidate the old one.</p>
+
+        <h4>Moderators</h4>
+        <p class="note">Moderators log in with Twitch and can open and edit this canvas and its Studio, live alongside you. They can't see this OBS link or change who's a moderator.</p>
+        <div id="mod-list" class="mod-list"></div>
+        <label class="row"><input type="text" id="mod-input" placeholder="Twitch name, e.g. coolmod123" spellcheck="false"><button class="btn small" id="mod-add">Add moderator</button></label>
+        ` : `<p class="note">You're a moderator of this canvas. The OBS link and moderators are managed by ${esc(S.canvas.displayName)}.</p>`}
 
         <h4>Stream resolution</h4>
         <label class="row"><span>Preset</span><select id="set-preset">${presetOpts}<option value="custom" ${custom ? 'selected' : ''}>Custom…</option></select></label>
@@ -1683,18 +1869,21 @@
       const [w, h] = e.target.value.split('x');
       $('#set-w', root).value = w; $('#set-h', root).value = h;
     });
-    $('#set-copy', root).addEventListener('click', () => {
-      navigator.clipboard.writeText(overlayUrl()).then(() => toast('Overlay URL copied', 'ok', 2000), () => { $('#set-url', root).select(); });
-    });
-    $('#set-regen', root).addEventListener('click', async () => {
-      if (!confirm('Make a new overlay link? The old link stops working, so you will need to update OBS.')) return;
-      const r = await fetch('/api/overlay-key', { method: 'POST' });
-      const j = await r.json();
-      S.me.overlayKey = j.overlayKey;
-      $('#set-url', root).value = overlayUrl();
-      $('#set-open', root).href = overlayUrl();
-      toast('New overlay link created. Update the URL in OBS.', 'warn', 6000);
-    });
+    if (isOwner()) {
+      $('#set-copy', root).addEventListener('click', () => {
+        navigator.clipboard.writeText(overlayUrl()).then(() => toast('Overlay URL copied', 'ok', 2000), () => { $('#set-url', root).select(); });
+      });
+      $('#set-regen', root).addEventListener('click', async () => {
+        if (!confirm('Make a new overlay link? The old link stops working, so you will need to update OBS.')) return;
+        const r = await fetch(apiBase() + '/overlay-key', { method: 'POST' });
+        const j = await r.json();
+        S.canvas.overlayKey = j.overlayKey;
+        $('#set-url', root).value = overlayUrl();
+        $('#set-open', root).href = overlayUrl();
+        toast('New overlay link created. Update the URL in OBS.', 'warn', 6000);
+      });
+      setupModerators(root);
+    }
     const res = await p;
     if (!res) return;
     const nw = Math.round(clamp(res.w || W, 16, 8192)), nh = Math.round(clamp(res.h || H, 16, 8192));
@@ -1789,6 +1978,13 @@
   $('#btn-fit-all').addEventListener('click', fitAll);
   $('#btn-obs').addEventListener('click', copyObsUrl);
   $('#btn-settings').addEventListener('click', openSettings);
+  $('#canvas-switch').addEventListener('click', (e) => {
+    const m = $('#canvas-menu');
+    if (!m.hidden) { m.hidden = true; return; }
+    if (S.account.canvases.length < 2) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    showMenuAt(m, r.left, r.bottom + 6);
+  });
   $('#btn-user').addEventListener('click', (e) => {
     const m = $('#usermenu');
     if (!m.hidden) { m.hidden = true; return; }

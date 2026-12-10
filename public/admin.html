@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamCanvas — Canvas requests</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%239146ff'/%3E%3Crect x='7' y='9' width='18' height='12' rx='2' fill='none' stroke='white' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/css/pages.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand"><span class="logo"></span>StreamCanvas admin</div>
+    <span class="spacer"></span>
+    <a class="btn small" href="/editor">Back to the editor</a>
+  </div>
+
+  <section class="card">
+    <h2>Waiting for approval <span class="count" id="pending-count">0</span></h2>
+    <div class="list" id="pending"></div>
+  </section>
+  <section class="card">
+    <h2>Streamers with a canvas</h2>
+    <div class="list" id="approved"></div>
+  </section>
+  <section class="card">
+    <h2>Declined</h2>
+    <div class="list" id="denied"></div>
+  </section>
+  <section class="card">
+    <h2>Logged in, no request</h2>
+    <p>People who logged in with Twitch but haven't asked for a canvas (for example moderators of someone else's canvas).</p>
+    <div class="list" id="none"></div>
+  </section>
+</div>
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const pic = (u) => (u.avatar ? `<img src="${esc(u.avatar)}" alt="">` : `<span class="initial">${esc((u.displayName || '?')[0].toUpperCase())}</span>`);
+  const when = (t) => (t ? new Date(t).toLocaleString() : '');
+  const btn = (id, status, label, cls) => `<button class="btn small ${cls}" data-id="${esc(id)}" data-status="${status}">${label}</button>`;
+  function row(u) {
+    let actions = '', meta = u.login ? `@${esc(u.login)}` : '';
+    if (u.admin) meta += ' · admin';
+    if (u.status === 'pending') { actions = btn(u.id, 'approved', 'Approve', 'ok') + btn(u.id, 'denied', 'Decline', 'danger'); meta += ` · requested ${when(u.requestedAt)}`; }
+    else if (u.status === 'approved') { actions = u.admin ? '' : btn(u.id, 'none', 'Remove canvas', 'danger'); meta += ` · ${u.storageMB} MB used · ${u.mods} moderator${u.mods === 1 ? '' : 's'}`; }
+    else if (u.status === 'denied') { actions = btn(u.id, 'approved', 'Approve', 'ok'); meta += ` · declined ${when(u.decidedAt)}`; }
+    else { actions = btn(u.id, 'approved', 'Give a canvas', 'ok'); meta += ` · last login ${when(u.lastLogin)}`; }
+    return `<div class="row">${pic(u)}<div class="info"><div class="name">${esc(u.displayName)}</div>
+      <div class="meta">${meta}</div>${u.note ? `<div class="note">“${esc(u.note)}”</div>` : ''}</div><div class="actions">${actions}</div></div>`;
+  }
+  async function load() {
+    const r = await fetch('/api/admin/users');
+    if (r.status === 401) { location.href = '/login'; return; }
+    if (r.status === 403) { location.href = '/editor'; return; }
+    const { users } = await r.json();
+    for (const s of ['pending', 'approved', 'denied', 'none']) {
+      const list = users.filter((u) => u.status === s).sort((a, b) => (b.requestedAt || b.lastLogin) - (a.requestedAt || a.lastLogin));
+      $('#' + s).innerHTML = list.length ? list.map(row).join('') : '<div class="empty">Nobody here.</div>';
+      if (s === 'pending') $('#pending-count').textContent = list.length;
+    }
+  }
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-status]');
+    if (!b) return;
+    if (b.dataset.status === 'none' && !confirm('Remove this streamer\'s canvas access? Their layout is kept, but nobody can edit it and their overlay stops until you approve them again.')) return;
+    b.disabled = true;
+    const r = await fetch('/api/admin/users/' + encodeURIComponent(b.dataset.id), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: b.dataset.status }),
+    });
+    if (!r.ok) alert((await r.json()).error || 'Failed');
+    load();
+  });
+  load();
+  setInterval(load, 15000);
+})();
+</script>
+</body>
+</html>

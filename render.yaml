@@ -15,7 +15,10 @@ services:
         sync: false
       - key: TWITCH_CLIENT_SECRET
         sync: false
-      # Comma-separated Twitch logins allowed to use this server. Leave empty to allow anyone.
+      # Your Twitch login (comma-separate several). Admins approve or decline canvas requests.
+      - key: ADMIN_TWITCH_LOGINS
+        sync: false
+      # Optional: Twitch logins that get a canvas without having to request one.
       - key: ALLOWED_TWITCH_LOGINS
         sync: false
       - key: MAX_UPLOAD_MB

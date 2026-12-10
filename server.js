@@ -11,6 +11,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { acceptUpgrade, rejectUpgrade } = require('./lib/ws');
+const ScenePatch = require('./public/js/patch');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -40,7 +42,9 @@ function loadConfig() {
     dataDir: path.resolve(ROOT, env.DATA_DIR || file.dataDir || 'data'),
     twitchClientId: env.TWITCH_CLIENT_ID || file.twitchClientId || '',
     twitchClientSecret: env.TWITCH_CLIENT_SECRET || file.twitchClientSecret || '',
-    // Twitch logins allowed to use this server. Empty = anyone with a Twitch account.
+    // Admins approve or decline canvas requests (and always have a canvas themselves).
+    adminLogins: list(env.ADMIN_TWITCH_LOGINS || file.adminTwitchLogins),
+    // Optional: Twitch logins that get a canvas right away, without requesting one.
     allowedLogins: list(env.ALLOWED_TWITCH_LOGINS || file.allowedTwitchLogins),
     // "Continue without an account" only ever works from the machine running the server.
     allowLocalLogin: (env.ALLOW_LOCAL_LOGIN || file.allowLocalLogin) !== false && env.ALLOW_LOCAL_LOGIN !== 'false',
@@ -110,6 +114,11 @@ const SESSION_TTL = 30 * 24 * 3600 * 1000;
 for (const [sid, s] of Object.entries(sessions)) {
   if (!s || Date.now() - s.created > SESSION_TTL || !users[s.uid]) delete sessions[sid];
 }
+// Accounts created before access requests existed already had a canvas: keep it.
+for (const u of Object.values(users)) {
+  if (!u.status) u.status = 'approved';
+  if (!Array.isArray(u.mods)) u.mods = [];
+}
 
 const newKey = (bytes = 18) => crypto.randomBytes(bytes).toString('base64url');
 function safeEqual(a, b) {
@@ -118,7 +127,7 @@ function safeEqual(a, b) {
 }
 
 function upsertUser(id, fields) {
-  const u = users[id] || { id, overlayKey: newKey(), created: Date.now() };
+  const u = users[id] || { id, overlayKey: newKey(), created: Date.now(), status: 'none', mods: [] };
   Object.assign(u, fields);
   users[id] = u;
   saveUsers();
@@ -305,9 +314,52 @@ function collectGarbageMedia() {
   for (const uid of Object.keys(users)) collectUserGarbage(uid, 0);
 }
 
-// ---------------------------------------------------------------- live updates (Server-Sent Events)
-const streams = new Map(); // uid -> Set<{res, kind}>
-function openStream(req, res, uid, kind) {
+// ---------------------------------------------------------------- accounts, access and roles
+// Everyone can log in with Twitch. A canvas of your own has to be requested and approved by an admin.
+// Canvas owners can add moderators (by Twitch login) who may open and edit that canvas too.
+const loginOf = (u) => String((u && u.login) || '').toLowerCase();
+const isAdmin = (u) => !!u && (u.provider === 'local' || cfg.adminLogins.includes(loginOf(u)));
+const isApproved = (u) => !!u && (isAdmin(u) || u.status === 'approved' || (u.provider === 'twitch' && cfg.allowedLogins.includes(loginOf(u))));
+function accessStatus(u) {
+  if (isApproved(u)) return 'approved';
+  return ['pending', 'denied'].includes(u.status) ? u.status : 'none';
+}
+// 'owner', 'mod' or null for this user on the canvas owned by ownerId.
+function roleOn(u, ownerId) {
+  const owner = users[ownerId];
+  if (!u || !owner || !isApproved(owner)) return null;
+  if (u.id === owner.id) return 'owner';
+  if (u.provider === 'twitch' && (owner.mods || []).includes(loginOf(u))) return 'mod';
+  return null;
+}
+function canvasesFor(u) {
+  const out = [];
+  const entry = (owner, role) => ({
+    id: owner.id, role, login: owner.login || '', displayName: owner.displayName || owner.login || 'Streamer', avatar: owner.avatar || '',
+    ...(role === 'owner' ? { overlayKey: owner.overlayKey } : {}),
+  });
+  if (isApproved(u)) out.push(entry(u, 'owner'));
+  if (u.provider === 'twitch') {
+    for (const owner of Object.values(users)) {
+      if (owner.id !== u.id && roleOn(u, owner.id) === 'mod') out.push(entry(owner, 'mod'));
+    }
+  }
+  return out;
+}
+const publicUser = (u) => ({
+  id: u.id, login: u.login || '', displayName: u.displayName || u.login || 'Streamer', avatar: u.avatar || '', provider: u.provider,
+});
+function mediaUsage(uid) {
+  let total = 0;
+  try { for (const f of fs.readdirSync(mediaDir(uid))) total += fs.statSync(path.join(mediaDir(uid), f)).size; } catch { /* no media yet */ }
+  return total;
+}
+
+// ---------------------------------------------------------------- overlay channel (Server-Sent Events)
+// The OBS overlay only listens, so plain SSE is enough (and works in every OBS version).
+const overlayStreams = new Map(); // ownerId -> Set<res>
+const sse = (obj) => `data: ${JSON.stringify(obj)}\n\n`;
+function openOverlayStream(req, res, uid) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -315,26 +367,98 @@ function openStream(req, res, uid, kind) {
     'X-Accel-Buffering': 'no',
   });
   res.write('retry: 2000\n\n');
-  const entry = { res, kind };
-  if (!streams.has(uid)) streams.set(uid, new Set());
-  streams.get(uid).add(entry);
-  if (kind === 'overlay') notifyOverlayCount(uid);
-  req.on('close', () => {
-    streams.get(uid)?.delete(entry);
-    if (kind === 'overlay') notifyOverlayCount(uid);
-  });
-  return entry;
+  if (!overlayStreams.has(uid)) overlayStreams.set(uid, new Set());
+  overlayStreams.get(uid).add(res);
+  notifyOverlayCount(uid);
+  req.on('close', () => { overlayStreams.get(uid)?.delete(res); notifyOverlayCount(uid); });
+}
+function toOverlays(uid, obj) {
+  const msg = sse(obj);
+  for (const res of overlayStreams.get(uid) || []) res.write(msg);
+}
+function closeOverlays(uid) {
+  for (const res of overlayStreams.get(uid) || []) res.end();
 }
 // Editors show whether an OBS overlay is listening (that's where Studio sounds are heard).
 function notifyOverlayCount(uid) {
-  let n = 0;
-  for (const e of streams.get(uid) || []) if (e.kind === 'overlay') n++;
-  const msg = sse({ type: 'overlays', count: n });
-  for (const e of streams.get(uid) || []) if (e.kind === 'editor') e.res.write(msg);
+  toRoom(uid, { type: 'overlays', count: (overlayStreams.get(uid) || new Set()).size });
 }
 
+// ---------------------------------------------------------------- editor rooms (WebSocket)
+// Everyone editing one canvas shares a room: edits, cursors and selections go to the others live.
+const rooms = new Map(); // ownerId -> Set<conn>
+const PEER_COLORS = ['#ff4fa3', '#4fa3ff', '#3ddc97', '#ffb547', '#a970ff', '#ff7a45', '#2dd4bf', '#f472b6', '#facc15', '#60a5fa'];
+const colorFor = (uid) => PEER_COLORS[[...String(uid)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % PEER_COLORS.length];
+const peerInfo = (c) => ({ cid: c.cid, uid: c.user.id, name: c.user.displayName || c.user.login || 'Streamer', avatar: c.user.avatar || '', color: c.color, role: c.role });
+function toRoom(uid, obj, except) {
+  const msg = JSON.stringify(obj);
+  for (const c of rooms.get(uid) || []) if (c !== except) c.ws.send(msg);
+}
+const sendPeers = (uid) => toRoom(uid, { type: 'peers', peers: [...(rooms.get(uid) || [])].map(peerInfo) });
+// Kick people who lost access (moderator removed, canvas revoked).
+function kickFromRoom(uid, predicate, reason) {
+  for (const c of [...(rooms.get(uid) || [])]) {
+    if (predicate(c)) { c.ws.send({ type: 'kicked', reason }); c.ws.close(4003); }
+  }
+}
+
+function joinRoom(ws, user, ownerId, role, cid) {
+  const conn = { ws, user, role, cid, color: colorFor(user.id) };
+  if (!rooms.has(ownerId)) rooms.set(ownerId, new Set());
+  rooms.get(ownerId).add(conn);
+  ws.send({
+    type: 'hello', you: { cid, color: conn.color }, scene: getScene(ownerId), sounds: soundSnapshot(ownerId),
+    overlays: (overlayStreams.get(ownerId) || new Set()).size,
+  });
+  sendPeers(ownerId);
+  ws.onmessage = (text) => {
+    let m;
+    try { m = JSON.parse(text); } catch { return; }
+    if (!m || typeof m !== 'object') return;
+    if (roleOn(users[user.id], ownerId) === null) { ws.send({ type: 'kicked', reason: 'Your access to this canvas ended.' }); ws.close(4003); return; }
+    if (m.type === 'patch' && m.patch && typeof m.patch === 'object') applyEditorPatch(ownerId, conn, m.patch);
+    else if (m.type === 'cursor') {
+      const out = m.gone ? { type: 'cursor', cid, gone: true } : { type: 'cursor', cid, x: num(m.x, 0, -1e9, 1e9), y: num(m.y, 0, -1e9, 1e9) };
+      toRoom(ownerId, out, conn);
+    } else if (m.type === 'sel' && Array.isArray(m.ids)) {
+      toRoom(ownerId, { type: 'sel', cid, ids: m.ids.filter((x) => typeof x === 'string').slice(0, 500) }, conn);
+    }
+  };
+  ws.onclose = () => {
+    rooms.get(ownerId)?.delete(conn);
+    toRoom(ownerId, { type: 'cursor', cid, gone: true });
+    sendPeers(ownerId);
+  };
+}
+
+// One editor changed something: apply it, keep the result valid, pass the real change on.
+function applyEditorPatch(ownerId, conn, patch) {
+  const current = getScene(ownerId);
+  const wanted = ScenePatch.apply(ScenePatch.clone(current), patch);
+  const clean = sanitizeScene(wanted, ownerId);
+  const change = ScenePatch.diff(current, clean);
+  if (!change) return;
+  setScene(ownerId, clean);
+  toRoom(ownerId, { type: 'patch', patch: change, by: conn.cid }, conn);
+  // If the server had to correct something (invalid values), tell the sender too.
+  const correction = ScenePatch.diff(wanted, clean);
+  if (correction) conn.ws.send({ type: 'patch', patch: correction, by: 'server' });
+  toOverlays(ownerId, { type: 'scene', scene: clean });
+}
+
+setInterval(() => {
+  for (const set of overlayStreams.values()) for (const res of set) res.write(': ping\n\n');
+  for (const room of rooms.values()) {
+    for (const c of room) {
+      if (!c.ws.alive) { c.ws.close(1001); continue; }
+      c.ws.alive = false;
+      c.ws.ping();
+    }
+  }
+}, 25000).unref();
+
 // Playback state of Studio sounds. Kept in memory only: a server restart stops everything.
-const soundStates = new Map(); // uid -> Map(soundId -> { playing, time, at })
+const soundStates = new Map(); // ownerId -> Map(soundId -> { playing, time, at })
 function soundSnapshot(uid) {
   const out = {};
   const sounds = new Map(getScene(uid).sounds.map((s) => [s.id, s]));
@@ -353,23 +477,13 @@ function soundSnapshot(uid) {
   }
   return out;
 }
-const sse = (obj) => `data: ${JSON.stringify(obj)}\n\n`;
-function broadcast(uid, obj) {
-  const set = streams.get(uid);
-  if (!set) return;
-  const msg = sse(obj);
-  for (const e of set) e.res.write(msg);
-}
-setInterval(() => {
-  for (const set of streams.values()) for (const e of set) e.res.write(': ping\n\n');
-}, 20000).unref();
 
 // ---------------------------------------------------------------- http helpers
 function parseCookies(req) {
   const out = {};
   for (const part of (req.headers.cookie || '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0) { try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* bad cookie */ } }
   }
   return out;
 }
@@ -398,7 +512,7 @@ function readBody(req, limit) {
     req.on('error', reject);
   });
 }
-async function readJsonBody(req, limit = 8 * 1024 * 1024) {
+async function readJsonBody(req, limit = 1024 * 1024) {
   const buf = await readBody(req, limit);
   try { return JSON.parse(buf.toString('utf8') || '{}'); }
   catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
@@ -441,18 +555,7 @@ function currentUser(req) {
   const sid = parseCookies(req).sc_sid;
   const s = sid && sessions[sid];
   if (!s || Date.now() - s.created > SESSION_TTL) return null;
-  const u = users[s.uid];
-  return u && isAllowed(u) ? u : null;
-}
-// With ALLOWED_TWITCH_LOGINS set, only those channels can use this server (also ends sessions of removed ones).
-function isAllowed(u) {
-  if (u.provider !== 'twitch') return true;
-  return !cfg.allowedLogins.length || cfg.allowedLogins.includes(String(u.login || '').toLowerCase());
-}
-function mediaUsage(uid) {
-  let total = 0;
-  try { for (const f of fs.readdirSync(mediaDir(uid))) total += fs.statSync(path.join(mediaDir(uid), f)).size; } catch { /* no media yet */ }
-  return total;
+  return users[s.uid] || null;
 }
 function startSession(res, user, extraCookies = []) {
   const sid = newKey(32);
@@ -460,23 +563,25 @@ function startSession(res, user, extraCookies = []) {
   saveSessions();
   return [cookie('sc_sid', sid, SESSION_TTL / 1000), ...extraCookies];
 }
-const publicUser = (u) => ({
-  id: u.id, login: u.login || '', displayName: u.displayName || u.login || 'Streamer',
-  avatar: u.avatar || '', provider: u.provider, overlayKey: u.overlayKey,
-});
+// WebSockets aren't covered by SameSite cookies: only accept them from our own pages.
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try { return new URL(origin).host === req.headers.host || origin === new URL(cfg.baseUrl).origin; } catch { return false; }
+}
 
-// ---------------------------------------------------------------- media upload
-function handleUpload(req, res, user) {
+// ---------------------------------------------------------------- media upload (into the canvas owner's storage)
+function handleUpload(req, res, owner) {
   let name = 'file';
   try { name = decodeURIComponent(String(req.headers['x-filename'] || 'file')); } catch { /* keep default */ }
   const ext = path.extname(name).toLowerCase().slice(1);
   const kind = MEDIA_EXT[ext];
   if (!kind) return sendJson(res, 415, { error: `Unsupported file type ".${ext}". Use images, GIFs, videos or sound files.` });
   const MB = 1024 * 1024;
-  // Per-user storage quota. If it's full, first clear out files nothing uses any more.
+  // Per-canvas storage quota. If it's full, first clear out files nothing uses any more.
   const incoming = Number(req.headers['content-length'] || 0);
-  let used = mediaUsage(user.id);
-  if (used + incoming > cfg.maxStorageMB * MB) { collectUserGarbage(user.id); used = mediaUsage(user.id); }
+  let used = mediaUsage(owner.id);
+  if (used + incoming > cfg.maxStorageMB * MB) { collectUserGarbage(owner.id); used = mediaUsage(owner.id); }
   const room = cfg.maxStorageMB * MB - used;
   if (incoming > room) {
     return sendJson(res, 413, { error: `Not enough storage left (${Math.round(used / MB)} of ${cfg.maxStorageMB} MB used). Delete some media first.` });
@@ -484,7 +589,7 @@ function handleUpload(req, res, user) {
   const limit = Math.min(cfg.maxUploadMB * MB, room);
   if (incoming > cfg.maxUploadMB * MB) return sendJson(res, 413, { error: `File is larger than ${cfg.maxUploadMB} MB` });
 
-  const dir = mediaDir(user.id);
+  const dir = mediaDir(owner.id);
   fs.mkdirSync(dir, { recursive: true });
   const file = `${crypto.randomBytes(12).toString('hex')}.${ext}`;
   const dest = path.join(dir, file);
@@ -499,7 +604,7 @@ function handleUpload(req, res, user) {
     fs.unlink(tmp, () => {});
     sendJson(res, status, { error: msg });
   };
-  req.on('data', (c) => { size += c.length; if (size > limit) { fail(413, `File is larger than ${cfg.maxUploadMB} MB`); req.destroy(); } });
+  req.on('data', (c) => { size += c.length; if (size > limit) { fail(413, size > cfg.maxUploadMB * MB ? `File is larger than ${cfg.maxUploadMB} MB` : 'Not enough storage left'); req.destroy(); } });
   req.on('aborted', () => fail(400, 'Upload aborted'));
   out.on('error', () => fail(500, 'Could not write file'));
   out.on('finish', () => {
@@ -507,7 +612,7 @@ function handleUpload(req, res, user) {
     if (size === 0) { fs.unlink(tmp, () => {}); return sendJson(res, 400, { error: 'Empty file' }); }
     fs.rename(tmp, dest, (err) => {
       if (err) return sendJson(res, 500, { error: 'Could not save file' });
-      sendJson(res, 200, { src: `/media/${user.id}/${file}`, kind, name });
+      sendJson(res, 200, { src: `/media/${owner.id}/${file}`, kind, name });
     });
   });
   req.pipe(out);
@@ -551,12 +656,8 @@ async function twitchCallback(req, res, url) {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: cfg.twitchClientId, token: token.access_token }),
     }).catch(() => {});
-    if (!isAllowed({ provider: 'twitch', login: tw.login })) {
-      console.log(`Refused login from Twitch user "${tw.login}" (not in ALLOWED_TWITCH_LOGINS)`);
-      return redirect(res, '/login?error=' + encodeURIComponent(`This StreamCanvas is private: the Twitch account "${tw.login}" isn't on its allowed list.`), { 'Set-Cookie': clearState });
-    }
     const user = upsertUser(`tw_${tw.id}`, {
-      provider: 'twitch', login: tw.login, displayName: tw.display_name, avatar: tw.profile_image_url,
+      provider: 'twitch', login: tw.login, displayName: tw.display_name, avatar: tw.profile_image_url, lastLogin: Date.now(),
     });
     redirect(res, '/editor', { 'Set-Cookie': startSession(res, user, [clearState]) });
   } catch (e) {
@@ -566,13 +667,15 @@ async function twitchCallback(req, res, url) {
 }
 
 // ---------------------------------------------------------------- router
+const LOGIN_RE = /^[a-z0-9_]{1,25}$/;
+
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   const method = req.method;
 
   // Keep login on one host so cookies and the OAuth redirect match.
-  if (['/', '/login', '/editor', '/auth/twitch'].includes(p) && req.headers.host !== baseHost && isLoopback(req)) {
+  if (['/', '/login', '/editor', '/apply', '/admin', '/auth/twitch'].includes(p) && req.headers.host !== baseHost && isLoopback(req)) {
     return redirect(res, cfg.baseUrl + p + url.search);
   }
 
@@ -581,8 +684,20 @@ async function handle(req, res) {
   if (p === '/') return redirect(res, currentUser(req) ? '/editor' : '/login');
   if (p === '/login') return serveFile(req, res, path.join(PUBLIC_DIR, 'login.html'));
   if (p === '/editor') {
-    if (!currentUser(req)) return redirect(res, '/login');
+    const user = currentUser(req);
+    if (!user) return redirect(res, '/login');
+    if (!canvasesFor(user).length) return redirect(res, '/apply');
     return serveFile(req, res, path.join(PUBLIC_DIR, 'editor.html'));
+  }
+  if (p === '/apply') {
+    if (!currentUser(req)) return redirect(res, '/login');
+    return serveFile(req, res, path.join(PUBLIC_DIR, 'apply.html'));
+  }
+  if (p === '/admin') {
+    const user = currentUser(req);
+    if (!user) return redirect(res, '/login');
+    if (!isAdmin(user)) return redirect(res, '/editor');
+    return serveFile(req, res, path.join(PUBLIC_DIR, 'admin.html'));
   }
   if (/^\/overlay\/[A-Za-z0-9_-]+\/?$/.test(p)) return serveFile(req, res, path.join(PUBLIC_DIR, 'overlay.html'));
 
@@ -595,7 +710,7 @@ async function handle(req, res) {
     });
   }
   if (p === '/auth/twitch' && method === 'GET') {
-    if (!twitchEnabled) return redirect(res, '/login?error=' + encodeURIComponent('Twitch login is not configured yet (see config.json)'));
+    if (!twitchEnabled) return redirect(res, '/login?error=' + encodeURIComponent('Twitch login is not configured yet'));
     const state = newKey(24);
     const q = new URLSearchParams({
       client_id: cfg.twitchClientId,
@@ -609,7 +724,7 @@ async function handle(req, res) {
   if (p === '/auth/twitch/callback' && method === 'GET') return twitchCallback(req, res, url);
   if (p === '/auth/local' && method === 'POST') {
     if (!cfg.allowLocalLogin || !isLoopback(req)) return sendJson(res, 403, { error: 'Local login is only allowed from this computer' });
-    const user = upsertUser('local', { provider: 'local', displayName: 'Local streamer' });
+    const user = upsertUser('local', { provider: 'local', displayName: 'Local streamer', status: 'approved' });
     res.setHeader('Set-Cookie', startSession(res, user));
     return sendJson(res, 200, { ok: true });
   }
@@ -620,14 +735,14 @@ async function handle(req, res) {
     return sendJson(res, 200, { ok: true });
   }
 
-  // ---- public overlay API
+  // ---- public overlay channel
   let m = /^\/api\/overlay\/([A-Za-z0-9_-]+)\/events$/.exec(p);
   if (m && method === 'GET') {
-    const user = userByOverlayKey(m[1]);
-    if (!user) return sendJson(res, 404, { error: 'Unknown overlay' });
-    const entry = openStream(req, res, user.id, 'overlay');
-    entry.res.write(sse({ type: 'scene', scene: getScene(user.id) }));
-    entry.res.write(sse({ type: 'sounds', states: soundSnapshot(user.id) }));
+    const owner = userByOverlayKey(m[1]);
+    if (!owner || !isApproved(owner)) return sendJson(res, 404, { error: 'Unknown overlay' });
+    openOverlayStream(req, res, owner.id);
+    res.write(sse({ type: 'scene', scene: getScene(owner.id) }));
+    res.write(sse({ type: 'sounds', states: soundSnapshot(owner.id) }));
     return;
   }
 
@@ -640,59 +755,145 @@ async function handle(req, res) {
     });
   }
 
-  // ---- authenticated API
-  if (p.startsWith('/api/')) {
-    const user = currentUser(req);
-    if (!user) return sendJson(res, 401, { error: 'Not logged in' });
+  if (!p.startsWith('/api/')) {
+    // ---- static assets
+    if (method === 'GET' || method === 'HEAD') {
+      const file = path.normalize(path.join(PUBLIC_DIR, decodeURIComponent(p)));
+      if (!file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403); res.end(); return; }
+      return serveFile(req, res, file);
+    }
+    res.writeHead(405); res.end(); return;
+  }
 
-    if (p === '/api/me' && method === 'GET') return sendJson(res, 200, publicUser(user));
-    if (p === '/api/scene' && method === 'GET') return sendJson(res, 200, { scene: getScene(user.id) });
-    if (p === '/api/scene' && method === 'PUT') {
-      const body = await readJsonBody(req);
-      const scene = sanitizeScene(body.scene, user.id);
-      setScene(user.id, scene);
-      broadcast(user.id, { type: 'scene', scene, origin: String(body.clientId || '').slice(0, 64) });
-      return sendJson(res, 200, { ok: true, items: scene.items.length });
+  // ---- logged-in API
+  const user = currentUser(req);
+  if (!user) return sendJson(res, 401, { error: 'Not logged in' });
+
+  if (p === '/api/me' && method === 'GET') {
+    const admin = isAdmin(user);
+    return sendJson(res, 200, {
+      user: publicUser(user),
+      status: accessStatus(user),
+      note: user.note || '',
+      isAdmin: admin,
+      canvases: canvasesFor(user),
+      pendingRequests: admin ? Object.values(users).filter((u) => accessStatus(u) === 'pending').length : 0,
+    });
+  }
+
+  // Ask for a canvas of your own (or withdraw the request).
+  if (p === '/api/apply') {
+    if (method === 'POST') {
+      if (isApproved(user)) return sendJson(res, 200, { status: 'approved' });
+      const body = await readJsonBody(req, 16 * 1024);
+      user.status = 'pending';
+      user.note = str(body.note, '', 500);
+      user.requestedAt = Date.now();
+      saveUsers();
+      console.log(`Canvas requested by ${user.login || user.id}`);
+      return sendJson(res, 200, { status: 'pending' });
     }
-    if (p === '/api/media' && method === 'POST') return handleUpload(req, res, user);
-    if (p === '/api/events' && method === 'GET') {
-      const entry = openStream(req, res, user.id, 'editor');
-      entry.res.write(sse({ type: 'sounds', states: soundSnapshot(user.id) }));
-      notifyOverlayCount(user.id);
-      return;
+    if (method === 'DELETE') {
+      if (!isApproved(user)) { user.status = 'none'; saveUsers(); }
+      return sendJson(res, 200, { status: accessStatus(user) });
     }
+  }
+
+  // ---- admin: approve / decline canvas requests
+  if (p.startsWith('/api/admin/')) {
+    if (!isAdmin(user)) return sendJson(res, 403, { error: 'Admins only' });
+    if (p === '/api/admin/users' && method === 'GET') {
+      const list = Object.values(users).filter((u) => u.provider === 'twitch').map((u) => ({
+        ...publicUser(u), status: accessStatus(u), note: u.note || '', requestedAt: u.requestedAt || 0,
+        decidedAt: u.decidedAt || 0, lastLogin: u.lastLogin || u.created || 0, admin: isAdmin(u),
+        storageMB: Math.round(mediaUsage(u.id) / 1024 / 1024 * 10) / 10, mods: (u.mods || []).length,
+      }));
+      return sendJson(res, 200, { users: list, maxStorageMB: cfg.maxStorageMB });
+    }
+    m = /^\/api\/admin\/users\/([a-z0-9_]+)$/i.exec(p);
+    if (m && method === 'POST') {
+      const target = users[m[1]];
+      if (!target || target.provider !== 'twitch') return sendJson(res, 404, { error: 'Unknown user' });
+      if (isAdmin(target)) return sendJson(res, 400, { error: 'Admins always have a canvas' });
+      const body = await readJsonBody(req, 16 * 1024);
+      const status = oneOf(body.status, ['approved', 'denied', 'none'], null);
+      if (!status) return sendJson(res, 400, { error: 'Bad status' });
+      const wasApproved = isApproved(target);
+      target.status = status;
+      target.decidedAt = Date.now();
+      target.decidedBy = user.login || user.id;
+      saveUsers();
+      if (wasApproved && !isApproved(target)) {
+        kickFromRoom(target.id, () => true, 'This canvas was closed by an admin.');
+        closeOverlays(target.id);
+      }
+      console.log(`${user.login || user.id} set ${target.login} to ${status}`);
+      return sendJson(res, 200, { ok: true, status: accessStatus(target) });
+    }
+    return sendJson(res, 404, { error: 'Not found' });
+  }
+
+  // ---- one canvas: /api/c/<ownerId>/…
+  m = /^\/api\/c\/([a-z0-9_]+)(\/.*)$/i.exec(p);
+  if (m) {
+    const ownerId = m[1], sub = m[2];
+    const owner = users[ownerId];
+    const role = roleOn(user, ownerId);
+    if (!owner || !role) return sendJson(res, 403, { error: 'You have no access to this canvas' });
+
+    if (sub === '/scene' && method === 'GET') return sendJson(res, 200, { scene: getScene(ownerId), role });
+    if (sub === '/media' && method === 'POST') return handleUpload(req, res, owner);
     // Studio transport: play / pause / stop / seek one sound, or stop them all.
-    if (p === '/api/sound' && method === 'POST') {
+    if (sub === '/sound' && method === 'POST') {
       const b = await readJsonBody(req, 64 * 1024);
-      if (!soundStates.has(user.id)) soundStates.set(user.id, new Map());
-      const map = soundStates.get(user.id);
+      if (!soundStates.has(ownerId)) soundStates.set(ownerId, new Map());
+      const map = soundStates.get(ownerId);
       const all = b.action === 'stopall';
-      const ids = all ? getScene(user.id).sounds.map((s) => s.id) : [String(b.id || '')];
+      const ids = all ? getScene(ownerId).sounds.map((s) => s.id) : [String(b.id || '')];
       for (const id of ids) {
         if (!/^[a-zA-Z0-9_-]{1,40}$/.test(id)) continue;
         const playing = b.action === 'play' || (b.action === 'seek' && b.playing === true);
         const time = all || b.action === 'stop' ? 0 : num(b.time, 0, 0, 1e6);
         map.set(id, { playing, time, at: Date.now() });
-        broadcast(user.id, { type: 'sound', id, playing, time, origin: String(b.clientId || '').slice(0, 64) });
+        const msg = { type: 'sound', id, playing, time, origin: String(b.clientId || '').slice(0, 64) };
+        toRoom(ownerId, msg);
+        toOverlays(ownerId, msg);
       }
       return sendJson(res, 200, { ok: true });
     }
-    if (p === '/api/overlay-key' && method === 'POST') {
-      user.overlayKey = newKey();
+
+    // Owner-only: moderators and the overlay link.
+    if (role !== 'owner') return sendJson(res, 403, { error: 'Only the canvas owner can do this' });
+    if (sub === '/mods' && method === 'GET') return sendJson(res, 200, { mods: owner.mods || [] });
+    if (sub === '/mods' && method === 'POST') {
+      const body = await readJsonBody(req, 16 * 1024);
+      const login = String(body.login || '').trim().replace(/^@/, '').replace(/^.*twitch\.tv\//i, '').toLowerCase();
+      if (!LOGIN_RE.test(login)) return sendJson(res, 400, { error: 'That is not a valid Twitch name' });
+      if (login === loginOf(owner)) return sendJson(res, 400, { error: "That's you: you already own this canvas" });
+      owner.mods = owner.mods || [];
+      if (owner.mods.length >= 50) return sendJson(res, 400, { error: 'You can have up to 50 moderators' });
+      if (!owner.mods.includes(login)) owner.mods.push(login);
       saveUsers();
-      for (const e of streams.get(user.id) || []) if (e.kind === 'overlay') e.res.end();
-      return sendJson(res, 200, { overlayKey: user.overlayKey });
+      return sendJson(res, 200, { mods: owner.mods });
+    }
+    const mm = /^\/mods\/([a-z0-9_]{1,25})$/i.exec(sub);
+    if (mm && method === 'DELETE') {
+      const login = mm[1].toLowerCase();
+      owner.mods = (owner.mods || []).filter((x) => x !== login);
+      saveUsers();
+      kickFromRoom(ownerId, (c) => c.role === 'mod' && loginOf(c.user) === login, 'You are no longer a moderator of this canvas.');
+      return sendJson(res, 200, { mods: owner.mods });
+    }
+    if (sub === '/overlay-key' && method === 'POST') {
+      owner.overlayKey = newKey();
+      saveUsers();
+      closeOverlays(ownerId);
+      return sendJson(res, 200, { overlayKey: owner.overlayKey });
     }
     return sendJson(res, 404, { error: 'Not found' });
   }
 
-  // ---- static assets
-  if (method === 'GET' || method === 'HEAD') {
-    const file = path.normalize(path.join(PUBLIC_DIR, decodeURIComponent(p)));
-    if (!file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403); res.end(); return; }
-    return serveFile(req, res, file);
-  }
-  res.writeHead(405); res.end();
+  return sendJson(res, 404, { error: 'Not found' });
 }
 
 const server = http.createServer((req, res) => {
@@ -700,6 +901,22 @@ const server = http.createServer((req, res) => {
     if (!e.status) console.error(e);
     sendJson(res, e.status || 500, { error: e.status ? e.message : 'Server error' });
   });
+});
+
+// Live editing channel: wss://…/ws?c=<canvas owner id>&client=<tab id>
+server.on('upgrade', (req, socket) => {
+  socket.on('error', () => {});
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname !== '/ws') return rejectUpgrade(socket, 404, 'Not Found');
+  if (!sameOrigin(req)) return rejectUpgrade(socket, 403, 'Forbidden');
+  const user = currentUser(req);
+  const ownerId = String(url.searchParams.get('c') || '');
+  const role = user && roleOn(user, ownerId);
+  if (!user || !role) return rejectUpgrade(socket, 403, 'Forbidden');
+  const cid = /^[a-z0-9]{6,40}$/i.test(url.searchParams.get('client') || '') ? url.searchParams.get('client') : newKey(9);
+  const ws = acceptUpgrade(req, socket);
+  if (!ws) return rejectUpgrade(socket, 400, 'Bad Request');
+  joinRoom(ws, user, ownerId, role, cid);
 });
 
 fs.mkdirSync(USERS_DIR, { recursive: true });
@@ -710,11 +927,13 @@ server.listen(cfg.port, cfg.host, () => {
   console.log(`  Editor:  ${cfg.baseUrl}`);
   console.log(`  Data:    ${DATA_DIR}`);
   console.log(`  Twitch login: ${twitchEnabled ? 'enabled' : 'not configured (set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET)'}`);
-  console.log(`  Allowed: ${cfg.allowedLogins.length ? cfg.allowedLogins.join(', ') : 'any Twitch account'}`);
+  console.log(`  Admins:  ${cfg.adminLogins.length ? cfg.adminLogins.join(', ') : '(none set: nobody can approve canvas requests)'}`);
+  if (cfg.allowedLogins.length) console.log(`  Pre-approved: ${cfg.allowedLogins.join(', ')}`);
   if (cfg.onRender && !process.env.DATA_DIR) {
     console.warn('  WARNING: DATA_DIR is not set. On Render, layouts and uploads are wiped on every deploy unless');
     console.warn('           DATA_DIR points at a persistent disk (for example /var/data).');
   }
+  if (cfg.onRender && !cfg.adminLogins.length) console.warn('  WARNING: ADMIN_TWITCH_LOGINS is not set, so canvas requests can never be approved.');
   console.log('');
 });
 server.on('error', (e) => {

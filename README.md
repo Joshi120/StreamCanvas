@@ -27,7 +27,7 @@ StreamCanvas runs on [render.com](https://render.com) as a single web service. O
 
 1. Put this folder in a Git repository (GitHub or GitLab). If it isn't the repository's root folder, set **Root Directory** to it.
 2. On Render: **New → Blueprint**, then pick the repository. It uses [render.yaml](render.yaml): a Node web service, a health check at `/healthz`, and a 5 GB persistent disk at `/var/data`.
-3. Fill in the secrets Render asks for: `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`, and `ALLOWED_TWITCH_LOGINS` to keep the server private (your Twitch login; comma-separate more).
+3. Fill in the secrets Render asks for: `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`, and `ADMIN_TWITCH_LOGINS` (your Twitch login, so you can approve canvas requests). `ALLOWED_TWITCH_LOGINS` is optional.
 4. In the Twitch developer console, set the OAuth Redirect URL to `https://<your-service>.onrender.com/auth/twitch/callback`.
 
 Things to know on Render:
@@ -36,7 +36,15 @@ Things to know on Render:
 - **Free instances fall asleep** after about 15 minutes without traffic and take up to a minute to wake. That's bad for an overlay that has to be live during a stream.
 - **One instance only.** Live sync and sound playback live in the server's memory, and a disk can only attach to one instance anyway. Don't scale it beyond one.
 - **"Continue without an account"** is never offered on a hosted server, only on the computer running it. Log in with Twitch.
-- Without `ALLOWED_TWITCH_LOGINS`, anyone with a Twitch account can log in. Each account gets its own canvas, Studio and storage (2 GB by default).
+- Anyone with a Twitch account can log in, but only gets a canvas once an admin approves their request (see below). Each canvas has its own Studio and storage (2 GB by default).
+
+## Access, requests and moderators
+
+- **Logging in** is always with Twitch. Nobody types passwords or keys.
+- **Requesting a canvas:** a new account lands on a request page and can send a short message. Admins (`ADMIN_TWITCH_LOGINS`) see requests at **/admin** (also in the account menu, with a red dot when something is waiting) and approve or decline them. Approved streamers go straight to their canvas; the request page updates by itself.
+- **Removing a canvas:** on /admin, **Remove canvas** locks it. The layout is kept, but nobody can edit it and the OBS overlay stops until you approve the streamer again.
+- **Moderators:** a canvas owner adds Twitch names under **Settings → Moderators**. A moderator logs in with Twitch and can open that canvas (switch canvases with the button next to the logo) and edit everything, including the Studio. Only the owner sees the OBS link and the moderator list. Removing a moderator kicks them out immediately.
+- **Working together live:** everyone on a canvas sees each other's cursors with names, what the others have selected (outlined in their colour), and every move, resize and change as it happens. Avatars of who's here show in the top bar. **Ctrl+Z** only undoes your own changes, never someone else's.
 
 ## Twitch login
 
@@ -101,7 +109,8 @@ Set them as environment variables (Render: **Environment** tab) or in `config.js
 | `BASE_URL` | `baseUrl` | `RENDER_EXTERNAL_URL`, else http://localhost:7070 | Public address. Must match the Twitch redirect URL |
 | `DATA_DIR` | `dataDir` | data | Where layouts and uploads are stored |
 | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | `twitchClientId`, `twitchClientSecret` | (empty) | Twitch app keys for login |
-| `ALLOWED_TWITCH_LOGINS` | `allowedTwitchLogins` | anyone | Comma-separated Twitch logins allowed to use the server |
+| `ADMIN_TWITCH_LOGINS` | `adminTwitchLogins` | (none) | Comma-separated Twitch logins who approve canvas requests (they always have a canvas) |
+| `ALLOWED_TWITCH_LOGINS` | `allowedTwitchLogins` | (none) | Twitch logins that get a canvas without requesting one |
 | `ALLOW_LOCAL_LOGIN` | `allowLocalLogin` | true | Offer "Continue without an account" (only ever from the server's own PC) |
 | `MAX_UPLOAD_MB` | `maxUploadMB` | 500 | Largest single upload |
 | `MAX_STORAGE_MB` | `maxStorageMB` | 2048 | Storage per account |
