@@ -552,3 +552,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 .group-tag em { font-style: normal; font-weight: 600; font-size: 9.5px; padding: 0 4px; border-radius: 4px; background: rgba(0,0,0,.25); }
 .group-tag.hot, .group-tag:hover { background: var(--accent-2); }
 .group-tag .ico { width: 11px; height: 11px; }
+
+/* ---------- your own pointer: coloured arrow + name (set from JS as --my-cursor) */
+body, #viewport, #viewport .sc-item { cursor: var(--my-cursor, default); }
+input[type=text], input[type=number], input[type=url], textarea, [contenteditable=true] { cursor: text; }

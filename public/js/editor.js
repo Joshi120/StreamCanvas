@@ -104,7 +104,27 @@
   const isOwner = () => S.canvas.role === 'owner';
   const apiBase = () => `/api/c/${encodeURIComponent(S.canvas.id)}`;
 
+  // Your own mouse pointer: an arrow in your assigned colour with your name next to it (what others see of you).
+  // It's a real CSS cursor (SVG), so it moves without any lag. Max cursor size is 128 px, so long names are cut.
+  function setMyCursor() {
+    const color = /^#[0-9a-f]{6}$/i.test(S.me.color || '') ? S.me.color : '#9146ff';
+    const font = '700 11px "Segoe UI", system-ui, sans-serif';
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = font;
+    let name = S.me.displayName || 'You';
+    while (name.length > 1 && ctx.measureText(name).width > 92) name = name.slice(0, -1);
+    if (name !== (S.me.displayName || 'You')) name = name.slice(0, -1) + '…';
+    const tw = Math.ceil(ctx.measureText(name).width), pw = tw + 12, w = Math.min(128, 16 + pw + 2), h = 36;
+    const xml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`
+      + `<path d="M2 2l6.2 17 2.4-7.1L18 9.4z" fill="${color}" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/>`
+      + `<rect x="16" y="17" width="${pw}" height="17" rx="5" fill="${color}"/>`
+      + `<text x="${16 + 6}" y="29.5" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="700" fill="#0b0b10">${xml(name)}</text></svg>`;
+    document.documentElement.style.setProperty('--my-cursor', `url("data:image/svg+xml,${encodeURIComponent(svg)}") 2 2, auto`);
+  }
+
   function setupUser() {
+    setMyCursor();
     $('#user-name').textContent = S.me.displayName;
     if (S.me.avatar) $('#user-avatar').src = S.me.avatar;
     const a = S.account;
@@ -463,6 +483,7 @@
         S.scene.groups = S.scene.groups || [];
         S.me.cid = m.you.cid;
         S.me.color = m.you.color;
+        setMyCursor();
         retryMs = 1000;
         wsReady = true;
         normalizeGroups();
