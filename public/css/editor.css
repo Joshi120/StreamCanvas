@@ -449,3 +449,5 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 .zone-label.danger { background: var(--err); color: #fff; }
 .zone-frame { position: absolute; pointer-events: none; }
 .zone-frame .handle { border-color: #fff; background: var(--panel-2); }
+.studio-head .vol-icon { width: 28px; height: 26px; display: grid; place-items: center; color: var(--muted); flex: none; }
+#studio-browser.off { opacity: .45; }

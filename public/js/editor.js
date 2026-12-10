@@ -91,7 +91,8 @@
     if (!res.ok) { location.href = '/apply'; return; }
     S.scene = (await res.json()).scene;
     S.scene.groups = S.scene.groups || [];
-    renderer = new SceneRenderer(itemsEl, { mode: 'editor', audio: S.audio });
+    const bv = localStorage.getItem('sc-browser-volume');
+    renderer = new SceneRenderer(itemsEl, { mode: 'editor', audio: S.audio, volumeScale: bv === null || !Number.isFinite(Number(bv)) ? 1 : Math.min(1, Math.max(0, Number(bv))) });
     setupUser();
     setupFontList();
     if (!loadView()) fitStage();

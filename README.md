@@ -89,7 +89,9 @@ A soundboard for your stream. Drop sound files (MP3, WAV, OGG, M4A, AAC, FLAC, O
 - a volume slider and mute button
 - double-click the name to rename it; the trash button removes it, with Undo in the notification
 
-**Master** sets the volume for all sounds, and **Stop all** stops everything. Sounds are played by the OBS overlay, so they go out on stream; the top of the Studio says whether an overlay is connected. Click the headphones to also hear sounds (and canvas videos) in the editor.
+**Master** sets the volume of all sounds on stream, and **Stop all** stops everything. Sounds are played by the OBS overlay, so they go out on stream; the top of the Studio says whether an overlay is connected.
+
+**Browser** is your own listening volume: it sets how loud sounds and canvas videos are in your editor tab and never changes the stream. The headphones button next to it switches listening on or off; turning the slider up switches it on. It's remembered per browser, so each moderator sets their own.
 
 Content types on the canvas: images (PNG, JPG, WebP, SVG, AVIF), animated GIF/APNG/WebP, videos (MP4, WebM, including WebM with transparency; each has its own volume), text (any Google Font name works), shapes, and browser sources (alert boxes, chat widgets).
 

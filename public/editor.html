@@ -110,9 +110,12 @@
     <div class="studio-tabs"><button class="tab on"><i data-icon="music"></i>Studio</button></div>
     <div class="studio-head">
       <div class="obs-status" id="obs-status" title="Sounds are played by the OBS overlay, so they go out on stream"></div>
-      <label class="row master"><span>Master</span>
-        <button type="button" class="btn icon small" id="studio-monitor" title="Also hear sounds and videos here in the editor"><i data-icon="headphones"></i></button>
+      <label class="row master" title="Volume of all Studio sounds on stream (what viewers hear)"><span>Master</span>
+        <span class="vol-icon" title="On stream"><i data-icon="obs"></i></span>
         <input type="range" id="studio-master" min="0" max="100" step="1"><output id="studio-master-out"></output></label>
+      <label class="row master" title="How loud sounds and videos are here in your browser only. Doesn't change the stream."><span>Browser</span>
+        <button type="button" class="btn icon small" id="studio-monitor" title="Also hear sounds and videos here in the editor"><i data-icon="headphones"></i></button>
+        <input type="range" id="studio-browser" min="0" max="100" step="1"><output id="studio-browser-out"></output></label>
       <div class="studio-actions">
         <button class="btn small primary" id="studio-add"><i data-icon="plus"></i><span>Add sounds</span></button>
         <input type="file" id="sound-input" multiple accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus" hidden>

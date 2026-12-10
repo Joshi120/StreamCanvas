@@ -39,6 +39,7 @@
       this.mode = opts.mode || 'overlay';
       this.els = new Map();
       this.audio = !!opts.audio;
+      this.volumeScale = opts.volumeScale == null ? 1 : opts.volumeScale; // editor-only "Browser" volume
       root.classList.add('sc-root', `sc-${this.mode}`);
     }
 
@@ -137,7 +138,8 @@
           // The editor stays silent unless "Editor audio" is switched on.
           const muted = this.mode === 'editor' && !this.audio ? true : !!it.muted;
           v.loop = !!it.loop;
-          v.volume = it.volume == null ? 1 : it.volume;
+          const vol = (it.volume == null ? 1 : it.volume) * (this.mode === 'editor' ? this.volumeScale : 1);
+          v.volume = Math.min(1, Math.max(0, vol));
           if (v.muted !== muted) v.muted = muted;
           v.style.objectFit = it.fit || 'fill';
           s.borderRadius = it.radius ? it.radius + 'px' : '';

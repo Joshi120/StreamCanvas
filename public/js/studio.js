@@ -20,6 +20,9 @@
   const sounds = () => (SC.S.scene.sounds = SC.S.scene.sounds || []);
   const soundById = (id) => sounds().find((s) => s.id === id);
   const master = () => (SC.S.scene.soundMaster == null ? 1 : SC.S.scene.soundMaster);
+  // Browser-only volume: how loud things are in this editor tab. Saved in this browser, never sent anywhere.
+  const saved = Number(localStorage.getItem('sc-browser-volume'));
+  let browserVol = localStorage.getItem('sc-browser-volume') === null || !Number.isFinite(saved) ? 1 : clamp01(saved);
 
   // ------------------------------------------------------------ local players
   function player(so) {
@@ -43,7 +46,8 @@
   }
   function applyAudioSettings(so, audio) {
     audio.loop = !!so.loop;
-    audio.volume = so.muted ? 0 : clamp01(so.volume * master());
+    // Same mix as the stream (sound volume × master), scaled by the browser slider.
+    audio.volume = so.muted ? 0 : clamp01(so.volume * master() * browserVol);
     audio.muted = !SC.S.audio; // heard in the editor only with the headphones on
   }
   function send(action, id, extra = {}) {
@@ -139,6 +143,10 @@
     const m = $('#studio-master');
     if (document.activeElement !== m) m.value = Math.round(master() * 100);
     $('#studio-master-out').textContent = Math.round(master() * 100) + '%';
+    const b = $('#studio-browser');
+    if (document.activeElement !== b) b.value = Math.round(browserVol * 100);
+    $('#studio-browser-out').textContent = Math.round(browserVol * 100) + '%';
+    b.classList.toggle('off', !SC.S.audio);
     const mon = $('#studio-monitor');
     mon.classList.toggle('on', !!SC.S.audio);
     mon.title = SC.S.audio ? 'Hearing sounds and videos in the editor (click to stop)' : 'Also hear sounds and videos here in the editor';
@@ -270,15 +278,26 @@
     for (const so of sounds()) applyAudioSettings(so, player(so).audio);
     SC.save();
   });
-  $('#studio-monitor').addEventListener('click', () => {
-    SC.S.audio = !SC.S.audio;
+  $('#studio-browser').addEventListener('input', (e) => {
+    browserVol = Number(e.target.value) / 100;
+    localStorage.setItem('sc-browser-volume', String(browserVol));
+    $('#studio-browser-out').textContent = e.target.value + '%';
+    // Turning it up means you want to hear it: switch the headphones on.
+    if (browserVol > 0 && !SC.S.audio) setMonitor(true, false);
+    SC.renderer.volumeScale = browserVol;
+    SC.renderer.render(SC.S.scene.items);
+    for (const so of sounds()) applyAudioSettings(so, player(so).audio);
+  });
+  function setMonitor(on, announce) {
+    SC.S.audio = on;
     localStorage.setItem('sc-editor-audio', SC.S.audio ? '1' : '0');
     SC.renderer.audio = SC.S.audio;
     SC.renderer.render(SC.S.scene.items);
     for (const so of sounds()) applyAudioSettings(so, player(so).audio);
     renderHead();
-    SC.toast(SC.S.audio ? 'You now hear sounds and videos in the editor too' : 'Editor is silent again (stream audio is unchanged)', 'info', 2500);
-  });
+    if (announce) SC.toast(SC.S.audio ? 'You now hear sounds and videos in this browser too' : 'This browser is silent again (stream audio is unchanged)', 'info', 2500);
+  }
+  $('#studio-monitor').addEventListener('click', () => setMonitor(!SC.S.audio, true));
 
   // drop sound files onto the Studio
   let depth = 0;
