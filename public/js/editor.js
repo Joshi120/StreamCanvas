@@ -1,4 +1,4 @@
-/* Nulora editor: infinite canvas with a 1:1 stream stage. */
+/* Starmaw editor: infinite canvas with a 1:1 stream stage. */
 (() => {
   'use strict';
 
@@ -148,7 +148,7 @@
         <kbd>${x.role === 'owner' ? 'owner' : 'moderator'}</kbd></a>`).join('') +
       (requestLink ? `<div class="menu-sep"></div>${requestLink}` : '');
     // Moderators can edit everything, but the OBS link and moderator list belong to the owner.
-    document.title = `Nulora — ${c.role === 'owner' ? 'My canvas' : c.displayName + "'s canvas"}`;
+    document.title = `Starmaw — ${c.role === 'owner' ? 'My canvas' : c.displayName + "'s canvas"}`;
     // Which code the server runs (on Render: the deployed commit). Compare with the latest commit on GitHub.
     const v = a.server || {};
     $('#status-version').textContent = `server ${v.version || '?'}`;
