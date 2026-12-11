@@ -1650,6 +1650,10 @@
     $('#pen-opacity-out').textContent = Math.round(S.pen.o * 100) + '%';
   }
   const savePen = () => { localStorage.setItem('sc-pen', JSON.stringify(S.pen)); renderDrawbar(); };
+  // Limits that keep each live update small: a long line continues as a new segment, a big drawing
+  // continues as a new drawing item grouped with the first one. Both are seamless while you draw.
+  const STROKE_MAX = 3000;   // numbers (x,y pairs) per line segment
+  const ITEM_MAX = 12000;    // numbers per drawing item
   function setDrawMode(on, continueId) {
     S.drawMode = on;
     drawbar.hidden = !on;
@@ -1658,12 +1662,14 @@
     drawSession = null;
     if (on && continueId) {
       const it = byId(continueId);
-      if (it && it.type === 'draw') drawSession = { id: it.id, abs: it.strokes.map((st) => ({ ...st, p: st.p.map((v, i) => v * (i % 2 ? it.h / it.natH : it.w / it.natW) + (i % 2 ? it.y : it.x)) })), geo: geoOf(it) };
+      if (it && it.type === 'draw') drawSession = { id: it.id, groupId: it.groupId || null, abs: absStrokes(it), geo: geoOf(it) };
     }
     if (on) { setSel([]); renderDrawbar(); }
   }
+  const absStrokes = (it) => it.strokes.map((st) => ({ ...st, p: st.p.map((v, i) => v * (i % 2 ? it.h / it.natH : it.w / it.natW) + (i % 2 ? it.y : it.x)) }));
   const geoOf = (it) => [it.x, it.y, it.w, it.h, it.rotation, it.flipX, it.flipY, it.strokes.length].join();
   const r1 = (v) => Math.round(v * 10) / 10;
+  const sizeOf = (abs) => abs.reduce((n, st) => n + st.p.length, 0);
   function rebuildDrawing(it, abs) {
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
     for (const st of abs) {
@@ -1677,38 +1683,61 @@
     it.natW = it.w; it.natH = it.h;
     it.strokes = abs.map((st) => ({ c: st.c, w: st.w, o: st.o, p: st.p.map((v, i) => r1(v - (i % 2 ? it.y : it.x))) }));
   }
+  // Another drawing item for the same session; the session's items share a group so they move as one.
+  function nextDrawingItem(x, y) {
+    const it = newItem({ type: 'draw', name: 'Drawing', x, y, w: 1, h: 1, natW: 1, natH: 1, strokes: [] });
+    const prev = drawSession && byId(drawSession.id);
+    if (prev) {
+      if (!drawSession.groupId) {
+        drawSession.groupId = prev.groupId || rid();
+        if (!prev.groupId) { S.scene.groups.push({ id: drawSession.groupId, name: 'Drawing', collapsed: false }); prev.groupId = drawSession.groupId; }
+      }
+      it.groupId = drawSession.groupId;
+    }
+    S.scene.items.push(it);
+    drawSession = { id: it.id, groupId: drawSession ? drawSession.groupId : null, abs: [], geo: '' };
+    return it;
+  }
+  // The drawing being drawn into right now (looked up fresh: a live update may have replaced the object).
+  const currentDrawing = () => drawSession && byId(drawSession.id);
   function startStroke(w, e) {
     const before = snap();
-    let it = drawSession && byId(drawSession.id);
+    let it = currentDrawing();
     // Keep adding to the same drawing unless it was moved, resized or changed in the meantime (then start a new one).
-    if (!it || geoOf(it) !== drawSession.geo || it.strokes.length > 400) {
-      it = newItem({ type: 'draw', name: 'Drawing', x: w.x, y: w.y, w: 1, h: 1, natW: 1, natH: 1, strokes: [] });
-      S.scene.items.push(it);
-      drawSession = { id: it.id, abs: [], geo: '' };
-    }
+    if (!it || geoOf(it) !== drawSession.geo) { drawSession = null; it = nextDrawingItem(w.x, w.y); }
+    else if (sizeOf(drawSession.abs) > ITEM_MAX) it = nextDrawingItem(w.x, w.y);
     const st = { c: S.pen.c, w: S.pen.w, o: S.pen.o, p: [r1(w.x), r1(w.y)] };
     drawSession.abs.push(st);
     rebuildDrawing(it, drawSession.abs);
     drawSession.geo = geoOf(it);
-    S.drag = { kind: 'draw', before, it, st };
+    S.drag = { kind: 'draw', before, st };
     viewport.setPointerCapture(e.pointerId);
     liveRefresh();
     sendLive();
   }
   function strokeMove(d, w, e) {
-    const pts = e.getCoalescedEvents ? e.getCoalescedEvents().map((ce) => toWorld(ce.clientX, ce.clientY)) : [w];
-    const min = 1.5 / S.zoom; // skip points that are closer than ~1.5 screen pixels
-    let added = false;
+    const pts = e.getCoalescedEvents ? e.getCoalescedEvents().map((ce) => toWorld(ce.clientX, ce.clientY)) : [];
+    const min = 2 / S.zoom; // skip points closer than ~2 screen pixels
+    let it = currentDrawing(), added = false;
+    if (!it) return;
     for (const p of pts.length ? pts : [w]) {
       const lx = d.st.p[d.st.p.length - 2], ly = d.st.p[d.st.p.length - 1];
       if (Math.hypot(p.x - lx, p.y - ly) < min) continue;
-      if (d.st.p.length >= 7998) break;
+      if (d.st.p.length >= STROKE_MAX || sizeOf(drawSession.abs) >= ITEM_MAX) {
+        // Continue seamlessly: a new segment starting where this one ends (in a new item if this one is full).
+        if (sizeOf(drawSession.abs) >= ITEM_MAX) {
+          rebuildDrawing(it, drawSession.abs);
+          it = nextDrawingItem(lx, ly);
+        }
+        d.st = { c: d.st.c, w: d.st.w, o: d.st.o, p: [lx, ly] };
+        drawSession.abs.push(d.st);
+      }
       d.st.p.push(r1(p.x), r1(p.y));
       added = true;
     }
     if (!added) return;
-    rebuildDrawing(d.it, drawSession.abs);
-    drawSession.geo = geoOf(d.it);
+    rebuildDrawing(it, drawSession.abs);
+    drawSession.geo = geoOf(it);
     liveRefresh();
     sendLive();
   }
