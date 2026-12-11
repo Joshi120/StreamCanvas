@@ -246,7 +246,12 @@
         }
         case 'web': {
           if (L.url !== it.url || L.nonce !== it.nonce) {
-            inner.src = it.url || 'about:blank';
+            let src = it.url || 'about:blank';
+            // Twitch clip player: it must be told which site embeds it. Silent in the editor, with sound in OBS.
+            if (/^https:\/\/clips\.twitch\.tv\/embed\?/i.test(src)) {
+              src += `&parent=${encodeURIComponent(location.hostname)}&autoplay=true&muted=${this.mode === 'editor' ? 'true' : 'false'}&preload=auto`;
+            }
+            inner.src = src;
             L.url = it.url;
             L.nonce = it.nonce;
           }

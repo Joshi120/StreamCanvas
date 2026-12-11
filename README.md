@@ -77,6 +77,8 @@ The whole middle of the page is the canvas. The purple frame is your stream: any
 | Zoom | Mouse wheel, as far out or in as you like. **F** = zoom to the stream, **Shift+F** = show everything including storage |
 | Pan | Right or middle drag, or Space + drag |
 | Add media | Drag and drop files, paste with Ctrl+V, use **Import**, or **From URL** for a web link. Sound files go to the Studio |
+| Library | **Library** in the toolbar holds everything you ever uploaded (images, GIFs, videos, sounds), used or not. Search, filter, click to put it in New media (sounds go to the Studio) or drag it onto the canvas. Rename and delete there; deleting something that is still used asks first and removes it from the canvas too. Files are only deleted from storage in the Library |
+| Twitch clips | **Twitch clip** adds a clip by its link (clips.twitch.tv/… or twitch.tv/channel/clip/…). It plays in Twitch's official clip player: silent in the editor, with sound on stream; **Play from start** (or a trigger's Show) restarts it. For a clip as a normal video file, download it from your Twitch Creator Dashboard (Content → Clips) and import it |
 | Emotes | **Emotes** in the toolbar shows your channel's and the global Twitch, 7TV, BetterTTV and FrankerFaceZ emotes. Search or filter by source and click one to put it in the New media zone (Shift-click to add several). They are linked, not copied |
 | Move, resize, rotate | Drag the item or its handles. It snaps to the stream edges and center and to other items. Hold Ctrl to stop snapping |
 | Keep aspect | On by default for images and videos; hold Shift to toggle it |
@@ -152,9 +154,9 @@ Content types on the canvas: images (PNG, JPG, WebP, SVG, AVIF), animated GIF/AP
 
 - `DATA_DIR/users/<id>/scene.json` holds the layout, the Studio sound list, triggers and emote settings.
 - `DATA_DIR/secrets.json` holds the key Twitch signs channel point and follow notifications with. Keep it on the disk.
-- `DATA_DIR/users/<id>/media/` holds uploaded files.
+- `DATA_DIR/users/<id>/media/` holds uploaded files, and `library.json` their names for the Library.
 
-`DATA_DIR` is `data/` next to `server.js` unless you set it (on Render: the disk, `/var/data`). Imported files stay until you delete the item. Files nothing uses any more are removed when the server starts, or when an account's storage is full.
+`DATA_DIR` is `data/` next to `server.js` unless you set it (on Render: the disk, `/var/data`). Uploaded files stay in the Library until you delete them there, even when nothing on the canvas uses them.
 
 ## Settings
 

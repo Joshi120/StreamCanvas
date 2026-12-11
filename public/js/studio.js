@@ -470,6 +470,14 @@
 
   // ------------------------------------------------------------ hooks from the editor
   SC.addSoundFiles = addSoundFiles;
+  // From the Library: a sound that is already uploaded.
+  SC.addSoundSrc = (src, name) => {
+    sounds().push({ id: SC.rid(), name: String(name || 'Sound').slice(0, 120), src, volume: 1, loop: false, muted: false, duration: 0 });
+    SC.save();
+    render();
+    if (SC.showTab) SC.showTab('sounds');
+    SC.toast(`Added “${name}” to the Studio`, 'info', 2500);
+  };
   SC.studio = { get preview() { return preview && { id: preview.id, paused: preview.audio.paused, volume: preview.audio.volume }; }, moveSound };
   SC.onRender = render;
   SC.onEvent = (msg) => {

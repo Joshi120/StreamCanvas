@@ -1573,6 +1573,29 @@
     renderAll();
     announcePlacement([it], lastPlacedZone);
   }
+  // Put an existing file (from the Library) on the canvas: at a spot, or in the New media zone.
+  async function placeMedia(src, kind, name, at) {
+    let dims;
+    try { dims = await mediaSize(src, kind); } catch { toast('Could not load that file', 'error'); return; }
+    const before = snap();
+    const it = addMedia(kind, src, name, dims, at || null);
+    pushHistory(before);
+    save();
+    S.sel = [it.id];
+    S.zoneSel = null;
+    renderAll();
+    announcePlacement([it], lastPlacedZone);
+  }
+  async function addClip(at) {
+    const url = await promptModal({ title: 'Add a Twitch clip', label: 'Clip link', placeholder: 'https://clips.twitch.tv/…  or  twitch.tv/channel/clip/…',
+      note: "Shown with Twitch's clip player: silent in the editor, with sound on stream. To use the clip as a normal video file, download it from your Twitch Creator Dashboard (Content → Clips) and import it." });
+    if (!url || !url.trim()) return;
+    const r = await fetch(apiBase() + '/clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url.trim() }) }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : { error: 'Could not reach the server' };
+    if (!r || !r.ok) { toast(j.error || 'Could not add that clip', 'error', 5000); return; }
+    const p = placeNew(960, 540, at);
+    addItem(newItem({ type: 'web', name: j.name || 'Twitch clip', url: j.url, nonce: 0, x: p.x, y: p.y, w: p.w, h: p.h, visible: placedVisible(p) }), p.zone);
+  }
   function addText() {
     const p = placeNew(700, 140);
     addItem(newItem({
@@ -1676,7 +1699,7 @@
 
   // drag & drop / paste
   let dragDepth = 0;
-  const hasDropData = (e) => [...(e.dataTransfer?.types || [])].some((t) => t === 'Files' || t === 'text/uri-list');
+  const hasDropData = (e) => [...(e.dataTransfer?.types || [])].some((t) => t === 'Files' || t === 'text/uri-list' || t === 'application/x-sc-media');
   viewport.addEventListener('dragenter', (e) => { if (hasDropData(e)) { dragDepth++; viewport.classList.add('dropping'); } });
   viewport.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; viewport.classList.remove('dropping'); } });
   viewport.addEventListener('dragover', (e) => { if (hasDropData(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
@@ -1685,6 +1708,15 @@
     dragDepth = 0;
     viewport.classList.remove('dropping');
     const at = toWorld(e.clientX, e.clientY);
+    const lib = e.dataTransfer.getData('application/x-sc-media');
+    if (lib) {
+      try {
+        const m = JSON.parse(lib);
+        if (m.kind === 'audio') { if (SC.addSoundSrc) SC.addSoundSrc(m.src, m.name); }
+        else placeMedia(m.src, m.kind, m.name, at);
+      } catch { /* not ours */ }
+      return;
+    }
     const files = [...e.dataTransfer.files];
     if (files.length) { importFiles(files, at); return; }
     const url = (e.dataTransfer.getData('text/uri-list') || '').split('\n').find((l) => l && !l.startsWith('#'));
@@ -1860,8 +1892,8 @@
     if (!multi && it.type === 'web') {
       h += `<div class="subhead">Browser source</div>
         <label class="row"><input type="url" data-key="url" data-kind="url" placeholder="https://…" spellcheck="false"></label>
-        <div class="btnrow">${btn('reload', 'reload', 'Reload the page in the editor and in OBS', 'Reload')}</div>
-        <p class="tip">Alert boxes, chat, goals… The page is shown here as a preview and runs live in the OBS overlay.</p>`;
+        <div class="btnrow">${/clips\.twitch\.tv\/embed/.test(it.url || '') ? btn('reload', 'play', 'Play the clip from the start (also on stream)', 'Play from start') : btn('reload', 'reload', 'Reload the page in the editor and in OBS', 'Reload')}</div>
+        <p class="tip">${/clips\.twitch\.tv\/embed/.test(it.url || '') ? "Twitch's clip player: silent here, with sound on stream. A trigger's Show plays it from the start." : 'Alert boxes, chat, goals… The page is shown here as a preview and runs live in the OBS overlay.'}</p>`;
     }
     if (!multi && it.type === 'widget') h += widgetProps(it);
     const vids = sel.filter((i) => i.type === 'video');
@@ -2421,7 +2453,7 @@
   // ------------------------------------------------------------------ shared with studio.js
   window.SC = {
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
-    overlayUrl: () => overlayUrl(), stageW: () => stageW(), stageH: () => stageH(), openSettings: () => openSettings(), byId: (id) => byId(id),
+    placeMedia, addClip, overlayUrl: () => overlayUrl(), stageW: () => stageW(), stageH: () => stageH(), openSettings: () => openSettings(), byId: (id) => byId(id),
     get renderer() { return renderer; },
     onRender: null,     // studio.js: redraw the sound list
     onEvent: null,      // studio.js: live sound messages
@@ -2436,6 +2468,7 @@
     if (url && url.trim()) addFromUrl(url.trim(), null);
   });
   $('#btn-text').addEventListener('click', addText);
+  $('#btn-clip').addEventListener('click', () => addClip(null));
   $('#btn-shape').addEventListener('click', addShape);
   $('#btn-web').addEventListener('click', addWeb);
   $('#btn-zone').addEventListener('click', () => addZone(null));

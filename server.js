@@ -410,7 +410,52 @@ function setScene(uid, scene) {
   writeSoon(sceneFile(uid), () => JSON.stringify(scenes.get(uid), null, 1));
 }
 
-// Remove media files no scene references any more (runs at startup, so undo within a session is safe).
+// ---------------------------------------------------------------- media library
+// Every upload (and imported Twitch clip) stays in the canvas's Library until it is deleted there,
+// even when nothing on the canvas uses it any more. library.json holds names and details.
+const libFile = (uid) => path.join(userDir(uid), 'library.json');
+const libraries = new Map();
+function getLibrary(uid) {
+  let lib = libraries.get(uid);
+  if (lib) return lib;
+  lib = readJson(libFile(uid), null);
+  if (!lib || typeof lib !== 'object' || !lib.files || typeof lib.files !== 'object') {
+    // First run with a library: what is already uploaded becomes the library, named after where it is used.
+    lib = { files: {} };
+    const sc = getScene(uid);
+    const names = new Map([...sc.items, ...sc.sounds].filter((i) => i.src && i.src.startsWith('/media/')).map((i) => [i.src.split('/').pop(), i.name]));
+    try {
+      for (const file of fs.readdirSync(mediaDir(uid))) {
+        const kind = MEDIA_EXT[path.extname(file).slice(1).toLowerCase()];
+        if (!kind || file.endsWith('.part')) continue;
+        const st = fs.statSync(path.join(mediaDir(uid), file));
+        lib.files[file] = { name: names.get(file) || file, kind, size: st.size, at: Math.round(st.mtimeMs) };
+      }
+    } catch { /* no media yet */ }
+    libraries.set(uid, lib);
+    saveLibrary(uid);
+  }
+  libraries.set(uid, lib);
+  return lib;
+}
+const saveLibrary = (uid) => writeSoon(libFile(uid), () => JSON.stringify(libraries.get(uid)));
+function addToLibrary(uid, file, info) {
+  getLibrary(uid).files[file] = { at: Date.now(), ...info };
+  saveLibrary(uid);
+  toRoom(uid, { type: 'library' });
+}
+// How often each library file is used on the canvas and in the Studio.
+function libraryUses(uid) {
+  const sc = getScene(uid), uses = new Map();
+  for (const i of [...sc.items, ...sc.sounds]) {
+    if (!i.src || !i.src.startsWith(`/media/${uid}/`)) continue;
+    const file = i.src.split('/').pop();
+    uses.set(file, (uses.get(file) || 0) + 1);
+  }
+  return uses;
+}
+
+// Remove media files that are neither in the Library nor used anywhere (runs at startup).
 // Files uploaded in the last few minutes are kept even if unused: the editor may not have saved the item yet.
 function collectUserGarbage(uid, minAgeMs = 10 * 60 * 1000) {
   let dir;
@@ -418,6 +463,7 @@ function collectUserGarbage(uid, minAgeMs = 10 * 60 * 1000) {
   if (!fs.existsSync(dir)) return;
   const sc = getScene(uid);
   const used = new Set([...sc.items, ...sc.sounds].map((i) => i.src).filter(Boolean).map((s) => s.split('/').pop()));
+  for (const file of Object.keys(getLibrary(uid).files)) used.add(file);
   for (const f of fs.readdirSync(dir)) {
     if (used.has(f) || f.endsWith('.part')) continue;
     const file = path.join(dir, f);
@@ -707,7 +753,7 @@ function showTarget(uid, target, seconds) {
   if (!ids.size) return;
   const token = Date.now();
   serverChange(uid, (sc) => {
-    for (const it of sc.items) if (ids.has(it.id)) { it.visible = true; if (it.type === 'video') { it.playing = true; it.playToken = token; } }
+    for (const it of sc.items) if (ids.has(it.id)) { it.visible = true; if (it.type === 'video') { it.playing = true; it.playToken = token; } if (it.type === 'web') it.nonce = token; }
   });
   const key = uid + '|' + target;
   clearTimeout(hideTimers.get(key));
@@ -1047,10 +1093,42 @@ function handleUpload(req, res, owner) {
     if (size === 0) { fs.unlink(tmp, () => {}); return sendJson(res, 400, { error: 'Empty file' }); }
     fs.rename(tmp, dest, (err) => {
       if (err) return sendJson(res, 500, { error: 'Could not save file' });
+      addToLibrary(owner.id, file, { name: name.replace(/\.[^.]+$/, '').slice(0, 120) || kind, kind, size });
       sendJson(res, 200, { src: `/media/${owner.id}/${file}`, kind, name });
     });
   });
   req.pipe(out);
+}
+
+// ---------------------------------------------------------------- Twitch clips
+// Accepts clips.twitch.tv/Slug, twitch.tv/<channel>/clip/Slug, …/embed?clip=Slug or just the slug.
+function clipSlug(input) {
+  const t = String(input || '').trim();
+  if (/^[A-Za-z0-9_-]{4,120}$/.test(t)) return t;
+  try {
+    const u = new URL(/^https?:\/\//i.test(t) ? t : 'https://' + t);
+    if (!/(^|\.)twitch\.tv$/i.test(u.hostname)) return '';
+    const q = u.searchParams.get('clip');
+    if (q && /^[A-Za-z0-9_-]{4,120}$/.test(q)) return q;
+    const parts = u.pathname.split('/').filter(Boolean);
+    const i = parts.indexOf('clip');
+    const slug = /^clips\./i.test(u.hostname) ? parts[0] : i >= 0 ? parts[i + 1] : '';
+    return slug && /^[A-Za-z0-9_-]{4,120}$/.test(slug) && slug !== 'embed' ? slug : '';
+  } catch { return ''; }
+}
+// Clips are shown with Twitch's official clip player (embed). The title and size come from the
+// Twitch API when the app keys are set.
+async function clipInfo(input) {
+  const slug = clipSlug(input);
+  if (!slug) throw Object.assign(new Error("That doesn't look like a Twitch clip link"), { status: 400 });
+  const out = { slug, url: `https://clips.twitch.tv/embed?clip=${encodeURIComponent(slug)}`, name: 'Twitch clip', duration: 0, by: '' };
+  if (twitch.enabled) {
+    const j = await twitch.helix('/clips?id=' + encodeURIComponent(slug)).catch(() => null);
+    const c = j && j.data && j.data[0];
+    if (!c && j) throw Object.assign(new Error('Twitch did not find that clip'), { status: 404 });
+    if (c) Object.assign(out, { name: c.title || out.name, duration: c.duration || 0, by: c.broadcaster_name || '' });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- twitch oauth
@@ -1335,6 +1413,43 @@ async function handle(req, res) {
 
     if (sub === '/scene' && method === 'GET') return sendJson(res, 200, { scene: getScene(ownerId), role });
     if (sub === '/media' && method === 'POST') return handleUpload(req, res, owner);
+    // Library: everything uploaded to this canvas, used or not.
+    if (sub === '/library' && method === 'GET') {
+      const lib = getLibrary(ownerId), uses = libraryUses(ownerId);
+      const files = Object.entries(lib.files).map(([file, e]) => ({ file, src: `/media/${ownerId}/${file}`, ...e, uses: uses.get(file) || 0 }))
+        .sort((a, b) => b.at - a.at);
+      return sendJson(res, 200, { files, usedMB: Math.round(mediaUsage(ownerId) / 1024 / 1024 * 10) / 10, maxMB: cfg.maxStorageMB });
+    }
+    const lm = /^\/library\/([a-f0-9]+\.[a-z0-9]+)$/.exec(sub);
+    if (lm) {
+      const lib = getLibrary(ownerId), file = lm[1], entry = lib.files[file];
+      if (!entry) return sendJson(res, 404, { error: 'Not in the library' });
+      if (method === 'POST') {
+        const b = await readJsonBody(req, 16 * 1024);
+        const name = str(b.name, '', 120).trim();
+        if (!name) return sendJson(res, 400, { error: 'Give it a name' });
+        entry.name = name;
+        saveLibrary(ownerId);
+        toRoom(ownerId, { type: 'library' });
+        return sendJson(res, 200, { ok: true });
+      }
+      if (method === 'DELETE') {
+        const uses = libraryUses(ownerId).get(file) || 0;
+        if (uses && url.searchParams.get('force') !== '1') return sendJson(res, 409, { error: 'Still in use', uses });
+        const src = `/media/${ownerId}/${file}`;
+        if (uses) serverChange(ownerId, (sc) => { sc.items = sc.items.filter((i) => i.src !== src); sc.sounds = sc.sounds.filter((x) => x.src !== src); });
+        delete lib.files[file];
+        saveLibrary(ownerId);
+        fs.unlink(path.join(mediaDir(ownerId), file), () => {});
+        toRoom(ownerId, { type: 'library' });
+        return sendJson(res, 200, { ok: true });
+      }
+    }
+    if (sub === '/clip' && method === 'POST') {
+      const b = await readJsonBody(req, 16 * 1024);
+      try { return sendJson(res, 200, await clipInfo(b.url)); }
+      catch (e) { return sendJson(res, e.status || 502, { error: e.message || 'Could not read the clip' }); }
+    }
     // Studio transport: play / pause / stop / seek one sound, or stop them all.
     if (sub === '/sound' && method === 'POST') {
       const b = await readJsonBody(req, 64 * 1024);
