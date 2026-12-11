@@ -165,6 +165,8 @@
     apply(rec, it, index) {
       const s = rec.wrap.style;
       const L = rec.last;
+      // A trigger moving it to a zone can ask for a smooth slide instead of a jump.
+      s.transition = it.glide ? `left ${it.glide}ms cubic-bezier(.2,.8,.2,1), top ${it.glide}ms cubic-bezier(.2,.8,.2,1)` : '';
       s.left = it.x + 'px';
       s.top = it.y + 'px';
       s.width = it.w + 'px';

@@ -173,6 +173,8 @@
       else if ((x.on === 'command' || x.on === 'keyword') && !x.match) problem = x.on === 'command' ? 'It has no command.' : 'It has no word to look for.';
       else if (x.actions.some((a) => a.type === 'sound' && !sounds.has(a.id))) problem = 'Its sound is missing or not picked.';
       else if (x.actions.some((a) => a.type === 'show' && !(a.target.startsWith('group:') ? groups.has(a.target.slice(6)) : itemIds.has(a.target.slice(5))))) problem = 'What it should show is missing or not picked.';
+      else if (x.actions.some((a) => a.type === 'move' && !(a.target.startsWith('group:') ? groups.has(a.target.slice(6)) : itemIds.has(a.target.slice(5))))) problem = 'What it should move is missing or not picked.';
+      else if (x.actions.some((a) => a.type === 'move' && !(sc.zones || []).some((z) => z.id === a.zone))) problem = 'The zone it should move to is missing or not picked.';
       if (problem) { trigOk = false; add('warn', `Trigger “${x.name}” is incomplete`, problem, { label: 'Triggers', run: () => SC.showTab('triggers') }); }
     }
     if (trigOk && (sc.triggers || []).length) passed.push('Triggers are complete');

@@ -912,3 +912,10 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .ht-step h4 { margin: 2px 0 4px; font-size: 13.5px; }
 .ht-step p { margin: 0; line-height: 1.55; color: #cfcfda; }
 .ht-foot { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
+
+/* trigger "Move to zone" step: two lines */
+.trig-action.move { margin-bottom: 2px; }
+.trig-action.sub { margin-top: 0; padding-left: 0; }
+.trig-action.sub .lbl { justify-content: flex-end; padding-right: 4px; }
+.trig-action select.slide { flex: none; width: 104px; }
+.trig-add { flex-wrap: wrap; }

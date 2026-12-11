@@ -152,6 +152,8 @@ The **Triggers** tab reacts to your Twitch channel: a trigger plays a Studio sou
 
 Each trigger has a cooldown, and chat or reward triggers also have a per-viewer cooldown. **▶** runs a trigger's actions right away; **Simulate an event** sends a fake event through all triggers to test them. **Recent events** lists redemptions, cheers, subs, raids, follows and the chat messages that fired something.
 
+**Move to zone** moves an item or a whole group into the middle of a zone you drew (for example an "Alert spot" zone on the stream), sliding or jumping there, and back to where it was after the seconds you set (0 = it stays). Triggering it again while it is out keeps it out longer.
+
 Triggers run on the server, so they work while the editor is closed, as long as the OBS overlay is open. Chat is read while the editor or the OBS overlay is open. Chat, cheers, subs, gift subs and raids come from reading your chat, which needs no permission. **Channel points and follows** need a one-time OK: the canvas owner clicks **Connect** in the Triggers tab (hosted version with Twitch login only, because Twitch delivers these events to a public https address). Horizyx doesn't store the token; **Disconnect** stops it again. A local account picks the channel to read under **Channel**.
 
 ### Emotes on stream

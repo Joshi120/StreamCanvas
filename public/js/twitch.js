@@ -84,6 +84,10 @@
     const items = sc.items.map((it) => opt('item:' + it.id, `${it.type === 'video' ? 'Video' : it.type === 'image' ? 'Image' : it.type[0].toUpperCase() + it.type.slice(1)}: ${it.name}`, sel));
     return `<option value="">Pick something on the canvas…</option>${groups.join('')}${items.join('')}`;
   }
+  function zoneOptions(sel) {
+    const zs = scene().zones || [];
+    return `<option value="">${zs.length ? 'Pick a zone…' : 'No zones yet: add one with Zone'}</option>${zs.map((z) => opt(z.id, z.name + (z.inbox ? ' (new media)' : ''), sel)).join('')}`;
+  }
   function soundOptions(sel) {
     return `<option value="">Pick a sound…</option>${(scene().sounds || []).map((so) => opt(so.id, so.name, sel)).join('')}`;
   }
@@ -100,6 +104,10 @@
       if (a.type === 'sound') { const so = (scene().sounds || []).find((x) => x.id === a.id); return so ? '♪ ' + so.name : '♪ (missing sound)'; }
       const [kind, id] = a.target.split(':');
       const name = kind === 'group' ? ((scene().groups || []).find((g) => g.id === id) || {}).name : (scene().items.find((i) => i.id === id) || {}).name;
+      if (a.type === 'move') {
+        const z = (scene().zones || []).find((x) => x.id === a.zone);
+        return `↗ ${name || '(missing)'} → ${z ? z.name : '(no zone)'}${a.seconds ? ` ${a.seconds}s` : ''}`;
+      }
       return (name ? '👁 ' + name : '👁 (missing)') + (a.seconds ? ` ${a.seconds}s` : '');
     });
     return { what, acts: acts.join(' · ') || 'does nothing yet' };
@@ -134,15 +142,22 @@
         <div class="trig-actions-head">Then</div>
         ${t.actions.map((a, n) => a.type === 'sound'
           ? `<div class="trig-action" data-n="${n}"><span class="lbl">${I('music', 14)}Play</span><select data-a="id">${soundOptions(a.id)}</select><button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>`
+          : a.type === 'move'
+          ? `<div class="trig-action move" data-n="${n}"><span class="lbl">${I('expand', 14)}Move</span><select data-a="target">${targetOptions(a.target)}</select>
+              <button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>
+            <div class="trig-action sub" data-n="${n}"><span class="lbl">to</span><select data-a="zone">${zoneOptions(a.zone)}</select>
+              <input type="number" data-a="seconds" value="${a.seconds}" min="0" step="1" title="Seconds before it moves back (0 = stays there)"><em>s</em>
+              <select data-a="slide" class="slide" title="How it gets there">${[[0, 'Jump'], [400, 'Slide fast'], [900, 'Slide'], [1800, 'Slide slowly']].map(([v, l]) => `<option value="${v}" ${Number(a.slide) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`
           : `<div class="trig-action" data-n="${n}"><span class="lbl">${I('eye', 14)}Show</span><select data-a="target">${targetOptions(a.target)}</select>
               <input type="number" data-a="seconds" value="${a.seconds}" min="0" step="1" title="Seconds on stream (0 = stays visible)"><em>s</em>
               <button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>`).join('')}
         <div class="trig-add">
           <button class="btn small" data-act="add-sound">${I('music', 14)}<span>Play a sound</span></button>
           <button class="btn small" data-act="add-show">${I('eye', 14)}<span>Show on stream</span></button>
+          <button class="btn small" data-act="add-move" title="Move an item or group into a zone, and back afterwards">${I('expand', 14)}<span>Move to zone</span></button>
           <button class="btn small danger" data-act="delete" title="Delete this trigger">${I('trash', 14)}</button>
         </div>
-        <p class="tw-note">Show makes the item (or group) visible on stream, restarts videos, and hides it again after the seconds you set. Keep alert media hidden (eye button) until a trigger shows it.</p>
+        <p class="tw-note">Show makes the item (or group) visible on stream, restarts videos, and hides it again after the seconds you set. Keep alert media hidden (eye button) until a trigger shows it. Move to zone puts it in the middle of a zone (draw one with Zone in the toolbar, for example on the stream) and moves it back to where it was after the seconds you set.</p>
       </div>` : ''}
     </div>`;
   }
@@ -248,6 +263,7 @@
         break;
       case 'add-sound': t.actions.push({ type: 'sound', id: '' }); SC.save(); renderPanels(true); break;
       case 'add-show': t.actions.push({ type: 'show', target: '', seconds: 5 }); SC.save(); renderPanels(true); break;
+      case 'add-move': t.actions.push({ type: 'move', target: '', zone: '', seconds: 10, slide: 900 }); SC.save(); renderPanels(true); break;
       case 'rm-action': t.actions.splice(Number(b.closest('.trig-action').dataset.n), 1); SC.save(); renderPanels(true); break;
       case 'delete': {
         const all = triggers(), idx = all.indexOf(t);
@@ -311,7 +327,7 @@
     } else if (f.dataset.a) {
       const a = t.actions[Number(f.closest('.trig-action').dataset.n)];
       if (!a) return;
-      a[f.dataset.a] = f.dataset.a === 'seconds' ? Math.max(0, Number(f.value) || 0) : f.value;
+      a[f.dataset.a] = f.dataset.a === 'seconds' || f.dataset.a === 'slide' ? Math.max(0, Number(f.value) || 0) : f.value;
     }
     SC.save();
     // Typing keeps focus; picking something re-draws the card (summary, fields for that kind).
@@ -505,7 +521,7 @@
     const sig = current + JSON.stringify(current === 'widgets' ? [sc.items.filter((i) => i.type === 'widget').map((i) => [i.id, i.name, i.widget, i.visible, i.current, i.target, i.running]), SC.S.sel, status.channel, status.chat]
       : current === 'live' ? [status.channel, status.chat, live.overlays]
       : [sc.triggers, sc.emoteFx, sc.chat, status, (sc.sounds || []).map((s) => s.id + s.name),
-        current === 'triggers' ? [sc.items.map((i) => i.id + i.name), (sc.groups || []).map((g) => g.id + g.name)] : 0]);
+        current === 'triggers' ? [sc.items.map((i) => i.id + i.name), (sc.groups || []).map((g) => g.id + g.name), (sc.zones || []).map((z) => z.id + z.name)] : 0]);
     if ((!force && sig === lastSig) || (typing && !force)) return;
     if (typing && force && current === 'emotes') return;
     lastSig = sig;

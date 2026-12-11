@@ -185,6 +185,7 @@ function sanitizeItem(it, uid) {
   o.fx = oneOf(it.fx, FX_KINDS, 'none');
   o.fxSpeed = num(it.fxSpeed, 1, 0.1, 10);
   o.fxHue = bool(it.fxHue, true); // DVD: new colour on every bounce
+  o.glide = Math.round(num(it.glide, 0, 0, 10000)); // ms: slide to a new position instead of jumping (set by "Move to zone")
   if (type === 'image' || type === 'video') {
     const src = str(it.src, '', 4000);
     const local = new RegExp(`^/media/${uid}/[a-f0-9]+\\.[a-z0-9]+$`).test(src);
@@ -390,6 +391,9 @@ function sanitizeScene(s, uid) {
       if (a.type === 'sound' && (idOk(a.id) || a.id === '')) actions.push({ type: 'sound', id: a.id });
       else if (a.type === 'show' && typeof a.target === 'string' && (a.target === '' || /^(item|group):[a-zA-Z0-9_-]{1,40}$/.test(a.target))) {
         actions.push({ type: 'show', target: a.target, seconds: num(a.seconds, 5, 0, 3600) });
+      } else if (a.type === 'move' && typeof a.target === 'string' && (a.target === '' || /^(item|group):[a-zA-Z0-9_-]{1,40}$/.test(a.target))) {
+        // Move an item or a whole group into a zone (centred), and back after the seconds (0 = stays).
+        actions.push({ type: 'move', target: a.target, zone: idOk(a.zone) ? a.zone : '', seconds: num(a.seconds, 10, 0, 3600), slide: Math.round(num(a.slide, 600, 0, 5000)) });
       }
     }
     out.triggers.push({
@@ -894,11 +898,46 @@ function showTarget(uid, target, seconds) {
     }, seconds * 1000));
   }
 }
+// "Move to zone": where things were before a trigger moved them, so they can go back.
+const moved = new Map(); // ownerId|target -> { home: Map(itemId -> {x, y}), timer }
+function moveTarget(uid, target, zoneId, seconds, slide) {
+  if (!target || !zoneId) return;
+  const sc = getScene(uid);
+  const zone = (sc.zones || []).find((z) => z.id === zoneId);
+  const [kind, id] = target.split(':');
+  const items = sc.items.filter((it) => (kind === 'group' ? it.groupId === id : it.id === id));
+  if (!zone || !items.length) return;
+  const key = uid + '|' + target;
+  let st = moved.get(key);
+  if (!st) { st = { home: new Map(items.map((it) => [it.id, { x: it.x, y: it.y }])) }; moved.set(key, st); }
+  clearTimeout(st.timer);
+  // Centre the whole group (as it was at home) in the zone, keeping its shape.
+  const homes = items.map((it) => ({ it, h: st.home.get(it.id) || { x: it.x, y: it.y } }));
+  const l = Math.min(...homes.map(({ it, h }) => h.x)), t = Math.min(...homes.map(({ h }) => h.y));
+  const r = Math.max(...homes.map(({ it, h }) => h.x + it.w)), b = Math.max(...homes.map(({ it, h }) => h.y + it.h));
+  const dx = Math.round(zone.x + zone.w / 2 - (l + r) / 2), dy = Math.round(zone.y + zone.h / 2 - (t + b) / 2);
+  const ids = new Set(items.map((it) => it.id));
+  serverChange(uid, (s2) => {
+    for (const it of s2.items) if (ids.has(it.id)) { const h = st.home.get(it.id) || it; it.x = h.x + dx; it.y = h.y + dy; it.glide = slide; }
+  });
+  if (seconds > 0) {
+    st.timer = setTimeout(() => {
+      moved.delete(key);
+      serverChange(uid, (s2) => { for (const it of s2.items) { const h = st.home.get(it.id); if (h) { it.x = h.x; it.y = h.y; it.glide = slide; } } });
+      // Once it is back, stop sliding so normal edits move instantly again.
+      setTimeout(() => serverChange(uid, (s2) => { for (const it of s2.items) if (st.home.has(it.id)) it.glide = 0; }), slide + 100);
+    }, seconds * 1000);
+  } else {
+    moved.delete(key);
+    setTimeout(() => serverChange(uid, (s2) => { for (const it of s2.items) if (ids.has(it.id)) it.glide = 0; }), slide + 100);
+  }
+}
 function fireTrigger(uid, t) {
   const sounds = new Set(getScene(uid).sounds.map((so) => so.id));
   for (const a of t.actions) {
     if (a.type === 'sound' && sounds.has(a.id)) setSoundState(uid, a.id, true, 0, 'trigger');
     else if (a.type === 'show') showTarget(uid, a.target, a.seconds);
+    else if (a.type === 'move') moveTarget(uid, a.target, a.zone, a.seconds, a.slide);
   }
 }
 async function handleTwitchEvent(uid, ev, simulated = false) {

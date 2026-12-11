@@ -4,6 +4,7 @@
     "title": "Timers, help and a new name",
     "items": [
       "New widget: Timer. Countdowns (\"Starting in 5:00\" or until a clock time), stopwatch, stream uptime and subathon timers that grow with subs, gift subs, bits and follows.",
+      "Triggers can move an item or a whole group into a zone (sliding or jumping) and back after the seconds you set.",
       "Horizyx by Lykai: new name and a black hole logo.",
       "Player controls next to Preview: play/pause, go live, reload, sound and quality of the Twitch preview (only for you).",
       "Help (?) in the top bar with a quick tour, this What's new window, and your role next to your name."
