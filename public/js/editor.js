@@ -308,7 +308,7 @@
     let html = `<div class="stage-outline" style="left:${px}px;top:${py}px;width:${stageW() * z}px;height:${stageH() * z}px">` +
       `<span class="stage-label">${stageW()} × ${stageH()} · stream</span></div>`;
 
-    // Every group gets a permanent dashed outline and a name tag, so grouped items are easy to spot.
+    // Every group gets a faint dashed outline, so grouped items are easy to spot (no name plates: too cluttered).
     const selGroup = selectedGroup();
     // The selected group (or the one you are editing inside) also gets a soft panel behind its items,
     // a bit bigger than the group, so it is obvious what belongs together.
@@ -327,10 +327,6 @@
       const gx = b.l * z + px - pad, gy = b.t * z + py - pad, gw = (b.r - b.l) * z + pad * 2, gh = (b.b - b.t) * z + pad * 2;
       const hot = hovGroup === g.id || S.enteredGroup === g.id;
       html += `<div class="group-outline ${hot ? 'hot' : ''} ${S.enteredGroup === g.id ? 'entered' : ''}" style="left:${gx}px;top:${gy}px;width:${gw}px;height:${gh}px"></div>`;
-      if (gw > 40) {
-        html += `<div class="group-tag ${hot ? 'hot' : ''}" data-group="${esc(g.id)}" style="left:${gx}px;top:${gy}px;max-width:${Math.max(120, gw)}px"
-          title="${S.enteredGroup === g.id ? 'Editing inside this group. ' : ''}Click to select the whole group, drag to move it">${icon('group', 11)}<span>${esc(g.name)}</span><em>${members.length}</em></div>`;
-      }
     }
     const hov = S.hover && !S.drag && !S.sel.includes(S.hover) && byId(S.hover);
     if (hov && hov.visible) {
@@ -359,7 +355,6 @@
       const { l, t, r, b } = bounds(sel);
       const g = selectedGroup();
       html += `<div class="frame group ${g ? 'is-group' : ''}" style="left:${l * z + px}px;top:${t * z + py}px;width:${(r - l) * z}px;height:${(b - t) * z}px">`;
-      if (g) html += `<span class="group-label">${icon('folder', 12)}${esc(g.name)}</span>`;
       if (!(S.drag && S.drag.kind === 'move') && sel.some((i) => !i.locked)) {
         for (const [h, [lx, ly]] of Object.entries(HANDLES)) {
           html += `<div class="handle" data-h="${h}" style="left:${lx}%;top:${ly}%;cursor:${CURSORS[(HANDLE_ANGLE[h] % 180) / 45]}"></div>`;

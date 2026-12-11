@@ -553,10 +553,9 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 /* ---------- groups: always visible on the canvas (editor only) */
 .group-outline {
   position: absolute; pointer-events: none; border-radius: 8px;
-  border: 2px dashed rgba(169,112,255,.8); background: rgba(169,112,255,.07);
-  box-shadow: 0 0 0 1px rgba(10,10,14,.6), inset 0 0 0 1px rgba(10,10,14,.35); /* stays readable on light images too */
+  border: 1.5px dashed rgba(169,112,255,.32); background: rgba(169,112,255,.025);
 }
-.group-outline.hot { border-color: #c9a6ff; background: rgba(169,112,255,.12); }
+.group-outline.hot { border-color: rgba(201,166,255,.6); background: rgba(169,112,255,.06); }
 .group-outline.entered { border-style: solid; }
 .group-tag {
   position: absolute; transform: translateY(calc(-100% + 1px)); display: flex; align-items: center; gap: 4px;
@@ -942,6 +941,5 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 
 /* soft panel behind the selected group (drawn under the items, editor only) */
 #group-bg { position: absolute; left: 0; top: 0; pointer-events: none; }
-.group-bg { position: absolute; box-sizing: border-box; border: 2px solid rgba(169,112,255,.75); background: rgba(145,70,255,.16);
-  box-shadow: 0 0 0 1px rgba(10,10,14,.4); }
+.group-bg { position: absolute; box-sizing: border-box; border: 2px solid rgba(169,112,255,.3); background: rgba(145,70,255,.12); }
 .group-bg.entered { background: rgba(145,70,255,.08); border-style: dashed; }
