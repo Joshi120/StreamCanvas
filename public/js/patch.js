@@ -3,7 +3,7 @@
  * Instead of sending the whole canvas, editors send only what changed, so several people
  * can edit the same canvas at once without overwriting each other's work.
  *
- * A patch looks like: { upsert: [item…], remove: [id…], order: [id…], stage, preview, groups, sounds, soundMaster }
+ * A patch looks like: { upsert: [item…], remove: [id…], order: [id…], stage, preview, groups, sounds, soundMaster, zones, triggers, emoteFx, chat }
  * Every field is optional.
  */
 (function (root, factory) {
@@ -12,7 +12,7 @@
   else root.ScenePatch = api;
 })(typeof self !== 'undefined' ? self : this, () => {
   'use strict';
-  const KEYS = ['stage', 'preview', 'groups', 'sounds', 'soundMaster', 'zones'];
+  const KEYS = ['stage', 'preview', 'groups', 'sounds', 'soundMaster', 'zones', 'triggers', 'emoteFx', 'chat'];
   const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 

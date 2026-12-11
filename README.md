@@ -60,6 +60,8 @@ To turn on **Log in with Twitch**:
 
 StreamCanvas uses the login only to read your name, avatar and channel. It requests no scopes and does not keep the token.
 
+The same Twitch app keys also turn on Twitch emotes in the emote picker and, on Render, channel points and follows for triggers (see **Triggers** below). Nothing else needs setting up.
+
 ## Using the canvas
 
 The whole middle of the page is the canvas. The purple frame is your stream: anything inside it shows up at exactly that spot in OBS. Everything outside the frame is storage. Zoom out and park media there until you need it; it stays until you delete it and is never shown on stream.
@@ -69,6 +71,7 @@ The whole middle of the page is the canvas. The purple frame is your stream: any
 | Zoom | Mouse wheel, as far out or in as you like. **F** = zoom to the stream, **Shift+F** = show everything including storage |
 | Pan | Right or middle drag, or Space + drag |
 | Add media | Drag and drop files, paste with Ctrl+V, use **Import**, or **From URL** for a web link. Sound files go to the Studio |
+| Emotes | **Emotes** in the toolbar shows your channel's and the global Twitch, 7TV, BetterTTV and FrankerFaceZ emotes. Search or filter by source and click one to put it in the New media zone (Shift-click to add several). They are linked, not copied |
 | Move, resize, rotate | Drag the item or its handles. It snaps to the stream edges and center and to other items. Hold Ctrl to stop snapping |
 | Keep aspect | On by default for images and videos; hold Shift to toggle it |
 | Layers | On the canvas: the toolbar under a selection has bring to front, forward, backward and to back, plus duplicate, group, lock, hide and delete. The right-click menu and **[ ]** / **Ctrl+[ ]** do the same |
@@ -100,11 +103,32 @@ A soundboard for your stream. Drop sound files (MP3, WAV, OGG, M4A, AAC, FLAC, O
 
 **Browser** is your own listening volume: it sets how loud sounds and canvas videos are in your editor tab and never changes the stream. The headphones button next to it switches listening on or off; turning the slider up switches it on. It's remembered per browser, so each moderator sets their own.
 
+### Triggers
+
+The **Triggers** tab reacts to your Twitch channel: a trigger plays a Studio sound and/or shows an item or group on stream for a few seconds (videos restart from the beginning), then hides it again. Keep alert media hidden (eye button) and let a trigger show it.
+
+| When | Notes |
+|---|---|
+| Chat command | e.g. `!airhorn` at the start of a message. Choose who may use it: everyone, subs, VIPs or mods |
+| Word in chat | Any message containing the word or phrase |
+| Channel points | A reward by name (empty = any reward). Recent redemptions show **Make trigger** |
+| Cheer, Sub, Gift subs, Raid | With a minimum number of bits, gifts or raid viewers |
+| Follow | Any new follower |
+
+Each trigger has a cooldown, and chat or reward triggers also have a per-viewer cooldown. **▶** runs a trigger's actions right away; **Simulate an event** sends a fake event through all triggers to test them. **Recent events** lists redemptions, cheers, subs, raids, follows and the chat messages that fired something.
+
+Triggers run on the server, so they work while the editor is closed, as long as the OBS overlay is open. Chat, cheers, subs, gift subs and raids come from reading your chat, which needs no permission. **Channel points and follows** need a one-time OK: the canvas owner clicks **Connect** in the Triggers tab (hosted version with Twitch login only, because Twitch delivers these events to a public https address). StreamCanvas doesn't store the token; **Disconnect** stops it again. A local account picks the channel to read under **Channel**.
+
+### Emotes on stream
+
+The **Emotes** tab makes emotes your viewers post in chat (Twitch, 7TV, BetterTTV, FrankerFaceZ) fly across the stream: float up, rain down, bounce around or pop in place. Set the size, duration, how many per message and the most on screen at once, and which emote sources count. **Test on stream** sends a few to the overlay even while it is switched off.
+
 Content types on the canvas: images (PNG, JPG, WebP, SVG, AVIF), animated GIF/APNG/WebP, videos (MP4, WebM, including WebM with transparency; each has its own volume), text (any Google Font name works), shapes, and browser sources (alert boxes, chat widgets).
 
 ## Where the data lives
 
-- `DATA_DIR/users/<id>/scene.json` holds the layout and the Studio sound list.
+- `DATA_DIR/users/<id>/scene.json` holds the layout, the Studio sound list, triggers and emote settings.
+- `DATA_DIR/secrets.json` holds the key Twitch signs channel point and follow notifications with. Keep it on the disk.
 - `DATA_DIR/users/<id>/media/` holds uploaded files.
 
 `DATA_DIR` is `data/` next to `server.js` unless you set it (on Render: the disk, `/var/data`). Imported files stay until you delete the item. Files nothing uses any more are removed when the server starts, or when an account's storage is full.

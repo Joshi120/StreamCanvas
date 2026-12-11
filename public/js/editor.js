@@ -491,7 +491,11 @@
         renderAll();
         flushSave();
         lastSelSent = null;
-        if (SC.onEvent) { SC.onEvent({ type: 'sounds', states: m.sounds }); SC.onEvent({ type: 'overlays', count: m.overlays, outdated: m.overlaysOutdated }); }
+        if (SC.onEvent) {
+          SC.onEvent({ type: 'sounds', states: m.sounds });
+          SC.onEvent({ type: 'overlays', count: m.overlays, outdated: m.overlaysOutdated });
+          if (m.twitch) SC.onEvent({ type: 'twitch-status', ...m.twitch });
+        }
         break;
       }
       case 'patch': applyRemote(m.patch); break;
@@ -1555,13 +1559,13 @@
       announcePlacement(added.map(byId).filter(Boolean), lastPlacedZone);
     }
   }
-  async function addFromUrl(url, at) {
+  async function addFromUrl(url, at, nameHint) {
     if (!/^https?:\/\//i.test(url)) { toast('That is not a web address (it must start with http:// or https://)', 'error'); return; }
     const kind = VIDEO_EXT.test(url) ? 'video' : 'image';
     let dims;
     try { dims = await mediaSize(url, kind); } catch { toast('Could not load that address as an image or video', 'error'); return; }
     const before = snap();
-    const name = decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || kind);
+    const name = nameHint || decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || kind);
     const it = addMedia(kind, url, name, dims, at);
     pushHistory(before);
     save();
@@ -2157,6 +2161,7 @@
     $('.msg', el).textContent = msg;
     $('#toasts').appendChild(el);
     const api = {
+      el,
       close: () => el.remove(),
       set: (m) => { $('.msg', el).textContent = m; },
       progress: (p) => { const b = $('.bar i', el); if (b) b.style.width = Math.round(p * 100) + '%'; },
@@ -2345,7 +2350,7 @@
 
   // ------------------------------------------------------------------ shared with studio.js
   window.SC = {
-    S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS,
+    S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase,
     get renderer() { return renderer; },
     onRender: null,     // studio.js: redraw the sound list
     onEvent: null,      // studio.js: live sound messages

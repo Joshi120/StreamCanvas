@@ -3,6 +3,8 @@
  * StreamCanvas — universal stream overlay editor.
  * Zero dependencies: plain Node.js (18+) http server.
  *
+ *   /eventsub         Twitch EventSub webhook (channel points, follows)
+ *
  *   /login            login page (Twitch OAuth or local account)
  *   /editor           the canvas editor
  *   /overlay/<key>    the overlay page you add to OBS as a Browser Source
@@ -12,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { acceptUpgrade, rejectUpgrade } = require('./lib/ws');
+const { createTwitch } = require('./lib/twitch');
 const ScenePatch = require('./public/js/patch');
 
 const ROOT = __dirname;
@@ -58,6 +61,9 @@ const USERS_DIR = path.join(DATA_DIR, 'users');
 const twitchEnabled = Boolean(cfg.twitchClientId && cfg.twitchClientSecret);
 const baseHost = new URL(cfg.baseUrl).host;
 const secureCookies = cfg.baseUrl.startsWith('https://');
+const twitch = createTwitch({ clientId: cfg.twitchClientId, clientSecret: cfg.twitchClientSecret, chatUrl: process.env.TWITCH_CHAT_URL });
+// Twitch only delivers EventSub webhooks to a public https address on port 443 (Render is fine, localhost is not).
+const eventSubPossible = twitchEnabled && secureCookies && !/:\d+$/.test(new URL(cfg.baseUrl).host);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -121,6 +127,10 @@ for (const u of Object.values(users)) {
 }
 
 const newKey = (bytes = 18) => crypto.randomBytes(bytes).toString('base64url');
+// Secret Twitch signs EventSub webhooks with. Created once and kept on the data disk.
+const SECRETS_FILE = path.join(DATA_DIR, 'secrets.json');
+const secrets = readJson(SECRETS_FILE, {});
+if (!secrets.eventSub) { secrets.eventSub = crypto.randomBytes(24).toString('hex'); fs.mkdirSync(DATA_DIR, { recursive: true }); atomicWrite(SECRETS_FILE, JSON.stringify(secrets)); }
 function safeEqual(a, b) {
   const A = Buffer.from(String(a)), B = Buffer.from(String(b));
   return A.length === B.length && crypto.timingSafeEqual(A, B);
@@ -294,8 +304,45 @@ function sanitizeScene(s, uid) {
       duration: num(so.duration, 0, 0, 1e6),
     });
   }
+
+  // Triggers: Twitch events (chat commands, channel points, cheers, subs…) that play sounds or show things on stream.
+  const idOk = (v) => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(v);
+  out.triggers = [];
+  const tseen = new Set();
+  for (const t of Array.isArray(s.triggers) ? s.triggers.slice(0, 200) : []) {
+    if (!t || typeof t !== 'object' || !idOk(t.id) || tseen.has(t.id)) continue;
+    tseen.add(t.id);
+    const actions = [];
+    for (const a of Array.isArray(t.actions) ? t.actions.slice(0, 10) : []) {
+      if (!a || typeof a !== 'object') continue;
+      // An empty id / target is a step whose sound or item hasn't been picked yet.
+      if (a.type === 'sound' && (idOk(a.id) || a.id === '')) actions.push({ type: 'sound', id: a.id });
+      else if (a.type === 'show' && typeof a.target === 'string' && (a.target === '' || /^(item|group):[a-zA-Z0-9_-]{1,40}$/.test(a.target))) {
+        actions.push({ type: 'show', target: a.target, seconds: num(a.seconds, 5, 0, 3600) });
+      }
+    }
+    out.triggers.push({
+      id: t.id, name: str(t.name, 'Trigger', 80), enabled: bool(t.enabled, true),
+      on: oneOf(t.on, TRIGGER_KINDS, 'command'), match: str(t.match, '', 100).trim(), min: Math.round(num(t.min, 0, 0, 1e7)),
+      who: oneOf(t.who, ['everyone', 'subs', 'vips', 'mods'], 'everyone'),
+      cooldown: num(t.cooldown, 0, 0, 86400), userCooldown: num(t.userCooldown, 0, 0, 86400), actions,
+    });
+  }
+  // Chat emotes flying across the stream.
+  const fx = s.emoteFx && typeof s.emoteFx === 'object' ? s.emoteFx : {};
+  const src = fx.sources && typeof fx.sources === 'object' ? fx.sources : {};
+  out.emoteFx = {
+    enabled: bool(fx.enabled, false), style: oneOf(fx.style, ['rise', 'rain', 'bounce', 'pop'], 'rise'),
+    size: Math.round(num(fx.size, 96, 16, 512)), duration: num(fx.duration, 6, 1, 60),
+    perMessage: Math.round(num(fx.perMessage, 5, 1, 30)), maxOnScreen: Math.round(num(fx.maxOnScreen, 60, 1, 400)),
+    sources: { twitch: bool(src.twitch, true), '7tv': bool(src['7tv'], true), bttv: bool(src.bttv, true), ffz: bool(src.ffz, true) },
+  };
+  // Which Twitch chat to read. Twitch accounts always use their own channel; this is for local accounts.
+  const ch = s.chat && typeof s.chat === 'object' ? s.chat : {};
+  out.chat = { channel: str(ch.channel, '', 25).toLowerCase().replace(/[^a-z0-9_]/g, '') };
   return out;
 }
+const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'];
 
 // Default "New media" zone: right of the stream with a gap, so new things never land on stream.
 function defaultInbox(stage) {
@@ -436,6 +483,7 @@ function closeOverlays(uid) {
 // Editors show whether an OBS overlay is listening (that's where Studio sounds are heard).
 function notifyOverlayCount(uid) {
   toRoom(uid, { type: 'overlays', count: overlayCount(uid), outdated: overlayOutdated(uid) });
+  syncChatSoon();
 }
 
 // ---------------------------------------------------------------- editor rooms (WebSocket)
@@ -467,9 +515,10 @@ function joinRoom(ws, user, ownerId, role, cid) {
   rooms.get(ownerId).add(conn);
   ws.send({
     type: 'hello', you: { cid, color: conn.color }, scene: getScene(ownerId), sounds: soundSnapshot(ownerId),
-    overlays: overlayCount(ownerId), overlaysOutdated: overlayOutdated(ownerId),
+    overlays: overlayCount(ownerId), overlaysOutdated: overlayOutdated(ownerId), twitch: twitchStatus(ownerId),
   });
   sendPeers(ownerId);
+  syncChatSoon();
   ws.onmessage = (text) => {
     let m;
     try { m = JSON.parse(text); } catch { return; }
@@ -491,6 +540,7 @@ function joinRoom(ws, user, ownerId, role, cid) {
     rooms.get(ownerId)?.delete(conn);
     toRoom(ownerId, { type: 'cursor', cid, gone: true });
     sendPeers(ownerId);
+    syncChatSoon();
   };
 }
 
@@ -507,7 +557,166 @@ function applyEditorPatch(ownerId, conn, patch) {
   const correction = ScenePatch.diff(wanted, clean);
   if (correction) conn.ws.send({ type: 'patch', patch: correction, by: 'server' });
   toOverlays(ownerId, { type: 'scene', scene: clean });
+  if (change.triggers || change.emoteFx || change.chat) { syncChatSoon(); if (change.chat) toRoom(ownerId, { type: 'twitch-status', ...twitchStatus(ownerId) }); }
 }
+// A change made by the server itself (a trigger showing something): everyone sees it, nobody "made" it.
+function serverChange(uid, mutate) {
+  const current = getScene(uid);
+  const wanted = ScenePatch.clone(current);
+  mutate(wanted);
+  const clean = sanitizeScene(wanted, uid);
+  const change = ScenePatch.diff(current, clean);
+  if (!change) return;
+  setScene(uid, clean);
+  toRoom(uid, { type: 'patch', patch: change, by: 'server' });
+  toOverlays(uid, { type: 'scene', scene: clean });
+}
+
+// ---------------------------------------------------------------- Twitch: chat, emotes, triggers
+// A canvas reads its Twitch chat while someone has it open or an OBS overlay is connected,
+// and only if it uses chat (emotes on stream or triggers).
+const channelFor = (uid) => {
+  const u = users[uid];
+  if (!u) return '';
+  if (u.provider === 'twitch') return loginOf(u);
+  const sc = getScene(uid);
+  return sc.chat.channel || (sc.preview.source === 'twitch' ? sc.preview.channel.toLowerCase() : '');
+};
+const activeCanvases = () => new Set([...rooms.keys(), ...overlaySockets.keys(), ...overlayStreams.keys()].filter((uid) => (rooms.get(uid)?.size || overlayCount(uid)) && users[uid] && isApproved(users[uid])));
+const chatLastWanted = new Map(); // channel -> time it was last needed (we leave a channel 90 s after that)
+let chatSyncTimer = null;
+function syncChatSoon() { clearTimeout(chatSyncTimer); chatSyncTimer = setTimeout(syncChat, 250); }
+function syncChat() {
+  const now = Date.now();
+  for (const uid of activeCanvases()) {
+    const sc = getScene(uid), ch = channelFor(uid);
+    if (ch && (sc.emoteFx.enabled || sc.triggers.some((t) => t.enabled))) chatLastWanted.set(ch, now);
+  }
+  for (const [ch, at] of chatLastWanted) if (now - at > 90e3) chatLastWanted.delete(ch);
+  twitch.chat.setChannels(chatLastWanted.keys());
+}
+setInterval(syncChat, 30e3).unref();
+function twitchStatus(uid) {
+  const u = users[uid] || {}, ch = channelFor(uid);
+  const sc = getScene(uid);
+  const used = sc.emoteFx.enabled || sc.triggers.some((t) => t.enabled);
+  return {
+    channel: ch, ownChannel: u.provider === 'twitch',
+    chat: !ch ? 'nochannel' : !used ? 'unused' : twitch.chat.isJoined(ch) ? 'live' : 'connecting',
+    events: { possible: eventSubPossible && u.provider === 'twitch', connected: !!(u.eventsub && !u.eventsub.revoked), revoked: !!(u.eventsub && u.eventsub.revoked), results: (u.eventsub && u.eventsub.results) || [] },
+    recent: recentEvents.get(uid) || [],
+  };
+}
+let chatStatusTimer = null;
+twitch.chat.on('status', () => {
+  clearTimeout(chatStatusTimer);
+  chatStatusTimer = setTimeout(() => { for (const uid of rooms.keys()) toRoom(uid, { type: 'twitch-status', ...twitchStatus(uid) }); }, 300);
+});
+twitch.chat.on('event', (ev) => {
+  for (const uid of activeCanvases()) if (channelFor(uid) === ev.channel) handleTwitchEvent(uid, ev).catch((e) => console.error('Twitch event failed:', e.message));
+});
+
+const recentEvents = new Map(); // ownerId -> last events, newest first (shown in the Triggers tab)
+const cooldowns = new Map();    // ownerId|triggerId -> { last, users: Map(login -> time) }
+const hideTimers = new Map();   // ownerId|target -> timeout
+const whoOk = (who, u) => who === 'everyone' || u.broadcaster || (who === 'mods' ? u.moderator
+  : who === 'vips' ? u.moderator || u.vip : u.moderator || u.vip || u.subscriber);
+function triggerMatches(t, ev) {
+  const m = t.match.toLowerCase();
+  switch (t.on) {
+    case 'command': {
+      if (ev.kind !== 'message' || !m) return false;
+      const cmd = m.startsWith('!') ? m : '!' + m;
+      return ev.text.trim().split(/\s+/)[0].toLowerCase() === cmd && whoOk(t.who, ev.user);
+    }
+    case 'keyword': return ev.kind === 'message' && !!m && ev.text.toLowerCase().includes(m) && whoOk(t.who, ev.user);
+    case 'redeem': return ev.kind === 'redeem' && (!m || ev.reward.title.toLowerCase() === m);
+    case 'cheer': return ev.kind === 'message' && ev.bits > 0 && ev.bits >= Math.max(1, t.min);
+    case 'sub': return ev.kind === 'sub';
+    case 'gift': return ev.kind === 'gift' && ev.count >= Math.max(1, t.min);
+    case 'raid': return ev.kind === 'raid' && ev.viewers >= t.min;
+    case 'follow': return ev.kind === 'follow';
+  }
+  return false;
+}
+function cooldownOk(uid, t, ev, now) {
+  const key = uid + '|' + t.id;
+  const c = cooldowns.get(key) || { last: 0, users: new Map() };
+  if (t.cooldown && now - c.last < t.cooldown * 1000) return false;
+  const login = ev.user.login || ev.user.name;
+  if (t.userCooldown && login && now - (c.users.get(login) || 0) < t.userCooldown * 1000) return false;
+  c.last = now;
+  if (login) c.users.set(login, now);
+  if (c.users.size > 500) c.users.clear();
+  cooldowns.set(key, c);
+  return true;
+}
+function setSoundState(uid, id, playing, time, origin) {
+  if (!soundStates.has(uid)) soundStates.set(uid, new Map());
+  soundStates.get(uid).set(id, { playing, time, at: Date.now() });
+  const msg = { type: 'sound', id, playing, time, origin };
+  toRoom(uid, msg);
+  toOverlays(uid, msg);
+}
+function showTarget(uid, target, seconds) {
+  if (!target) return;
+  const [kind, id] = target.split(':');
+  const ids = new Set(getScene(uid).items.filter((it) => (kind === 'group' ? it.groupId === id : it.id === id)).map((it) => it.id));
+  if (!ids.size) return;
+  const token = Date.now();
+  serverChange(uid, (sc) => {
+    for (const it of sc.items) if (ids.has(it.id)) { it.visible = true; if (it.type === 'video') { it.playing = true; it.playToken = token; } }
+  });
+  const key = uid + '|' + target;
+  clearTimeout(hideTimers.get(key));
+  hideTimers.delete(key);
+  if (seconds > 0) {
+    hideTimers.set(key, setTimeout(() => {
+      hideTimers.delete(key);
+      serverChange(uid, (sc) => { for (const it of sc.items) if (ids.has(it.id)) { it.visible = false; if (it.type === 'video') it.playing = false; } });
+    }, seconds * 1000));
+  }
+}
+function fireTrigger(uid, t) {
+  const sounds = new Set(getScene(uid).sounds.map((so) => so.id));
+  for (const a of t.actions) {
+    if (a.type === 'sound' && sounds.has(a.id)) setSoundState(uid, a.id, true, 0, 'trigger');
+    else if (a.type === 'show') showTarget(uid, a.target, a.seconds);
+  }
+}
+async function handleTwitchEvent(uid, ev, simulated = false) {
+  const sc = getScene(uid);
+  const now = Date.now();
+  const fired = [];
+  for (const t of sc.triggers) {
+    if (t.enabled && triggerMatches(t, ev) && cooldownOk(uid, t, ev, now)) { fireTrigger(uid, t); fired.push(t.name); }
+  }
+  // Everything except ordinary chat goes to the activity list in the Triggers tab.
+  if (ev.kind !== 'message' || fired.length || ev.bits || simulated) {
+    const item = {
+      at: now, kind: ev.kind === 'message' && ev.bits ? 'cheer' : ev.kind, user: ev.user.name || ev.user.login || '', text: String(ev.text || '').slice(0, 200),
+      bits: ev.bits || 0, viewers: ev.viewers || 0, count: ev.count || 0, months: ev.months || 0,
+      reward: ev.reward ? { title: ev.reward.title, cost: ev.reward.cost } : null, fired, simulated,
+    };
+    const list = recentEvents.get(uid) || [];
+    list.unshift(item);
+    list.length = Math.min(list.length, 30);
+    recentEvents.set(uid, list);
+    toRoom(uid, { type: 'twitch-event', event: item });
+  }
+  // Emotes from chat on stream (after the triggers: looking up 7TV/BTTV/FFZ names may take a moment the first time).
+  if (ev.kind === 'message' && sc.emoteFx.enabled && (overlayCount(uid) || simulated)) {
+    const fx = sc.emoteFx;
+    const needMap = fx.sources['7tv'] || fx.sources.bttv || fx.sources.ffz;
+    const map = needMap ? await twitch.wordMap(channelFor(uid) || ev.channel).catch(() => null) : null;
+    const found = twitch.emotesInMessage(ev, map, fx.sources).slice(0, fx.perMessage);
+    if (found.length) toOverlays(uid, { type: 'emotes', list: found.map((e) => e.url) });
+  }
+  return fired;
+}
+
+// EventSub: notifications we already handled (Twitch may send one twice).
+const seenEventIds = new Set();
 
 setInterval(() => {
   for (const set of overlayStreams.values()) for (const res of set) res.write(': ping\n\n');
@@ -692,7 +901,8 @@ function handleUpload(req, res, owner) {
 async function twitchCallback(req, res, url) {
   const cookies = parseCookies(req);
   const state = url.searchParams.get('state');
-  const clearState = cookie('sc_state', '', 0);
+  const clearState = [cookie('sc_state', '', 0), cookie('sc_flow', '', 0)];
+  const flow = cookies.sc_flow === 'events' ? 'events' : 'login';
   if (url.searchParams.get('error')) {
     return redirect(res, '/login?error=' + encodeURIComponent(url.searchParams.get('error_description') || 'Login cancelled'), { 'Set-Cookie': clearState });
   }
@@ -720,6 +930,17 @@ async function twitchCallback(req, res, url) {
     const data = await userRes.json();
     const tw = data && data.data && data.data[0];
     if (!userRes.ok || !tw) throw new Error('Could not read Twitch profile');
+    if (flow === 'events') {
+      // Connecting channel points / follows: must be the logged-in canvas owner's own Twitch account.
+      const me = currentUser(req);
+      if (!me || me.id !== `tw_${tw.id}`) return redirect(res, '/editor?twitch=wrongaccount', { 'Set-Cookie': clearState });
+      const results = await twitch.subscribeEvents(tw.id, `${cfg.baseUrl}/eventsub`, secrets.eventSub);
+      me.eventsub = { at: Date.now(), results, revoked: false };
+      saveUsers();
+      toRoom(me.id, { type: 'twitch-status', ...twitchStatus(me.id) });
+      // The token itself is not kept: Twitch remembers the consent, and webhooks use the app's own token.
+      return redirect(res, '/editor?twitch=' + (results.every((r) => r.ok) ? 'connected' : 'partial'), { 'Set-Cookie': clearState });
+    }
     // Revoke the token: we only needed it to read the profile once.
     fetch('https://id.twitch.tv/oauth2/revoke', {
       method: 'POST',
@@ -729,7 +950,7 @@ async function twitchCallback(req, res, url) {
     const user = upsertUser(`tw_${tw.id}`, {
       provider: 'twitch', login: tw.login, displayName: tw.display_name, avatar: tw.profile_image_url, lastLogin: Date.now(),
     });
-    redirect(res, '/editor', { 'Set-Cookie': startSession(res, user, [clearState]) });
+    redirect(res, '/editor', { 'Set-Cookie': startSession(res, user, clearState) });
   } catch (e) {
     console.error('Twitch login failed:', e.message);
     redirect(res, '/login?error=' + encodeURIComponent('Twitch login failed: ' + e.message), { 'Set-Cookie': clearState });
@@ -791,7 +1012,49 @@ async function handle(req, res) {
     });
     return redirect(res, `https://id.twitch.tv/oauth2/authorize?${q}`, { 'Set-Cookie': cookie('sc_state', state, 600) });
   }
+  if (p === '/auth/twitch/events' && method === 'GET') {
+    // A canvas owner allows us to receive their channel point redemptions and follows (one-time consent).
+    const user = currentUser(req);
+    if (!user) return redirect(res, '/login');
+    if (!eventSubPossible || user.provider !== 'twitch' || !isApproved(user)) return redirect(res, '/editor?twitch=unavailable');
+    const state = newKey(24);
+    const q = new URLSearchParams({
+      client_id: cfg.twitchClientId,
+      redirect_uri: `${cfg.baseUrl}/auth/twitch/callback`,
+      response_type: 'code',
+      scope: 'channel:read:redemptions moderator:read:followers',
+      state,
+    });
+    return redirect(res, `https://id.twitch.tv/oauth2/authorize?${q}`, { 'Set-Cookie': [cookie('sc_state', state, 600), cookie('sc_flow', 'events', 600)] });
+  }
   if (p === '/auth/twitch/callback' && method === 'GET') return twitchCallback(req, res, url);
+  // Twitch EventSub webhook: signed by Twitch with our secret.
+  if (p === '/eventsub' && method === 'POST') {
+    const raw = await readBody(req, 512 * 1024);
+    if (!twitch.verifyEventSub(req.headers, raw, secrets.eventSub)) { res.writeHead(403); res.end(); return; }
+    let body;
+    try { body = JSON.parse(raw.toString('utf8')); } catch { res.writeHead(400); res.end(); return; }
+    const type = req.headers['twitch-eventsub-message-type'];
+    if (type === 'webhook_callback_verification') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end(String(body.challenge || '')); return; }
+    res.writeHead(204);
+    res.end();
+    const bid = body.subscription && body.subscription.condition && body.subscription.condition.broadcaster_user_id;
+    const owner = bid && users['tw_' + bid];
+    if (!owner) return;
+    if (type === 'revocation') {
+      owner.eventsub = { ...(owner.eventsub || {}), revoked: true, reason: String(body.subscription.status || '') };
+      saveUsers();
+      toRoom(owner.id, { type: 'twitch-status', ...twitchStatus(owner.id) });
+      return;
+    }
+    const mid = req.headers['twitch-eventsub-message-id'];
+    if (type !== 'notification' || seenEventIds.has(mid)) return;
+    seenEventIds.add(mid);
+    if (seenEventIds.size > 5000) seenEventIds.clear();
+    const ev = twitch.eventSubToEvent(body);
+    if (ev && isApproved(owner)) handleTwitchEvent(owner.id, ev).catch((e) => console.error('Twitch event failed:', e.message));
+    return;
+  }
   if (p === '/auth/local' && method === 'POST') {
     if (!cfg.allowLocalLogin || !isLoopback(req)) return sendJson(res, 403, { error: 'Local login is only allowed from this computer' });
     const user = upsertUser('local', { provider: 'local', displayName: 'Local streamer', status: 'approved' });
@@ -918,20 +1181,50 @@ async function handle(req, res) {
     // Studio transport: play / pause / stop / seek one sound, or stop them all.
     if (sub === '/sound' && method === 'POST') {
       const b = await readJsonBody(req, 64 * 1024);
-      if (!soundStates.has(ownerId)) soundStates.set(ownerId, new Map());
-      const map = soundStates.get(ownerId);
       const all = b.action === 'stopall';
       const ids = all ? getScene(ownerId).sounds.map((s) => s.id) : [String(b.id || '')];
       for (const id of ids) {
         if (!/^[a-zA-Z0-9_-]{1,40}$/.test(id)) continue;
         const playing = b.action === 'play' || (b.action === 'seek' && b.playing === true);
         const time = all || b.action === 'stop' ? 0 : num(b.time, 0, 0, 1e6);
-        map.set(id, { playing, time, at: Date.now() });
-        const msg = { type: 'sound', id, playing, time, origin: String(b.clientId || '').slice(0, 64) };
-        toRoom(ownerId, msg);
-        toOverlays(ownerId, msg);
+        setSoundState(ownerId, id, playing, time, String(b.clientId || '').slice(0, 64));
       }
       return sendJson(res, 200, { ok: true });
+    }
+    // Twitch: emote list for the picker, connection status, and testing triggers without going live.
+    if (sub === '/emotes' && method === 'GET') {
+      const ch = channelFor(ownerId);
+      return sendJson(res, 200, await twitch.emotesFor(ch));
+    }
+    if (sub === '/twitch' && method === 'GET') return sendJson(res, 200, twitchStatus(ownerId));
+    if (sub === '/twitch/simulate' && method === 'POST') {
+      const b = await readJsonBody(req, 16 * 1024);
+      const kind = oneOf(b.kind, ['message', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'], 'message');
+      const name = user.displayName || user.login || 'You';
+      const ev = {
+        kind: kind === 'cheer' ? 'message' : kind, channel: channelFor(ownerId), text: str(b.text, '', 500), emotes: [],
+        user: { id: '', login: loginOf(user) || 'you', name, broadcaster: role === 'owner', moderator: true, vip: false, subscriber: true },
+      };
+      if (kind === 'cheer') ev.bits = Math.max(1, Math.round(num(b.amount, 100, 1, 1e6)));
+      if (kind === 'gift') ev.count = Math.max(1, Math.round(num(b.amount, 1, 1, 1000)));
+      if (kind === 'raid') ev.viewers = Math.round(num(b.amount, 10, 0, 1e6));
+      if (kind === 'sub') ev.months = 1;
+      if (kind === 'redeem') ev.reward = { id: '', title: str(b.reward, '', 100), cost: 0 };
+      const fired = await handleTwitchEvent(ownerId, ev, true);
+      return sendJson(res, 200, { ok: true, fired });
+    }
+    const tm = /^\/triggers\/([a-zA-Z0-9_-]{1,40})\/test$/.exec(sub);
+    if (tm && method === 'POST') {
+      const t = getScene(ownerId).triggers.find((x) => x.id === tm[1]);
+      if (!t) return sendJson(res, 404, { error: 'No such trigger' });
+      fireTrigger(ownerId, t);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (sub === '/emotes/test' && method === 'POST') {
+      const b = await readJsonBody(req, 64 * 1024);
+      const list = (Array.isArray(b.list) ? b.list : []).map(httpUrl).filter(Boolean).slice(0, 30);
+      if (list.length) toOverlays(ownerId, { type: 'emotes', list });
+      return sendJson(res, 200, { ok: true, overlays: overlayCount(ownerId) });
     }
 
     // Owner-only: moderators and the overlay link.
@@ -955,6 +1248,13 @@ async function handle(req, res) {
       saveUsers();
       kickFromRoom(ownerId, (c) => c.role === 'mod' && loginOf(c.user) === login, 'You are no longer a moderator of this canvas.');
       return sendJson(res, 200, { mods: owner.mods });
+    }
+    if (sub === '/eventsub' && method === 'DELETE') {
+      if (owner.provider === 'twitch' && twitchEnabled) await twitch.unsubscribeEvents(owner.id.replace(/^tw_/, '')).catch((e) => console.error('EventSub unsubscribe failed:', e.message));
+      owner.eventsub = null;
+      saveUsers();
+      toRoom(ownerId, { type: 'twitch-status', ...twitchStatus(ownerId) });
+      return sendJson(res, 200, { ok: true });
     }
     if (sub === '/overlay-key' && method === 'POST') {
       owner.overlayKey = newKey();

@@ -11,6 +11,8 @@
   body.debug #stage { outline: 2px dashed #9146ff; }
   #status { position: fixed; left: 8px; bottom: 8px; font: 12px system-ui; color: #fff; background: rgba(0,0,0,.6); padding: 4px 8px; border-radius: 4px; display: none; }
   body.debug #status { display: block; }
+  #fx { position: absolute; inset: 0; pointer-events: none; z-index: 2147483000; }
+  #fx img { position: absolute; left: 0; top: 0; will-change: transform, opacity; user-select: none; }
 </style>
 </head>
 <body>
@@ -28,6 +30,10 @@
   const root = document.createElement('div');
   stage.appendChild(root);
   const renderer = new SceneRenderer(root, { mode: 'overlay' });
+  const fxLayer = document.createElement('div');
+  fxLayer.id = 'fx';
+  stage.appendChild(fxLayer);
+  let emoteFx = null;
   let W = 1920, H = 1080;
 
   function fit() {
@@ -76,6 +82,66 @@
     else a.pause();
   }
 
+  // ---- Chat emotes flying across the stream (Studio → Emotes).
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function spawnEmote(url) {
+    const fx = emoteFx;
+    if (!fx || fxLayer.childElementCount >= fx.maxOnScreen) return;
+    const img = new Image();
+    img.alt = '';
+    img.onerror = () => img.remove();
+    img.onload = () => {
+      const size = fx.size, ms = fx.duration * 1000;
+      const ratio = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1;
+      const w = ratio >= 1 ? size : size * ratio, h = ratio >= 1 ? size / ratio : size;
+      img.style.width = w + 'px';
+      img.style.height = h + 'px';
+      let frames;
+      if (fx.style === 'rain') {
+        const x = rnd(0, W - w), r = rnd(-40, 40);
+        frames = [{ transform: `translate(${x}px, ${-h}px) rotate(0deg)`, opacity: 1 }, { offset: 0.85, opacity: 1 },
+          { transform: `translate(${x + rnd(-80, 80)}px, ${H}px) rotate(${r * 4}deg)`, opacity: 0 }];
+      } else if (fx.style === 'pop') {
+        const x = rnd(0, W - w), y = rnd(0, H - h);
+        frames = [{ transform: `translate(${x}px, ${y}px) scale(0)`, opacity: 0 }, { offset: 0.08, transform: `translate(${x}px, ${y}px) scale(1.25)`, opacity: 1 },
+          { offset: 0.14, transform: `translate(${x}px, ${y}px) scale(1)` }, { offset: 0.85, transform: `translate(${x}px, ${y}px) scale(1)`, opacity: 1 },
+          { transform: `translate(${x}px, ${y}px) scale(0.6)`, opacity: 0 }];
+      } else if (fx.style === 'bounce') {
+        // Bounce off the stream edges like the old DVD logo: exact wall hits as keyframes.
+        let x = rnd(0, W - w), y = rnd(0, H - h), t = 0;
+        const speed = rnd(260, 420), a = rnd(0, Math.PI * 2);
+        let vx = Math.cos(a) * speed, vy = Math.sin(a) * speed;
+        if (Math.abs(vx) < 80) vx = 80 * Math.sign(vx || 1);
+        if (Math.abs(vy) < 80) vy = 80 * Math.sign(vy || 1);
+        const total = fx.duration;
+        frames = [{ offset: 0, transform: `translate(${x}px, ${y}px)`, opacity: 0 }];
+        while (t < total && frames.length < 200) {
+          const tx = vx > 0 ? (W - w - x) / vx : -x / vx, ty = vy > 0 ? (H - h - y) / vy : -y / vy;
+          const dt = Math.max(0.001, Math.min(tx, ty, total - t));
+          x += vx * dt; y += vy * dt; t += dt;
+          if (dt === tx) vx = -vx;
+          if (dt === ty) vy = -vy;
+          frames.push({ offset: Math.min(1, t / total), transform: `translate(${x}px, ${y}px)` });
+        }
+        frames[frames.length - 1].offset = 1;
+        frames[1] && (frames[1].opacity = 1);
+        frames[frames.length - 1].opacity = 0;
+      } else { // rise
+        const x = rnd(0, W - w), sway = rnd(-120, 120);
+        frames = [{ transform: `translate(${x}px, ${H}px) scale(.6)`, opacity: 0 }, { offset: 0.1, opacity: 1 },
+          { offset: 0.5, transform: `translate(${x + sway}px, ${H * 0.45}px) scale(1)` }, { offset: 0.8, opacity: 1 },
+          { transform: `translate(${x - sway / 2}px, ${-h}px) scale(1)`, opacity: 0 }];
+      }
+      fxLayer.appendChild(img);
+      const anim = img.animate(frames, { duration: ms, easing: fx.style === 'rain' ? 'ease-in' : 'linear', fill: 'forwards' });
+      anim.onfinish = () => img.remove();
+    };
+    img.src = url;
+  }
+  function burst(list) {
+    list.forEach((url, n) => setTimeout(() => spawnEmote(url), n * 120));
+  }
+
   let build = null;
   function onMessage(msg) {
     if (msg.type === 'build') {
@@ -90,10 +156,14 @@
       fit();
       renderer.render(msg.scene.items);
       syncSounds(msg.scene);
+      emoteFx = msg.scene.emoteFx || null;
+      if (!emoteFx || !emoteFx.enabled) fxLayer.textContent = '';
     } else if (msg.type === 'sound') {
       applySound(msg.id, msg);
     } else if (msg.type === 'sounds') {
       for (const [id, st] of Object.entries(msg.states || {})) applySound(id, st);
+    } else if (msg.type === 'emotes' && Array.isArray(msg.list)) {
+      burst(msg.list.filter((u) => typeof u === 'string' && /^https:\/\//.test(u)));
     }
   }
 

@@ -10,7 +10,7 @@
 </head>
 <body>
 <header id="topbar">
-  <div class="brand"><span class="logo"></span>StreamCanvas</div>
+  <div class="brand"><span class="logo"></span><span class="brand-name">StreamCanvas</span></div>
   <button class="canvas-switch" id="canvas-switch" title="Whose canvas this is. Click to switch."></button>
 
   <div class="group">
@@ -18,6 +18,7 @@
       <i data-icon="upload"></i><span>Import</span></button>
     <input type="file" id="file-input" multiple accept="image/*,video/*,audio/*,.gif,.webm,.mp4,.mov,.apng,.mp3,.wav,.ogg,.m4a" hidden>
     <button class="btn" id="btn-url" title="Add an image, GIF or video from a web address"><i data-icon="link"></i><span>From URL</span></button>
+    <button class="btn" id="btn-emotes" title="Place Twitch, 7TV, BetterTTV or FrankerFaceZ emotes"><i data-icon="smile"></i><span>Emotes</span></button>
     <button class="btn" id="btn-text" title="Add text (T)"><i data-icon="text"></i><span>Text</span></button>
     <button class="btn" id="btn-shape" title="Add a shape"><i data-icon="shape"></i><span>Shape</span></button>
     <button class="btn" id="btn-zone" title="Add a zone: a labelled area to organise your storage (never shown on stream)"><i data-icon="zone"></i><span>Zone</span></button>
@@ -134,7 +135,12 @@
 
   <!-- Right side: Studio (soundboard) -->
   <aside id="studio">
-    <div class="studio-tabs"><button class="tab on"><i data-icon="music"></i>Studio</button></div>
+    <div class="studio-tabs" role="tablist">
+      <button class="tab on" data-tab="sounds" role="tab"><i data-icon="music"></i>Sounds</button>
+      <button class="tab" data-tab="triggers" role="tab"><i data-icon="zap"></i>Triggers</button>
+      <button class="tab" data-tab="emotes" role="tab"><i data-icon="smile"></i>Emotes</button>
+    </div>
+    <section class="studio-panel" id="panel-sounds">
     <div class="studio-head">
       <div class="obs-status" id="obs-status" title="Sounds are played by the OBS overlay, so they go out on stream"></div>
       <label class="row master" title="Volume of all Studio sounds on stream (what viewers hear)"><span>Master</span>
@@ -151,6 +157,9 @@
     </div>
     <label class="sound-search" title="Filter sounds by name"><i data-icon="search"></i><input type="search" id="sound-search" placeholder="Search sounds…" autocomplete="off" spellcheck="false"><output id="sound-count"></output></label>
     <div id="sound-list"></div>
+    </section>
+    <section class="studio-panel" id="panel-triggers" hidden></section>
+    <section class="studio-panel" id="panel-emotes" hidden></section>
     <div id="studio-drop"><div><i data-icon="music"></i>Drop sound files</div></div>
   </aside>
 </main>
@@ -179,5 +188,6 @@
 <script src="/js/icons.js"></script>
 <script src="/js/editor.js"></script>
 <script src="/js/studio.js"></script>
+<script src="/js/twitch.js"></script>
 </body>
 </html>
