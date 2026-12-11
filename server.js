@@ -394,7 +394,8 @@ function sanitizeScene(s, uid) {
         actions.push({ type: 'show', target: a.target, seconds: num(a.seconds, 5, 0, 3600) });
       } else if (a.type === 'move' && typeof a.target === 'string' && (a.target === '' || /^(item|group):[a-zA-Z0-9_-]{1,40}$/.test(a.target))) {
         // Move an item or a whole group into a zone (centred), and back after the seconds (0 = stays).
-        actions.push({ type: 'move', target: a.target, zone: idOk(a.zone) ? a.zone : '', seconds: num(a.seconds, 10, 0, 3600), slide: Math.round(num(a.slide, 600, 0, 5000)) });
+        actions.push({ type: 'move', target: a.target, zone: idOk(a.zone) ? a.zone : '', seconds: num(a.seconds, 10, 0, 3600), slide: Math.round(num(a.slide, 600, 0, 5000)),
+          play: bool(a.play, true) }); // start its videos (and Twitch clips) when it arrives, stop them when it goes back
       }
     }
     out.triggers.push({
@@ -901,7 +902,7 @@ function showTarget(uid, target, seconds) {
 }
 // "Move to zone": where things were before a trigger moved them, so they can go back.
 const moved = new Map(); // ownerId|target -> { home: Map(itemId -> {x, y}), timer }
-function moveTarget(uid, target, zoneId, seconds, slide) {
+function moveTarget(uid, target, zoneId, seconds, slide, play) {
   if (!target || !zoneId) return;
   const sc = getScene(uid);
   const zone = (sc.zones || []).find((z) => z.id === zoneId);
@@ -918,13 +919,27 @@ function moveTarget(uid, target, zoneId, seconds, slide) {
   const r = Math.max(...homes.map(({ it, h }) => h.x + it.w)), b = Math.max(...homes.map(({ it, h }) => h.y + it.h));
   const dx = Math.round(zone.x + zone.w / 2 - (l + r) / 2), dy = Math.round(zone.y + zone.h / 2 - (t + b) / 2);
   const ids = new Set(items.map((it) => it.id));
+  const token = Date.now();
   serverChange(uid, (s2) => {
-    for (const it of s2.items) if (ids.has(it.id)) { const h = st.home.get(it.id) || it; it.x = h.x + dx; it.y = h.y + dy; it.glide = slide; }
+    for (const it of s2.items) {
+      if (!ids.has(it.id)) continue;
+      const h = st.home.get(it.id) || it;
+      it.x = h.x + dx; it.y = h.y + dy; it.glide = slide;
+      if (play && it.type === 'video') { it.playing = true; it.playToken = token; }       // from the start
+      if (play && it.type === 'web' && /clips\.twitch\.tv/.test(it.url || '')) it.nonce = token; // clip from the start
+    }
   });
   if (seconds > 0) {
     st.timer = setTimeout(() => {
       moved.delete(key);
-      serverChange(uid, (s2) => { for (const it of s2.items) { const h = st.home.get(it.id); if (h) { it.x = h.x; it.y = h.y; it.glide = slide; } } });
+      serverChange(uid, (s2) => {
+        for (const it of s2.items) {
+          const h = st.home.get(it.id);
+          if (!h) continue;
+          it.x = h.x; it.y = h.y; it.glide = slide;
+          if (play && it.type === 'video') it.playing = false; // stopped and rewound for next time
+        }
+      });
       // Once it is back, stop sliding so normal edits move instantly again.
       setTimeout(() => serverChange(uid, (s2) => { for (const it of s2.items) if (st.home.has(it.id)) it.glide = 0; }), slide + 100);
     }, seconds * 1000);
@@ -938,7 +953,7 @@ function fireTrigger(uid, t) {
   for (const a of t.actions) {
     if (a.type === 'sound' && sounds.has(a.id)) setSoundState(uid, a.id, true, 0, 'trigger');
     else if (a.type === 'show') showTarget(uid, a.target, a.seconds);
-    else if (a.type === 'move') moveTarget(uid, a.target, a.zone, a.seconds, a.slide);
+    else if (a.type === 'move') moveTarget(uid, a.target, a.zone, a.seconds, a.slide, a.play);
   }
 }
 async function handleTwitchEvent(uid, ev, simulated = false) {

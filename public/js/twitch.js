@@ -106,7 +106,7 @@
       const name = kind === 'group' ? ((scene().groups || []).find((g) => g.id === id) || {}).name : (scene().items.find((i) => i.id === id) || {}).name;
       if (a.type === 'move') {
         const z = (scene().zones || []).find((x) => x.id === a.zone);
-        return `↗ ${name || '(missing)'} → ${z ? z.name : '(no zone)'}${a.seconds ? ` ${a.seconds}s` : ''}`;
+        return `↗ ${name || '(missing)'} → ${z ? z.name : '(no zone)'}${a.seconds ? ` ${a.seconds}s` : ''}${a.play !== false ? ' ▶' : ''}`;
       }
       return (name ? '👁 ' + name : '👁 (missing)') + (a.seconds ? ` ${a.seconds}s` : '');
     });
@@ -147,7 +147,8 @@
               <button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>
             <div class="trig-action sub" data-n="${n}"><span class="lbl">to</span><select data-a="zone">${zoneOptions(a.zone)}</select>
               <input type="number" data-a="seconds" value="${a.seconds}" min="0" step="1" title="Seconds before it moves back (0 = stays there)"><em>s</em>
-              <select data-a="slide" class="slide" title="How it gets there">${[[0, 'Jump'], [400, 'Slide fast'], [900, 'Slide'], [1800, 'Slide slowly']].map(([v, l]) => `<option value="${v}" ${Number(a.slide) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`
+              <select data-a="slide" class="slide" title="How it gets there">${[[0, 'Jump'], [400, 'Slide fast'], [900, 'Slide'], [1800, 'Slide slowly']].map(([v, l]) => `<option value="${v}" ${Number(a.slide) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+            <div class="trig-action sub" data-n="${n}"><span class="lbl"></span><label class="chk" title="Videos and Twitch clips in it start from the beginning when it arrives, and stop when it moves back"><input type="checkbox" data-a="play" ${a.play !== false ? 'checked' : ''}>Play its videos</label></div>`
           : `<div class="trig-action" data-n="${n}"><span class="lbl">${I('eye', 14)}Show</span><select data-a="target">${targetOptions(a.target)}</select>
               <input type="number" data-a="seconds" value="${a.seconds}" min="0" step="1" title="Seconds on stream (0 = stays visible)"><em>s</em>
               <button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>`).join('')}
@@ -157,7 +158,7 @@
           <button class="btn small" data-act="add-move" title="Move an item or group into a zone, and back afterwards">${I('expand', 14)}<span>Move to zone</span></button>
           <button class="btn small danger" data-act="delete" title="Delete this trigger">${I('trash', 14)}</button>
         </div>
-        <p class="tw-note">Show makes the item (or group) visible on stream, restarts videos, and hides it again after the seconds you set. Keep alert media hidden (eye button) until a trigger shows it. Move to zone puts it in the middle of a zone (draw one with Zone in the toolbar, for example on the stream) and moves it back to where it was after the seconds you set.</p>
+        <p class="tw-note">Show makes the item (or group) visible on stream, restarts videos, and hides it again after the seconds you set. Keep alert media hidden (eye button) until a trigger shows it. Move to zone puts it in the middle of a zone (draw one with Zone in the toolbar, for example on the stream) and moves it back to where it was after the seconds you set; with Play its videos, its videos and clips start from the beginning when it arrives and stop when it goes back.</p>
       </div>` : ''}
     </div>`;
   }
@@ -263,7 +264,7 @@
         break;
       case 'add-sound': t.actions.push({ type: 'sound', id: '' }); SC.save(); renderPanels(true); break;
       case 'add-show': t.actions.push({ type: 'show', target: '', seconds: 5 }); SC.save(); renderPanels(true); break;
-      case 'add-move': t.actions.push({ type: 'move', target: '', zone: '', seconds: 10, slide: 900 }); SC.save(); renderPanels(true); break;
+      case 'add-move': t.actions.push({ type: 'move', target: '', zone: '', seconds: 10, slide: 900, play: true }); SC.save(); renderPanels(true); break;
       case 'rm-action': t.actions.splice(Number(b.closest('.trig-action').dataset.n), 1); SC.save(); renderPanels(true); break;
       case 'delete': {
         const all = triggers(), idx = all.indexOf(t);
@@ -327,7 +328,7 @@
     } else if (f.dataset.a) {
       const a = t.actions[Number(f.closest('.trig-action').dataset.n)];
       if (!a) return;
-      a[f.dataset.a] = f.dataset.a === 'seconds' || f.dataset.a === 'slide' ? Math.max(0, Number(f.value) || 0) : f.value;
+      a[f.dataset.a] = f.type === 'checkbox' ? f.checked : f.dataset.a === 'seconds' || f.dataset.a === 'slide' ? Math.max(0, Number(f.value) || 0) : f.value;
     }
     SC.save();
     // Typing keeps focus; picking something re-draws the card (summary, fields for that kind).
