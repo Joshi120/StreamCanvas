@@ -521,8 +521,12 @@ function closeOverlays(uid) {
   for (const ws of overlaySockets.get(uid) || []) ws.close(4004);
 }
 // Editors show whether an OBS overlay is listening (that's where Studio sounds are heard).
+const overlayDetails = (uid) => [
+  ...[...(overlaySockets.get(uid) || [])].map((o) => ({ current: !!o.scCurrent, ...(o.info || {}) })),
+  ...[...(overlayStreams.get(uid) || [])].map((o) => ({ current: !!o.scCurrent, sse: true })),
+];
 function notifyOverlayCount(uid) {
-  toRoom(uid, { type: 'overlays', count: overlayCount(uid), outdated: overlayOutdated(uid) });
+  toRoom(uid, { type: 'overlays', count: overlayCount(uid), outdated: overlayOutdated(uid), details: overlayDetails(uid) });
   syncChatSoon();
 }
 
@@ -555,7 +559,7 @@ function joinRoom(ws, user, ownerId, role, cid) {
   rooms.get(ownerId).add(conn);
   ws.send({
     type: 'hello', you: { cid, color: conn.color }, scene: getScene(ownerId), sounds: soundSnapshot(ownerId),
-    overlays: overlayCount(ownerId), overlaysOutdated: overlayOutdated(ownerId), twitch: twitchStatus(ownerId),
+    overlays: overlayCount(ownerId), overlaysOutdated: overlayOutdated(ownerId), overlayDetails: overlayDetails(ownerId), twitch: twitchStatus(ownerId),
   });
   sendPeers(ownerId);
   syncChatSoon();
@@ -1350,6 +1354,9 @@ async function handle(req, res) {
       return sendJson(res, 200, await twitch.emotesFor(ch));
     }
     if (sub === '/twitch' && method === 'GET') return sendJson(res, 200, twitchStatus(ownerId));
+    if (sub === '/check' && method === 'GET') {
+      return sendJson(res, 200, { storage: { usedMB: Math.round(mediaUsage(ownerId) / 1024 / 1024 * 10) / 10, maxMB: cfg.maxStorageMB }, overlays: overlayDetails(ownerId) });
+    }
     if (sub === '/live' && method === 'GET') {
       if (twitch.enabled && channelFor(ownerId) && !liveInfo.has(ownerId)) await pollLive().catch(() => {});
       return sendJson(res, 200, liveSnapshot(ownerId));
@@ -1476,7 +1483,17 @@ server.on('upgrade', (req, socket) => {
     ows.send({ type: 'sounds', states: soundSnapshot(owner.id) });
     ows.send({ type: 'widget', widget: 'chat-history', lines: chatBuffers.get(owner.id) || [] });
     notifyOverlayCount(owner.id);
-    ows.onmessage = () => {}; // the overlay only listens
+    // The overlay reports how it runs (size, inside OBS, blocked sound, broken media) for the Stream check.
+    ows.onmessage = (text) => {
+      let m;
+      try { m = JSON.parse(text); } catch { return; }
+      if (!m || m.type !== 'info') return;
+      ows.info = {
+        w: Math.round(num(m.w, 0, 0, 1e5)), h: Math.round(num(m.h, 0, 0, 1e5)), obs: m.obs === true, audioBlocked: m.audioBlocked === true,
+        broken: (Array.isArray(m.broken) ? m.broken : []).filter((x) => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 50),
+      };
+      notifyOverlayCount(owner.id);
+    };
     ows.onclose = () => { overlaySockets.get(owner.id)?.delete(ows); notifyOverlayCount(owner.id); };
     return;
   }

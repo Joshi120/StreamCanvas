@@ -42,6 +42,7 @@
   // Dropping sound files always lands in the Sounds tab.
   $('#studio').addEventListener('drop', () => { if (current !== 'sounds') showTab('sounds'); }, true);
   SC.showTab = showTab;
+  SC.twitchStatus = () => status;
 
   // ------------------------------------------------------------ shared bits
   const KINDS = {

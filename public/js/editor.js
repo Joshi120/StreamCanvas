@@ -144,7 +144,6 @@
         ${x.avatar ? `<img src="${esc(x.avatar)}" alt="">` : icon('monitor', 15)}${x.role === 'owner' ? 'My canvas' : esc(x.displayName)}
         <kbd>${x.role === 'owner' ? 'owner' : 'moderator'}</kbd></a>`).join('');
     // Moderators can edit everything, but the OBS link and moderator list belong to the owner.
-    $('#btn-obs').hidden = !isOwner();
     document.title = `StreamCanvas — ${c.role === 'owner' ? 'My canvas' : c.displayName + "'s canvas"}`;
     // Which code the server runs (on Render: the deployed commit). Compare with the latest commit on GitHub.
     const v = a.server || {};
@@ -493,7 +492,7 @@
         lastSelSent = null;
         if (SC.onEvent) {
           SC.onEvent({ type: 'sounds', states: m.sounds });
-          SC.onEvent({ type: 'overlays', count: m.overlays, outdated: m.overlaysOutdated });
+          SC.onEvent({ type: 'overlays', count: m.overlays, outdated: m.overlaysOutdated, details: m.overlayDetails || [] });
           if (m.twitch) SC.onEvent({ type: 'twitch-status', ...m.twitch });
         }
         break;
@@ -2249,14 +2248,7 @@
   }
 
   const overlayUrl = () => `${location.origin}/overlay/${S.canvas.overlayKey}`;
-  async function copyObsUrl() {
-    try {
-      await navigator.clipboard.writeText(overlayUrl());
-      toast(`Overlay URL copied. In OBS add a Browser Source with width ${stageW()} and height ${stageH()}.`, 'ok', 6000);
-    } catch {
-      openSettings();
-    }
-  }
+
 
   const PRESETS = [[1920, 1080, '1080p (1920 × 1080)'], [2560, 1440, '1440p (2560 × 1440)'], [3840, 2160, '4K (3840 × 2160)'],
     [1280, 720, '720p (1280 × 720)'], [1080, 1920, 'Vertical (1080 × 1920)'], [1080, 1080, 'Square (1080 × 1080)']];
@@ -2429,6 +2421,7 @@
   // ------------------------------------------------------------------ shared with studio.js
   window.SC = {
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
+    overlayUrl: () => overlayUrl(), stageW: () => stageW(), stageH: () => stageH(), openSettings: () => openSettings(), byId: (id) => byId(id),
     get renderer() { return renderer; },
     onRender: null,     // studio.js: redraw the sound list
     onEvent: null,      // studio.js: live sound messages
@@ -2453,7 +2446,6 @@
   $('#btn-zoom-out').addEventListener('click', () => zoomCenter(0.8));
   $('#zoom-label').addEventListener('click', fitStage);
   $('#btn-fit-all').addEventListener('click', fitAll);
-  $('#btn-obs').addEventListener('click', copyObsUrl);
   $('#btn-settings').addEventListener('click', openSettings);
   $('#canvas-switch').addEventListener('click', (e) => {
     const m = $('#canvas-menu');

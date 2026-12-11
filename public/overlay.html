@@ -78,7 +78,10 @@
     let t = st.time || 0;
     if (a.duration && s.def.loop) t %= a.duration;
     if (Math.abs(a.currentTime - t) > 0.15 || !st.playing) { try { a.currentTime = t; } catch { /* not loaded yet */ } }
-    if (st.playing) a.play().catch((e) => { status.textContent = 'sound blocked: ' + e.name + ' (works in OBS)'; });
+    if (st.playing) a.play().catch((e) => {
+      status.textContent = 'sound blocked: ' + e.name + ' (works in OBS)';
+      if (e.name === 'NotAllowedError' && !renderer.audioBlocked) { renderer.audioBlocked = true; sendInfo(); }
+    });
     else a.pause();
   }
 
@@ -142,6 +145,19 @@
     list.forEach((url, n) => setTimeout(() => spawnEmote(url), n * 120));
   }
 
+  // Tell the editor how this overlay runs (Stream check): page size, inside OBS or not, blocked sound, broken media.
+  let infoTimer = null;
+  function sendInfo() {
+    clearTimeout(infoTimer);
+    infoTimer = setTimeout(() => {
+      if (!ws || ws.readyState !== 1) return;
+      ws.send(JSON.stringify({ type: 'info', w: innerWidth, h: innerHeight, obs: !!window.obsstudio,
+        audioBlocked: renderer.audioBlocked, broken: [...renderer.broken].slice(0, 50) }));
+    }, 300);
+  }
+  renderer.onMediaState = sendInfo;
+  addEventListener('resize', sendInfo);
+
   let build = null;
   function onMessage(msg) {
     if (msg.type === 'build') {
@@ -176,7 +192,7 @@
     if (!wsWorked && wsFailures >= 3) return connectSSE();
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${location.host}/ws/overlay?key=${encodeURIComponent(key)}&v=3`);
-    ws.onopen = () => { wsWorked = true; retryMs = 1000; status.textContent = 'live (websocket)'; };
+    ws.onopen = () => { wsWorked = true; retryMs = 1000; status.textContent = 'live (websocket)'; sendInfo(); };
     ws.onmessage = (ev) => { try { onMessage(JSON.parse(ev.data)); } catch { /* ignore bad message */ } };
     ws.onclose = () => {
       if (!wsWorked) wsFailures++;

@@ -14,10 +14,16 @@ Or double-click `start.bat`. Then open http://localhost:7070.
 
 ## Add it to OBS
 
-1. In the editor, click **OBS URL** (top right). This copies your overlay link.
-2. In OBS: **Sources → + → Browser**, then paste the URL.
-3. Set the width and height to your stream size (1920 × 1080 by default). That size must match **Settings → Video → Base (Canvas) Resolution**.
-4. Put the source above your game and camera sources. Turn on **Control audio via OBS** if your videos play sound.
+Click **OBS setup** in the top bar. It walks you through it:
+
+1. **Drag into OBS**: drag the button into your OBS scene and OBS creates the browser source at your stream size by itself. Or copy the URL and add it by hand (**Sources → + → Browser**).
+2. Browser source settings: width and height = your stream size (1920 × 1080 by default, which must match **Settings → Video → Base (Canvas) Resolution**), **Control audio via OBS** on, **Shutdown source when not visible** and **Refresh browser when scene becomes active** off.
+3. Put the source above your game and camera sources and fit it to the screen.
+4. Optional: to hear Studio sounds yourself, set its **Audio Monitoring** to **Monitor and Output** (Edit → Advanced Audio Properties).
+
+The window shows live when OBS connects, and warns if the browser source has the wrong size or runs an old version. Only the canvas owner sees the overlay link; keep it private.
+
+**Stream check** (next to it, with a number when something needs a look) checks: OBS overlay connected, up to date, right size, allowed to play sound; images and videos that don't load (in the editor or in OBS); empty browser sources on stream; the New media zone overlapping the stream; Twitch chat connected; follows and channel points connected when your alerts, goals or triggers use them; triggers with missing parts; storage almost full. Most entries have a button that takes you to the fix.
 
 Edits show up in OBS right away, even while you are still dragging. After you deploy a new version, the overlay in OBS reloads itself as soon as the server is back, so it always runs the same code as the editor. If an OBS overlay still runs an old version (for example one loaded before this feature existed), the Studio shows a red warning: right-click the browser source in OBS → **Refresh** once. The status bar shows which version the server runs ("server aa763b0" = the git commit); if it isn't the latest commit on GitHub, the server hasn't been redeployed yet.
 

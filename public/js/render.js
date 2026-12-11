@@ -50,6 +50,9 @@
       this.audio = !!opts.audio;
       this.volumeScale = opts.volumeScale == null ? 1 : opts.volumeScale; // editor-only "Browser" volume
       this.chat = [];   // chat lines shared by all chat widgets
+      this.broken = new Set();   // ids of images/videos that failed to load (Stream check)
+      this.audioBlocked = false; // the browser refused to play sound (a normal browser tab, not OBS)
+      this.onMediaState = null;
       root.classList.add('sc-root', `sc-${this.mode}`);
     }
 
@@ -71,6 +74,7 @@
           if (rec.w) clearTimeout(rec.w.timer);
           rec.wrap.remove();
           this.els.delete(id);
+          this.markBroken(id, false);
         }
       }
     }
@@ -86,6 +90,8 @@
           inner = document.createElement('img');
           inner.draggable = false;
           inner.alt = '';
+          inner.addEventListener('error', () => this.markBroken(it.id, true));
+          inner.addEventListener('load', () => this.markBroken(it.id, false));
           break;
         case 'video':
           inner = document.createElement('video');
@@ -93,6 +99,8 @@
           inner.playsInline = true;
           inner.muted = true;
           inner.preload = 'auto';
+          inner.addEventListener('error', () => this.markBroken(it.id, true));
+          inner.addEventListener('loadeddata', () => this.markBroken(it.id, false));
           break;
         case 'web':
           inner = document.createElement('iframe');
@@ -111,6 +119,12 @@
       return { type: it.type, kind: it.widget, wrap, inner, last: {}, w: it.type === 'widget' ? { queue: [], showing: null, timer: null, it } : null };
     }
 
+    markBroken(id, broken) {
+      if (broken === this.broken.has(id)) return;
+      if (broken) this.broken.add(id); else this.broken.delete(id);
+      if (this.onMediaState) this.onMediaState();
+    }
+
     // Browsers hold back autoplay in hidden pages. Start any video that should be running but isn't.
     resume() {
       for (const rec of this.els.values()) {
@@ -124,7 +138,11 @@
       if (p && p.catch) {
         p.catch(() => {
           // Browsers block unmuted autoplay; OBS does not. Fall back to muted so it still shows.
-          if (!v.muted) { v.muted = true; v.play().catch(() => {}); }
+          if (!v.muted) {
+            v.muted = true;
+            v.play().catch(() => {});
+            if (!this.audioBlocked) { this.audioBlocked = true; if (this.onMediaState) this.onMediaState(); }
+          }
         });
       }
     }
