@@ -13,27 +13,6 @@
   <div class="brand"><img class="logo" src="/img/logo.svg" alt=""><span class="brand-name">Horizyx</span></div>
   <button class="canvas-switch" id="canvas-switch" title="Whose canvas this is. Click to switch."></button>
 
-  <div class="group">
-    <button class="btn primary" id="btn-import" title="Import images, GIFs or videos (or drop / paste them onto the canvas)">
-      <i data-icon="upload"></i><span>Import</span></button>
-    <input type="file" id="file-input" multiple accept="image/*,video/*,audio/*,.gif,.webm,.mp4,.mov,.apng,.mp3,.wav,.ogg,.m4a" hidden>
-    <button class="btn" id="btn-url" title="Add an image, GIF or video from a web address"><i data-icon="link"></i><span>From URL</span></button>
-    <button class="btn" id="btn-library" title="Library: everything you uploaded, used or not"><i data-icon="library"></i><span>Library</span></button>
-    <button class="btn" id="btn-clip" title="Add a Twitch clip"><i data-icon="clip"></i><span>Twitch clip</span></button>
-    <button class="btn" id="btn-emotes" title="Place Twitch, 7TV, BetterTTV or FrankerFaceZ emotes"><i data-icon="smile"></i><span>Emotes</span></button>
-    <button class="btn" id="btn-draw" title="Draw freehand on the canvas (P)"><i data-icon="pencil"></i><span>Draw</span></button>
-    <button class="btn" id="btn-text" title="Add text (T)"><i data-icon="text"></i><span>Text</span></button>
-    <button class="btn" id="btn-shape" title="Add a shape"><i data-icon="shape"></i><span>Shape</span></button>
-    <button class="btn" id="btn-zone" title="Add a zone: a labelled area to organise your storage (never shown on stream)"><i data-icon="zone"></i><span>Zone</span></button>
-    <button class="btn" id="btn-web" title="Add a browser source (alerts, chat widgets…)"><i data-icon="web"></i><span>Browser source</span></button>
-    <button class="btn" id="btn-layers" title="Layers: list of everything on the canvas"><i data-icon="layers"></i><span>Layers</span></button>
-  </div>
-
-  <div class="group">
-    <button class="btn icon" id="btn-undo" title="Undo (Ctrl+Z)"><i data-icon="undo"></i></button>
-    <button class="btn icon" id="btn-redo" title="Redo (Ctrl+Y)"><i data-icon="redo"></i></button>
-  </div>
-
   <div class="spacer"></div>
 
   <div class="group">
@@ -61,6 +40,32 @@
     <button class="user" id="btn-user" title="Account"><img id="user-avatar" alt=""><span id="user-name"></span><em id="user-role" class="role-badge"></em></button>
   </div>
 </header>
+<nav id="toolbar" aria-label="Add to the canvas">
+  <div class="group">
+    <button class="btn icon" id="btn-undo" title="Undo (Ctrl+Z)"><i data-icon="undo"></i></button>
+    <button class="btn icon" id="btn-redo" title="Redo (Ctrl+Y)"><i data-icon="redo"></i></button>
+  </div>
+
+  <div class="group tools">
+    <button class="btn primary" id="btn-import" title="Import images, GIFs or videos (or drop / paste them onto the canvas)">
+      <i data-icon="upload"></i><span>Import</span></button>
+    <input type="file" id="file-input" multiple accept="image/*,video/*,audio/*,.gif,.webm,.mp4,.mov,.apng,.mp3,.wav,.ogg,.m4a" hidden>
+    <button class="btn" id="btn-url" title="Add an image, GIF or video from a web address"><i data-icon="link"></i><span>From URL</span></button>
+    <button class="btn" id="btn-library" title="Library: everything you uploaded, used or not"><i data-icon="library"></i><span>Library</span></button>
+    <button class="btn" id="btn-clip" title="Add a Twitch clip"><i data-icon="clip"></i><span>Twitch clip</span></button>
+    <button class="btn" id="btn-emotes" title="Place Twitch, 7TV, BetterTTV or FrankerFaceZ emotes"><i data-icon="smile"></i><span>Emotes</span></button>
+    <button class="btn" id="btn-draw" title="Draw freehand on the canvas (P)"><i data-icon="pencil"></i><span>Draw</span></button>
+    <button class="btn" id="btn-text" title="Add text (T)"><i data-icon="text"></i><span>Text</span></button>
+    <button class="btn" id="btn-shape" title="Add a shape"><i data-icon="shape"></i><span>Shape</span></button>
+    <button class="btn" id="btn-zone" title="Add a zone: a labelled area to organise your storage (never shown on stream)"><i data-icon="zone"></i><span>Zone</span></button>
+    <button class="btn" id="btn-web" title="Add a browser source (alerts, chat widgets…)"><i data-icon="web"></i><span>Browser source</span></button>
+  </div>
+
+  <div class="group">
+    <button class="btn" id="btn-layers" title="Layers: list of everything on the canvas"><i data-icon="layers"></i><span>Layers</span></button>
+  </div>
+
+</nav>
 
 <main id="workspace">
   <div id="canvas-wrap">

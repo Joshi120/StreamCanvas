@@ -22,7 +22,7 @@
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body {
-  display: grid; grid-template-rows: 48px 1fr 26px; grid-template-columns: minmax(0, 1fr); background: var(--bg); color: var(--text);
+  display: grid; grid-template-rows: 48px 42px 1fr 26px; grid-template-columns: minmax(0, 1fr); background: var(--bg); color: var(--text);
   font: 13px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; overflow: hidden; user-select: none;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -32,10 +32,14 @@ kbd { background: var(--panel-2); border: 1px solid var(--line-2); border-bottom
 .muted { color: var(--muted); }
 
 /* ---------- top bar */
-#topbar {
+#topbar, #toolbar {
   display: flex; align-items: center; gap: 10px; padding: 0 10px; background: var(--panel);
   border-bottom: 1px solid var(--line); z-index: 5; min-width: 0; overflow: hidden;
 }
+/* Second row: everything you add to the canvas, plus undo / redo. Scrolls sideways if a window is very narrow. */
+#toolbar { background: var(--bg); overflow-x: auto; scrollbar-width: none; }
+#toolbar::-webkit-scrollbar { display: none; }
+#toolbar .group { flex: none; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; letter-spacing: .2px; margin-right: 6px; }
 .logo { width: 30px; height: 30px; display: block; margin: -4px -2px; }
 .group { display: flex; align-items: center; gap: 4px; padding-left: 10px; border-left: 1px solid var(--line); }
@@ -60,8 +64,9 @@ kbd { background: var(--panel-2); border: 1px solid var(--line-2); border-bottom
 .user:hover { border-color: var(--line-2); }
 .user img { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); object-fit: cover; }
 .user img:not([src]), .user img[src=""] { visibility: hidden; width: 0; }
-/* Narrower windows: toolbar buttons become icons (their tooltips still say what they do). */
-@media (max-width: 1640px) { #topbar .group .btn:not(.primary) span { display: none; } #topbar .btn:not(.icon):not(.zoom-label) { padding: 0 8px; } }
+/* Narrower windows: buttons become icons (their tooltips still say what they do). */
+@media (max-width: 1000px) { #topbar .group .btn span { display: none; } #topbar .btn:not(.icon):not(.zoom-label) { padding: 0 8px; } }
+@media (max-width: 1140px) { #toolbar .group .btn:not(.primary) span { display: none; } #toolbar .btn:not(.icon) { padding: 0 8px; } }
 
 /* ---------- workspace */
 #workspace { display: grid; grid-template-columns: 1fr 360px; min-height: 0; }
@@ -668,7 +673,7 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .ep-cell:hover { border-color: var(--accent); background: var(--accent-soft); }
 .ep-cell img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .ep-foot { padding: 8px 14px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
-@media (max-width: 1100px) { .brand-name, #topbar .user > span, #topbar .btn:not(.icon) > span:not(.zoom-label) { display: none; } #topbar { gap: 6px; } }
+@media (max-width: 760px) { .brand-name, #topbar .user > span { display: none; } #topbar, #toolbar { gap: 6px; } }
 .wrow { border-left: 2px solid var(--line-2); padding-left: 8px; margin: 8px 0; }
 .wrow .row { margin: 3px 0; }
 .wrow .row > span:first-child { width: 40px; }
@@ -723,7 +728,7 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 #btn-check .badge[hidden] { display: none; }
 #btn-check.has-error .badge { background: var(--err); color: #fff; }
 #btn-check.on { border-color: var(--accent); }
-@media (max-width: 1640px) { #btn-check .badge { position: absolute; top: -4px; right: -4px; } }
+@media (max-width: 1000px) { #btn-check .badge { position: absolute; top: -4px; right: -4px; } }
 #check-panel { position: fixed; z-index: 60; width: 380px; max-height: min(600px, calc(100vh - 80px)); display: flex; flex-direction: column;
   background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 18px 50px rgba(0,0,0,.55); }
 #check-panel[hidden] { display: none; }
