@@ -15,6 +15,7 @@
                 radial-gradient(900px 500px at 90% 90%, rgba(79,163,255,.12), transparent 60%), #0e0e12;
   }
   .card { width: min(420px, calc(100vw - 32px)); padding: 34px 32px 28px; background: rgba(26,26,33,.92); border: 1px solid #2c2c37; border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+  .brand .by { font-size: 12px; font-weight: 500; color: #8a8a9b; margin-left: 2px; align-self: flex-end; padding-bottom: 3px; }
   .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; }
   .logo { width: 44px; height: 44px; display: block; margin: -7px -4px; }
   p.sub { color: #9a9aab; margin: 10px 0 26px; }
@@ -38,7 +39,7 @@
 </head>
 <body>
 <main class="card">
-  <div class="brand"><img class="logo" src="/img/logo.svg" alt="">Horizyx</div>
+  <div class="brand"><img class="logo" src="/img/logo.svg" alt="">Horizyx<span class="by">by Lykai</span></div>
   <p class="sub">Design your stream overlay on an infinite canvas. What you place on the preview lands at exactly the same spot on stream.</p>
   <div class="error" id="error" hidden></div>
 

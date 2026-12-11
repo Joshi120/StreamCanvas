@@ -1,5 +1,7 @@
 # Horizyx
 
+*by Lykai*
+
 A universal stream overlay editor that runs in your browser. You get an infinite canvas with your stream in the middle. Anything you place on the stream frame shows up at exactly the same pixel in OBS.
 
 ## Start

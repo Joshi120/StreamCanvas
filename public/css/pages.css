@@ -11,6 +11,7 @@ a { color: var(--accent-2); }
 .wrap { width: min(760px, calc(100vw - 32px)); margin: 48px auto; }
 .top { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; }
+.brand .by { font-size: 12px; font-weight: 500; color: var(--muted, #8a8a9b); margin-left: 2px; align-self: flex-end; padding-bottom: 3px; }
 .logo { width: 38px; height: 38px; display: block; margin: -5px -3px; }
 .spacer { flex: 1; }
 .who { display: flex; align-items: center; gap: 8px; color: var(--muted); }
