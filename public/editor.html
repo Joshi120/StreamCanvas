@@ -26,6 +26,7 @@
     <button class="btn" id="btn-shape" title="Add a shape"><i data-icon="shape"></i><span>Shape</span></button>
     <button class="btn" id="btn-zone" title="Add a zone: a labelled area to organise your storage (never shown on stream)"><i data-icon="zone"></i><span>Zone</span></button>
     <button class="btn" id="btn-web" title="Add a browser source (alerts, chat widgets…)"><i data-icon="web"></i><span>Browser source</span></button>
+    <button class="btn" id="btn-layers" title="Layers: list of everything on the canvas"><i data-icon="layers"></i><span>Layers</span></button>
   </div>
 
   <div class="group">
@@ -61,6 +62,7 @@
 
 <main id="workspace">
   <div id="canvas-wrap">
+    <aside id="layers" hidden aria-label="Layers"></aside>
     <div id="drawbar" hidden>
       <span class="db-title"><i data-icon="pencil"></i>Draw</span>
       <span class="db-colors"></span>
@@ -213,5 +215,6 @@
 <script src="/js/check.js"></script>
 <script src="/js/library.js"></script>
 <script src="/js/activity.js"></script>
+<script src="/js/layers.js"></script>
 </body>
 </html>

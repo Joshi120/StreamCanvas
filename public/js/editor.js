@@ -387,6 +387,7 @@
    
     renderProps();
     renderUI();
+    if (window.SC && SC.onSelect) SC.onSelect();
   }
   function toggleSel(id) {
     setSel(S.sel.includes(id) ? S.sel.filter((x) => x !== id) : [...S.sel, id]);
@@ -2647,7 +2648,10 @@
   // ------------------------------------------------------------------ shared with studio.js
   window.SC = {
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
-    placeMedia, addClip, overlayUrl: () => overlayUrl(), stageW: () => stageW(), stageH: () => stageH(), openSettings: () => openSettings(), byId: (id) => byId(id),
+    placeMedia, addClip, setSel, offStage, groupById,
+    setHover: (id) => { if (S.hover !== id) { S.hover = id; renderUI(); } },
+    onSelect: null, // layers.js: highlight the selection
+    overlayUrl: () => overlayUrl(), stageW: () => stageW(), stageH: () => stageH(), openSettings: () => openSettings(), byId: (id) => byId(id),
     get renderer() { return renderer; },
     onRender: null,     // studio.js: redraw the sound list
     onEvent: null,      // studio.js: live sound messages
