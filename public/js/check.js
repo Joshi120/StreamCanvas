@@ -21,7 +21,7 @@
   function obsLink() {
     const u = new URL(SC.overlayUrl());
     // OBS reads these when a link is dropped into it: the new Browser source gets this name and size.
-    u.searchParams.set('layer-name', 'Nulora Canvas');
+    u.searchParams.set('layer-name', 'Nulora');
     u.searchParams.set('layer-width', SC.stageW());
     u.searchParams.set('layer-height', SC.stageH());
     return u.toString();

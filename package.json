@@ -1,5 +1,5 @@
 {
-  "name": "nulora-canvas",
+  "name": "nulora",
   "version": "1.0.0",
   "description": "Universal stream overlay editor with a 1:1 stream preview canvas",
   "main": "server.js",
