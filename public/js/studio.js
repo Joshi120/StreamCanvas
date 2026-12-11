@@ -2,6 +2,7 @@
  * Studio: a soundboard on the right side of the editor.
  * Sounds are played by the OBS overlay page (so they go out on stream). The editor keeps its own
  * silent copy of each sound to drive the progress bars; switch on the headphones to hear it here too.
+ * "Preview" is different: it plays the sound only in this browser (never on stream), always audible.
  */
 (() => {
   'use strict';
@@ -16,6 +17,10 @@
   const studio = $('#studio');
   const players = new Map(); // sound id -> { audio, src }
   let overlays = 0, outdated = 0;
+  const searchEl = $('#sound-search');
+  let query = '';
+  let dragging = null, renderPending = false; // reordering a sound: hold back re-renders until it is dropped
+  let preview = null; // { id, audio }: the one sound being previewed in this browser
 
   const sounds = () => (SC.S.scene.sounds = SC.S.scene.sounds || []);
   const soundById = (id) => sounds().find((s) => s.id === id);
@@ -102,12 +107,111 @@
     updateRow(id);
   }
 
+  // ------------------------------------------------------------ preview (this browser only)
+  const previewVolume = (so) => clamp01(so.volume * browserVol);
+  function stopPreview() {
+    if (!preview) return;
+    const { id, audio } = preview;
+    preview = null;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    updateRow(id);
+  }
+  function togglePreview(id) {
+    const so = soundById(id);
+    if (!so) return;
+    const same = preview && preview.id === id;
+    stopPreview();
+    if (same) return;
+    const audio = new Audio(so.src);
+    audio.volume = previewVolume(so);
+    audio.addEventListener('ended', () => { if (preview && preview.audio === audio) stopPreview(); });
+    audio.addEventListener('timeupdate', () => updateRow(id));
+    preview = { id, audio };
+    audio.play().catch(() => { if (preview && preview.audio === audio) stopPreview(); SC.toast('The browser blocked playback: click anywhere on the page, then try again', 'warn', 3500); });
+    if (!browserVol) SC.toast('Browser volume is at 0%: turn it up under the Master slider to hear previews', 'warn', 3500);
+    else if (!so.volume) SC.toast('This sound\'s volume is at 0%', 'warn', 2500);
+    updateRow(id);
+  }
+
+  // ------------------------------------------------------------ reorder
+  function moveSound(id, to) {
+    const all = sounds(), from = all.findIndex((s) => s.id === id);
+    to = Math.max(0, Math.min(all.length - 1, to));
+    if (from < 0 || from === to) return false;
+    all.splice(to, 0, ...all.splice(from, 1));
+    SC.save();
+    return true;
+  }
+  function startDrag(e, row) {
+    if (query) { SC.toast('Clear the search to reorder sounds', 'info', 2500); return; }
+    e.preventDefault();
+    // Listen on the window: moving the row in the list would drop a pointer capture on it.
+    dragging = row;
+    row.classList.add('dragging');
+    list.classList.add('reordering');
+    const move = (ev) => {
+      // Keep the list scrolling when dragging near its edges.
+      const r = list.getBoundingClientRect();
+      if (ev.clientY < r.top + 30) list.scrollTop -= 12; else if (ev.clientY > r.bottom - 30) list.scrollTop += 12;
+      const rows = [...list.querySelectorAll('.sound')].filter((x) => x !== row);
+      const before = rows.find((x) => { const b = x.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; });
+      if (before) { if (row.nextElementSibling !== before) list.insertBefore(row, before); }
+      else if (rows.length && list.lastElementChild !== row) list.appendChild(row);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      row.classList.remove('dragging');
+      list.classList.remove('reordering');
+      dragging = null;
+      const order = [...list.querySelectorAll('.sound')].map((x) => x.dataset.id);
+      const all = sounds(), pos = new Map(order.map((id, n) => [id, n]));
+      const before = all.map((x) => x.id).join();
+      all.sort((a, b) => (pos.get(a.id) ?? 1e9) - (pos.get(b.id) ?? 1e9));
+      if (all.map((x) => x.id).join() !== before) SC.save();
+      renderPending = false;
+      render();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }
+
+  // ------------------------------------------------------------ search
+  function applyFilter() {
+    const q = query.toLowerCase();
+    const rows = [...list.querySelectorAll('.sound')];
+    let shown = 0;
+    for (const row of rows) {
+      const so = soundById(row.dataset.id);
+      const hit = !q || (so && so.name.toLowerCase().includes(q));
+      row.hidden = !hit;
+      if (hit) shown++;
+    }
+    let none = list.querySelector('.nomatch');
+    if (q && rows.length && !shown) {
+      if (!none) { none = document.createElement('div'); none.className = 'empty nomatch'; list.appendChild(none); }
+      none.textContent = `No sound matches “${query}”`;
+    } else if (none) none.remove();
+    $('#sound-count').textContent = q && rows.length ? `${shown}/${rows.length}` : '';
+    list.classList.toggle('filtered', !!q);
+  }
+  searchEl.addEventListener('input', () => { query = searchEl.value.trim(); applyFilter(); });
+  searchEl.addEventListener('keydown', (e) => {
+    e.stopPropagation(); // typing here never triggers canvas hotkeys
+    if (e.key === 'Escape') { searchEl.value = ''; query = ''; applyFilter(); searchEl.blur(); }
+  });
+
   // ------------------------------------------------------------ rendering
   const I = (n, s = 16) => window.icon(n, s);
   function render() {
     renderHead();
     const all = sounds();
     if (document.activeElement && document.activeElement.closest('#sound-list .sname[contenteditable=true]')) return;
+    if (dragging) { renderPending = true; return; }
     if (!all.length) {
       list.innerHTML = `<div class="empty">${I('music', 28)}<br>No sounds yet.<br>Click <b>Add sounds</b> or drop MP3, WAV or OGG files here.<br>
         Each sound gets its own play, pause, stop, loop and volume, and plays on stream through the OBS overlay.</div>`;
@@ -115,10 +219,10 @@
       list.innerHTML = all.map((so) => `
         <div class="sound" data-id="${so.id}">
           <div class="sound-top">
-            <button class="play" data-act="toggle" title="Play / pause">${I('play')}</button>
+            <button class="grip" title="Drag to reorder (or focus and press ↑ / ↓)">${I('grip', 14)}</button>
+            <span class="sicon">${I('music', 15)}</span>
             <span class="sname" title="Double-click to rename">${SC.esc(so.name)}</span>
             <button class="ibtn ${so.loop ? 'on' : ''}" data-act="loop" title="Loop ${so.loop ? 'on' : 'off'}">${I('loop')}</button>
-            <button class="ibtn" data-act="stop" title="Stop">${I('stop', 14)}</button>
             <button class="ibtn del" data-act="delete" title="Remove sound">${I('trash')}</button>
           </div>
           <div class="seek" data-act="seek" title="Click or drag to jump"><div class="fill"></div><div class="knob"></div></div>
@@ -128,11 +232,18 @@
             <input type="range" data-act="volume" min="0" max="100" step="1" value="${Math.round(so.volume * 100)}" title="Volume">
             <output>${Math.round(so.volume * 100)}%</output>
           </div>
+          <div class="sound-actions">
+            <button class="btn small pv" data-act="preview" title="Listen in this browser only. Never goes out on stream."></button>
+            <button class="btn small air" data-act="toggle" title="Play it on stream through the OBS overlay"></button>
+            <button class="btn small" data-act="stop" title="Stop on stream">${I('stop', 14)}<span>Stop</span></button>
+          </div>
         </div>`).join('');
     }
     for (const so of all) { player(so); updateRow(so.id); }
     // Drop players of removed sounds.
     for (const [id, p] of players) if (!soundById(id)) { p.audio.pause(); players.delete(id); }
+    if (preview && !soundById(preview.id)) stopPreview();
+    applyFilter();
   }
   function renderHead() {
     const st = $('#obs-status');
@@ -166,9 +277,23 @@
     const dur = Number.isFinite(a.duration) ? a.duration : so.duration || 0;
     const playing = !a.paused && !a.ended;
     row.classList.toggle('playing', playing);
-    const pb = row.querySelector('.play');
-    const want = playing ? 'pause' : 'play';
-    if (pb.dataset.icon !== want) { pb.dataset.icon = want; pb.innerHTML = I(want); }
+    const pb = row.querySelector('.air');
+    const want = playing ? 'pause' : a.currentTime > 0.05 && !a.ended ? 'resume' : 'play';
+    if (pb.dataset.state !== want) {
+      pb.dataset.state = want;
+      pb.innerHTML = want === 'pause' ? `${I('pause', 14)}<span>Pause overlay</span>` : `${I('play', 14)}<span>${want === 'resume' ? 'Resume on overlay' : 'Play on overlay'}</span>`;
+      pb.classList.toggle('on', playing);
+    }
+    const pv = row.querySelector('.pv');
+    const previewing = !!(preview && preview.id === id);
+    if (pv.dataset.state !== String(previewing)) {
+      pv.dataset.state = String(previewing);
+      pv.innerHTML = previewing ? `${I('stop', 14)}<span>Stop preview</span>` : `${I('headphones', 14)}<span>Preview</span>`;
+      pv.classList.toggle('on', previewing);
+    }
+    const pa = previewing && preview.audio, pd = pa && Number.isFinite(pa.duration) ? pa.duration : 0;
+    pv.style.setProperty('--p', pd ? (clamp01(pa.currentTime / pd) * 100).toFixed(1) + '%' : '0%');
+    row.classList.toggle('previewing', previewing);
     const f = dur ? clamp01(a.currentTime / dur) : 0;
     row.querySelector('.fill').style.width = f * 100 + '%';
     row.querySelector('.knob').style.left = f * 100 + '%';
@@ -185,6 +310,7 @@
     if (!so) return;
     switch (b.dataset.act) {
       case 'toggle': toggle(id); break;
+      case 'preview': togglePreview(id); break;
       case 'stop': stop(id); break;
       case 'loop': so.loop = !so.loop; SC.save(); render(); break;
       case 'mute': so.muted = !so.muted; SC.save(); render(); break;
@@ -198,7 +324,24 @@
     if (so.volume > 0 && so.muted) { so.muted = false; const mb = row.querySelector('[data-act=mute]'); mb.classList.remove('off'); mb.innerHTML = I('volume'); }
     row.querySelector('output').textContent = e.target.value + '%';
     applyAudioSettings(so, player(so).audio);
+    if (preview && preview.id === so.id) preview.audio.volume = previewVolume(so);
     SC.save(); // the overlay picks up the new volume live
+  });
+  list.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.grip');
+    if (grip && e.button === 0) startDrag(e, grip.closest('.sound'));
+  });
+  list.addEventListener('keydown', (e) => {
+    const grip = e.target.closest('.grip');
+    if (!grip || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (query) { SC.toast('Clear the search to reorder sounds', 'info', 2500); return; }
+    const id = grip.closest('.sound').dataset.id, idx = sounds().findIndex((s) => s.id === id);
+    if (moveSound(id, idx + (e.key === 'ArrowUp' ? -1 : 1))) {
+      render();
+      list.querySelector(`.sound[data-id="${id}"] .grip`)?.focus();
+    }
   });
   // Seek bar: click or drag.
   list.addEventListener('pointerdown', (e) => {
@@ -241,6 +384,7 @@
     if (idx < 0) return;
     const [so] = all.splice(idx, 1);
     stop(id);
+    if (preview && preview.id === id) stopPreview();
     SC.save();
     render();
     // Undo straight from the notification.
@@ -292,6 +436,7 @@
     // Turning it up means you want to hear it: switch the headphones on.
     if (browserVol > 0 && !SC.S.audio) setMonitor(true, false);
     SC.renderer.volumeScale = browserVol;
+    if (preview) { const so = soundById(preview.id); if (so) preview.audio.volume = previewVolume(so); }
     SC.renderer.render(SC.S.scene.items);
     for (const so of sounds()) applyAudioSettings(so, player(so).audio);
   });
@@ -325,6 +470,7 @@
 
   // ------------------------------------------------------------ hooks from the editor
   SC.addSoundFiles = addSoundFiles;
+  SC.studio = { get preview() { return preview && { id: preview.id, paused: preview.audio.paused, volume: preview.audio.volume }; }, moveSound };
   SC.onRender = render;
   SC.onEvent = (msg) => {
     if (msg.type === 'overlays') { overlays = msg.count; outdated = msg.outdated || 0; renderHead(); }

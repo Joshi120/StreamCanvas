@@ -87,10 +87,14 @@ The whole middle of the page is the canvas. The purple frame is your stream: any
 
 A soundboard for your stream. Drop sound files (MP3, WAV, OGG, M4A, AAC, FLAC, OPUS) onto it or click **Add sounds**. Each sound has its own controls:
 
-- play / pause, stop, and loop
+- **Preview**: listen to it in your browser only. It never goes out on stream, even with no headphones switch on. Click again to stop
+- **Play on overlay** / **Pause overlay** and **Stop**: play it on stream; plus loop
 - a progress bar you can click or drag to jump
 - a volume slider and mute button
 - double-click the name to rename it; the trash button removes it, with Undo in the notification
+- drag the handle on the left to reorder (or focus it and press ↑ / ↓); the order is shared with your moderators
+
+**Search sounds…** above the list filters by name (Esc clears it). Reordering is paused while a search is active.
 
 **Master** sets the volume of all sounds on stream, and **Stop all** stops everything. Sounds are played by the OBS overlay, so they go out on stream; the top of the Studio says whether an overlay is connected.
 
