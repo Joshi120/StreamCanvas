@@ -2279,11 +2279,7 @@
     previewEl.innerHTML = '';
     if (!p.visible) return;
     if (p.source === 'twitch' && p.channel) {
-      const f = document.createElement('iframe');
-      f.src = `https://player.twitch.tv/?channel=${encodeURIComponent(p.channel)}&parent=${encodeURIComponent(location.hostname)}&muted=true&autoplay=true`;
-      f.allow = 'autoplay; fullscreen';
-      f.tabIndex = -1;
-      previewEl.appendChild(f);
+      makeTwitchPlayer(p.channel);
     } else if ((p.source === 'screen' || p.source === 'camera') && S.capture && S.capture.source === p.source) {
       const v = document.createElement('video');
       v.muted = true; v.autoplay = true; v.playsInline = true;
@@ -2296,6 +2292,149 @@
       previewEl.innerHTML = `<div class="pv-placeholder">${stageW()} × ${stageH()}<small>${esc(msg)}</small></div>`;
     }
   }
+  // ------------------------------------------------------------------ player (Twitch preview) controls
+  // The Twitch preview uses Twitch's official embeddable player, so the editor can play/pause it,
+  // change its sound and quality and reload it. These settings are yours only (this browser).
+  const PL = { player: null, ready: false, state: 'loading', qualities: [], channel: '', gen: 0 };
+  const plPrefs = Object.assign({ muted: true, volume: 0.5, quality: 'auto' }, readJsonLS('sc-player', {}));
+  const savePl = () => localStorage.setItem('sc-player', JSON.stringify(plPrefs));
+  let twitchJs = null;
+  function loadTwitchJs() {
+    if (window.Twitch && window.Twitch.Player) return Promise.resolve();
+    if (!twitchJs) {
+      twitchJs = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://player.twitch.tv/js/embed/v1.js';
+        s.onload = resolve;
+        s.onerror = () => { twitchJs = null; reject(new Error('blocked')); };
+        document.head.appendChild(s);
+      });
+    }
+    return twitchJs;
+  }
+  function plainTwitchFrame(channel) {
+    // Fallback when Twitch's player script can't load (blocked by an extension, offline): no controls.
+    const f = document.createElement('iframe');
+    f.src = `https://player.twitch.tv/?channel=${encodeURIComponent(channel)}&parent=${encodeURIComponent(location.hostname)}&muted=true&autoplay=true`;
+    f.allow = 'autoplay; fullscreen';
+    f.tabIndex = -1;
+    previewEl.innerHTML = '';
+    previewEl.appendChild(f);
+  }
+  function makeTwitchPlayer(channel) {
+    const gen = ++PL.gen;
+    Object.assign(PL, { player: null, ready: false, state: 'loading', qualities: [], channel });
+    const box = document.createElement('div');
+    box.id = 'twitch-player-' + gen;
+    box.className = 'twitch-player';
+    previewEl.appendChild(box);
+    renderPlayerPop();
+    loadTwitchJs().then(() => {
+      if (gen !== PL.gen || !document.getElementById(box.id)) return; // the preview changed meanwhile
+      const pl = new window.Twitch.Player(box.id, {
+        channel, parent: [location.hostname], width: '100%', height: '100%', autoplay: true, muted: plPrefs.muted,
+      });
+      PL.player = pl;
+      const E = window.Twitch.Player;
+      pl.addEventListener(E.READY, () => {
+        if (gen !== PL.gen) return;
+        PL.ready = true;
+        try { pl.setMuted(plPrefs.muted); pl.setVolume(plPrefs.volume); } catch { /* player not fully up yet */ }
+        renderPlayerPop();
+      });
+      pl.addEventListener(E.PLAYING, () => {
+        if (gen !== PL.gen) return;
+        PL.state = 'playing';
+        try {
+          PL.qualities = pl.getQualities() || [];
+          if (plPrefs.quality !== 'auto' && PL.qualities.some((q) => q.group === plPrefs.quality)) pl.setQuality(plPrefs.quality);
+        } catch { /* qualities come later */ }
+        renderPlayerPop();
+      });
+      pl.addEventListener(E.PAUSE, () => { if (gen === PL.gen) { PL.state = 'paused'; renderPlayerPop(); } });
+      pl.addEventListener(E.OFFLINE, () => { if (gen === PL.gen) { PL.state = 'offline'; renderPlayerPop(); } });
+      pl.addEventListener(E.ONLINE, () => { if (gen === PL.gen && PL.state === 'offline') { PL.state = 'loading'; renderPlayerPop(); } });
+    }).catch(() => {
+      if (gen !== PL.gen) return;
+      PL.state = 'nocontrols';
+      plainTwitchFrame(channel);
+      renderPlayerPop();
+    });
+  }
+  const playerPop = $('#player-pop');
+  function renderPlayerPop() {
+    $('#btn-player').classList.toggle('on', !playerPop.hidden);
+    if (playerPop.hidden) return;
+    const p = S.scene.preview;
+    const twitch = p.visible && p.source === 'twitch' && p.channel;
+    let h = `<h3>${icon('play', 13)}Player</h3>`;
+    if (!twitch) {
+      h += `<p class="tip">${!p.visible ? 'The stream preview is hidden. Show it with the Preview button (H).' : p.source === 'twitch' ? 'Enter a Twitch channel under the preview source (arrow next to Preview).' : 'Player controls are for the Twitch preview. Screen and camera previews are controlled from the preview source menu.'}</p>`;
+    } else if (PL.state === 'nocontrols') {
+      h += `<p class="tip">Twitch's player script couldn't load (an ad or tracker blocker may block player.twitch.tv), so the preview runs without controls.</p>
+        <div class="btnrow"><button class="btn small" data-pl="reload">${icon('reload', 14)}<span>Try again</span></button></div>`;
+    } else {
+      const st = { loading: 'Loading…', playing: '● Live', paused: 'Paused', offline: 'Offline' }[PL.state] || '';
+      const vol = Math.round(plPrefs.volume * 100);
+      h += `<div class="pl-state ${PL.state}">#${esc(PL.channel)} <span>${st}</span></div>
+        <div class="btnrow">
+          <button class="btn small" data-pl="toggle" ${PL.ready && PL.state !== 'offline' ? '' : 'disabled'}>${icon(PL.state === 'paused' ? 'play' : 'pause', 14)}<span>${PL.state === 'paused' ? 'Play' : 'Pause'}</span></button>
+          <button class="btn small" data-pl="live" ${PL.ready && PL.state !== 'offline' ? '' : 'disabled'} title="Jump back to live">${icon('live', 14)}<span>Go live</span></button>
+          <button class="btn small" data-pl="reload" title="Reload the player">${icon('reload', 14)}<span>Reload</span></button>
+        </div>
+        <label class="row"><span>Sound</span>
+          <button type="button" class="btn icon small ${plPrefs.muted ? '' : 'on'}" data-pl="mute" title="${plPrefs.muted ? 'Muted: click to hear the stream here' : 'Mute'}">${icon(plPrefs.muted ? 'mute' : 'volume', 15)}</button>
+          <input type="range" id="pl-volume" min="0" max="100" step="1" value="${vol}"><output>${vol}%</output></label>
+        <label class="row"><span>Quality</span><select id="pl-quality">
+          <option value="auto">Auto</option>${PL.qualities.filter((q) => q.group && q.group !== 'auto').map((q) => `<option value="${esc(q.group)}" ${plPrefs.quality === q.group ? 'selected' : ''}>${esc(q.name || q.group)}</option>`).join('')}
+        </select></label>
+        <p class="tip">Only for you: the preview's sound and quality never reach the stream. It starts muted so it doesn't echo your stream audio.</p>`;
+    }
+    playerPop.innerHTML = h;
+  }
+  function openPlayerPop() {
+    playerPop.hidden = false;
+    const b = $('#btn-player').getBoundingClientRect(), wrap = $('#canvas-wrap').getBoundingClientRect();
+    playerPop.style.left = clamp(b.left - wrap.left, 8, wrap.width - 300) + 'px';
+    renderPlayerPop();
+  }
+  playerPop.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pl]');
+    if (!b) return;
+    const pl = PL.player;
+    switch (b.dataset.pl) {
+      case 'toggle': if (pl) { if (PL.state === 'paused') pl.play(); else pl.pause(); } break;
+      case 'live': if (pl) { pl.setChannel(PL.channel); pl.play(); } break;
+      case 'reload': previewKey = null; updatePreview(); break;
+      case 'mute':
+        plPrefs.muted = !plPrefs.muted;
+        if (!plPrefs.muted && !plPrefs.volume) plPrefs.volume = 0.3;
+        savePl();
+        if (pl) { pl.setMuted(plPrefs.muted); pl.setVolume(plPrefs.volume); }
+        break;
+    }
+    renderPlayerPop();
+  });
+  playerPop.addEventListener('input', (e) => {
+    if (e.target.id === 'pl-volume') {
+      plPrefs.volume = Number(e.target.value) / 100;
+      // Turning the sound up means you want to hear it.
+      if (plPrefs.volume > 0 && plPrefs.muted) { plPrefs.muted = false; if (PL.player) PL.player.setMuted(false); }
+      if (PL.player) PL.player.setVolume(plPrefs.volume);
+      e.target.parentElement.querySelector('output').textContent = e.target.value + '%';
+      savePl();
+    }
+  });
+  playerPop.addEventListener('change', (e) => {
+    if (e.target.id === 'pl-volume') renderPlayerPop();
+    if (e.target.id === 'pl-quality') {
+      plPrefs.quality = e.target.value;
+      savePl();
+      if (PL.player) PL.player.setQuality(plPrefs.quality === 'auto' ? 'auto' : plPrefs.quality);
+    }
+  });
+  playerPop.addEventListener('keydown', (e) => e.stopPropagation());
+
   function updatePreviewPanel() {
     const p = S.scene.preview;
     $('#pv-visible').checked = p.visible;
@@ -2311,6 +2450,7 @@
     $('#pv-capture-state').textContent = live ? '● live' : '';
     $('#pv-tip').textContent = PREVIEW_TIPS[p.source] || '';
     $('#btn-preview').classList.toggle('on', p.visible);
+    renderPlayerPop();
   }
   function setPreview(patch) {
     Object.assign(S.scene.preview, patch);
@@ -2637,6 +2777,10 @@
       if (S.scene.preview.source === 'camera') refreshDevices();
     }
     $('#btn-preview-menu').classList.toggle('on', !previewPop.hidden);
+  });
+  $('#btn-player').addEventListener('click', () => { if (playerPop.hidden) openPlayerPop(); else { playerPop.hidden = true; renderPlayerPop(); } });
+  document.addEventListener('pointerdown', (e) => {
+    if (!playerPop.hidden && !e.target.closest('#player-pop') && !e.target.closest('#btn-player')) { playerPop.hidden = true; renderPlayerPop(); }
   });
   document.addEventListener('pointerdown', (e) => {
     if (!previewPop.hidden && !e.target.closest('#preview-pop') && !e.target.closest('#btn-preview-menu')) {

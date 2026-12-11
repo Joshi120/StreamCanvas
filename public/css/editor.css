@@ -879,3 +879,17 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .ly-btn.eye.off { color: var(--warn); }
 .ly-empty { color: var(--muted); font-size: 12px; padding: 8px 6px; margin: 0; }
 .ly-foot { padding: 6px 12px 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+
+/* ---------- player controls (Twitch preview) */
+#preview .twitch-player, #preview .twitch-player iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+#btn-player.on { border-color: var(--accent); background: var(--accent-soft); }
+#player-pop { width: 290px; }
+#player-pop .btnrow { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+#player-pop .btnrow .btn { gap: 5px; }
+#player-pop .row > span:first-child { width: 56px; }
+#player-pop .btn.icon.small { width: 28px; padding: 0; justify-content: center; }
+#player-pop .btn.icon.small.on { color: var(--ok); border-color: rgba(61,220,151,.5); }
+#player-pop select { flex: 1; height: 28px; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 6px; padding: 0 6px; }
+.pl-state { font-weight: 600; margin: 2px 0 4px; }
+.pl-state span { font-weight: 500; color: var(--muted); margin-left: 6px; }
+.pl-state.playing span { color: #ff8b97; }

@@ -41,6 +41,7 @@
       <button class="btn toggle" id="btn-preview" title="Show / hide the stream preview (H)"><i data-icon="eye"></i><span>Preview</span></button>
       <button class="btn icon toggle-caret" id="btn-preview-menu" title="Preview source (Twitch, screen capture, camera)"><i data-icon="chevron"></i></button>
     </div>
+    <button class="btn" id="btn-player" title="Player controls: play, sound, quality, reload"><i data-icon="play"></i><span>Player</span></button>
   </div>
 
   <div class="group zoom">
@@ -98,6 +99,8 @@
       <div id="props"></div>
     </section>
 
+    <!-- Player controls popover -->
+    <section id="player-pop" class="pop" hidden></section>
     <!-- Preview source popover -->
     <section id="preview-pop" class="pop" hidden>
       <h3><i data-icon="monitor"></i>Stream preview</h3>
