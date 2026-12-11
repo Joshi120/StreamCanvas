@@ -440,6 +440,22 @@
     s.focus();
     fillPicker(false);
   }
+  // Smaller sizes and other formats of the same emote, in case the biggest file won't load in this browser.
+  function emoteAlternatives(url, thumb) {
+    const out = [];
+    let m;
+    if ((m = /^(https:\/\/cdn\.7tv\.app\/emote\/[^/]+)\/\dx\.webp$/i.exec(url))) {
+      for (const f of ['3x.webp', '2x.webp', '4x.avif', '4x.gif', '4x.png', '2x.gif', '2x.png', '1x.webp']) out.push(`${m[1]}/${f}`);
+    } else if ((m = /^(https:\/\/cdn\.betterttv\.net\/emote\/[^/]+)\/\dx/i.exec(url))) {
+      out.push(m[1] + '/2x', m[1] + '/1x');
+    } else if ((m = /^(https:\/\/static-cdn\.jtvnw\.net\/emoticons\/v2\/[^/]+)\/default\/dark\/[\d.]+$/i.exec(url))) {
+      out.push(m[1] + '/default/dark/2.0', m[1] + '/static/dark/3.0', m[1] + '/default/dark/1.0');
+    } else if ((m = /^(https:\/\/cdn\.frankerfacez\.com\/.*\/)\d$/i.exec(url))) {
+      out.push(m[1] + '2', m[1] + '1');
+    }
+    if (thumb && !out.includes(thumb) && thumb !== url) out.push(thumb);
+    return out;
+  }
   function closePicker() { picker.hidden = true; $('#btn-emotes').classList.remove('on'); }
   async function fillPicker(force) {
     const grid = $('.ep-grid', picker);
@@ -451,7 +467,7 @@
       const q = pickQuery.toLowerCase();
       const list = j.emotes.filter((e) => (pickFilter === 'all' || e.provider === pickFilter) && (!q || e.code.toLowerCase().includes(q)));
       const section = (title, arr) => arr.length ? `<div class="ep-sec">${esc(title)} <small>${arr.length}</small></div><div class="ep-cells">${arr.slice(0, 1500).map((e) =>
-        `<button class="ep-cell" title="${esc(e.code)} (${esc(SOURCES[e.provider] || e.provider)})" data-url="${esc(e.url)}" data-code="${esc(e.code)}"><img loading="lazy" src="${esc(e.thumb)}" alt="${esc(e.code)}"></button>`).join('')}</div>` : '';
+        `<button class="ep-cell" title="${esc(e.code)} (${esc(SOURCES[e.provider] || e.provider)})" data-url="${esc(e.url)}" data-thumb="${esc(e.thumb)}" data-code="${esc(e.code)}"><img loading="lazy" src="${esc(e.thumb)}" alt="${esc(e.code)}"></button>`).join('')}</div>` : '';
       const ch = list.filter((e) => e.scope === 'channel'), gl = list.filter((e) => e.scope !== 'channel');
       const warn = j.errors && j.errors.length ? `<div class="tw-note warn">Some emotes could not be loaded: ${esc(j.errors.join(' · '))}</div>` : '';
       grid.innerHTML = warn + ((section('Channel', ch) + section('Global', gl)) || `<div class="tw-note">${j.emotes.length ? 'No emote matches.' : 'No emotes found.'}</div>`);
@@ -469,7 +485,7 @@
     if (b && b.dataset.act === 'reload') { $('.ep-grid', picker).innerHTML = '<div class="tw-note">Loading emotes…</div>'; fillPicker(true); return; }
     const cell = e.target.closest('.ep-cell');
     if (cell) {
-      SC.addFromUrl(cell.dataset.url, null, cell.dataset.code);
+      SC.addFromUrl(cell.dataset.url, null, cell.dataset.code, emoteAlternatives(cell.dataset.url, cell.dataset.thumb));
       if (!e.shiftKey) closePicker();
     }
   });

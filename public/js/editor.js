@@ -1495,9 +1495,9 @@
   function cutSel() { if (copySel()) deleteSel(); }
 
   // ------------------------------------------------------------------ adding content
-  function mediaSize(src, kind) {
+  function mediaSize(src, kind, ms = 20000) {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('timeout')), 20000);
+      const timer = setTimeout(() => reject(new Error('timeout')), ms);
       if (kind === 'video') {
         const v = document.createElement('video');
         v.preload = 'metadata';
@@ -1574,11 +1574,15 @@
       announcePlacement(added.map(byId).filter(Boolean), lastPlacedZone);
     }
   }
-  async function addFromUrl(url, at, nameHint) {
+  // alternatives: other sizes/formats of the same picture (emotes), tried in order when the first one won't load.
+  async function addFromUrl(url, at, nameHint, alternatives = []) {
     if (!/^https?:\/\//i.test(url)) { toast('That is not a web address (it must start with http:// or https://)', 'error'); return; }
     const kind = VIDEO_EXT.test(url) ? 'video' : 'image';
-    let dims;
-    try { dims = await mediaSize(url, kind); } catch { toast('Could not load that address as an image or video', 'error'); return; }
+    let dims = null;
+    for (const u of [url, ...alternatives]) {
+      try { dims = await mediaSize(u, kind, alternatives.length ? 8000 : 20000); url = u; break; } catch { /* try the next one */ }
+    }
+    if (!dims) { toast(`Could not load ${nameHint ? '“' + nameHint + '”' : 'that address'} as an image or video`, 'error'); return; }
     const before = snap();
     const name = nameHint || decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || kind);
     const it = addMedia(kind, url, name, dims, at);
