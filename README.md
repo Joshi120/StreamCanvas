@@ -1,4 +1,4 @@
-# StreamCanvas
+# Nulora Canvas
 
 A universal stream overlay editor that runs in your browser. You get an infinite canvas with your stream in the middle. Anything you place on the stream frame shows up at exactly the same pixel in OBS.
 
@@ -29,7 +29,7 @@ Edits show up in OBS right away, even while you are still dragging. After you de
 
 ## Deploy on Render
 
-StreamCanvas runs on [render.com](https://render.com) as a single web service. On Render it already reads `PORT` and `RENDER_EXTERNAL_URL` and listens on `0.0.0.0`.
+Nulora Canvas runs on [render.com](https://render.com) as a single web service. On Render it already reads `PORT` and `RENDER_EXTERNAL_URL` and listens on `0.0.0.0`.
 
 1. Put this folder in a Git repository (GitHub or GitLab). If it isn't the repository's root folder, set **Root Directory** to it.
 2. On Render: **New → Blueprint**, then pick the repository. It uses [render.yaml](render.yaml): a Node web service, a health check at `/healthz`, and a 5 GB persistent disk at `/var/data`.
@@ -64,7 +64,7 @@ To turn on **Log in with Twitch**:
 2. Set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` as environment variables, or copy `config.example.json` to `config.json` and fill in `twitchClientId` and `twitchClientSecret`.
 3. Restart the server.
 
-StreamCanvas uses the login only to read your name, avatar and channel. It requests no scopes and does not keep the token.
+Nulora Canvas uses the login only to read your name, avatar and channel. It requests no scopes and does not keep the token.
 
 The same Twitch app keys also turn on Twitch emotes in the emote picker and, on Render, channel points and follows for triggers (see **Triggers** below). Nothing else needs setting up.
 
@@ -146,7 +146,7 @@ The **Triggers** tab reacts to your Twitch channel: a trigger plays a Studio sou
 
 Each trigger has a cooldown, and chat or reward triggers also have a per-viewer cooldown. **▶** runs a trigger's actions right away; **Simulate an event** sends a fake event through all triggers to test them. **Recent events** lists redemptions, cheers, subs, raids, follows and the chat messages that fired something.
 
-Triggers run on the server, so they work while the editor is closed, as long as the OBS overlay is open. Chat is read while the editor or the OBS overlay is open. Chat, cheers, subs, gift subs and raids come from reading your chat, which needs no permission. **Channel points and follows** need a one-time OK: the canvas owner clicks **Connect** in the Triggers tab (hosted version with Twitch login only, because Twitch delivers these events to a public https address). StreamCanvas doesn't store the token; **Disconnect** stops it again. A local account picks the channel to read under **Channel**.
+Triggers run on the server, so they work while the editor is closed, as long as the OBS overlay is open. Chat is read while the editor or the OBS overlay is open. Chat, cheers, subs, gift subs and raids come from reading your chat, which needs no permission. **Channel points and follows** need a one-time OK: the canvas owner clicks **Connect** in the Triggers tab (hosted version with Twitch login only, because Twitch delivers these events to a public https address). Nulora Canvas doesn't store the token; **Disconnect** stops it again. A local account picks the channel to read under **Channel**.
 
 ### Emotes on stream
 
