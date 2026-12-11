@@ -92,7 +92,7 @@
     S.scene = (await res.json()).scene;
     S.scene.groups = S.scene.groups || [];
     const bv = localStorage.getItem('sc-browser-volume');
-    renderer = new SceneRenderer(itemsEl, { mode: 'editor', audio: S.audio, volumeScale: bv === null || !Number.isFinite(Number(bv)) ? 1 : Math.min(1, Math.max(0, Number(bv))) });
+    renderer = new SceneRenderer(itemsEl, { mode: 'editor', previewFx: localStorage.getItem('sc-preview-fx') === '1', audio: S.audio, volumeScale: bv === null || !Number.isFinite(Number(bv)) ? 1 : Math.min(1, Math.max(0, Number(bv))) });
     setupUser();
     setupFontList();
     if (!loadView()) fitStage();
@@ -267,6 +267,7 @@
 
   // ------------------------------------------------------------------ rendering
   function renderAll() {
+    renderer.setStage(stageW(), stageH());
     stageEl.style.width = stageW() + 'px';
     stageEl.style.height = stageH() + 'px';
     renderer.render(S.scene.items);
@@ -686,6 +687,7 @@
       return;
     }
     if (e.button !== 0) return;
+    if (S.drawMode) { startStroke(w, e); return; }
 
     const handle = e.target.closest('[data-h]');
     if (handle && S.sel.length === 1) { startTransform(handle.dataset.h, selItems()[0], w, e); return; }
@@ -806,6 +808,7 @@
     d.lx = e.clientX - vr.left;
     d.ly = e.clientY - vr.top;
     if (d.kind === 'zmove' || d.kind === 'zresize') { zoneDragMove(d, w); return; }
+    if (d.kind === 'draw') { strokeMove(d, w, e); return; }
 
     if (d.kind === 'pan') {
       const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
@@ -968,7 +971,7 @@
 
   // ------------------------------------------------------------------ commands
   function newItem(fields) {
-    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, ...fields };
+    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, fx: 'none', fxSpeed: 1, fxHue: true, ...fields };
   }
   function addItem(it, zone) {
     mutate(() => S.scene.items.push(it));
@@ -1630,6 +1633,99 @@
     addItem(newItem({ type: 'web', name, url: clean, nonce: 0, x: p.x, y: p.y, w: p.w, h: p.h, visible: placedVisible(p) }), p.zone);
   }
 
+  // ------------------------------------------------------------------ draw
+  // Freehand strokes. Everything drawn in one go (until Done or New drawing) is one drawing item,
+  // which grows to fit. Strokes go out live, so OBS shows the line while you draw it.
+  const PEN_COLORS = ['#ff4fa3', '#ff5c6c', '#ffb547', '#facc15', '#3ddc97', '#4fa3ff', '#a970ff', '#ffffff', '#111111'];
+  S.pen = Object.assign({ c: '#ff4fa3', w: 8, o: 1 }, readJsonLS('sc-pen', {}));
+  S.drawMode = false;
+  let drawSession = null; // { id, abs: strokes in canvas coordinates, geo: the item's box when we last set it }
+  const drawbar = $('#drawbar');
+  function renderDrawbar() {
+    $('.db-colors', drawbar).innerHTML = PEN_COLORS.map((c) => `<button class="db-swatch ${c === S.pen.c ? 'on' : ''}" data-c="${c}" style="--c:${c}" title="${c}"></button>`).join('');
+    $('#pen-color').value = S.pen.c;
+    $('#pen-width').value = S.pen.w;
+    $('#pen-width-out').textContent = S.pen.w + 'px';
+    $('#pen-opacity').value = Math.round(S.pen.o * 100);
+    $('#pen-opacity-out').textContent = Math.round(S.pen.o * 100) + '%';
+  }
+  const savePen = () => { localStorage.setItem('sc-pen', JSON.stringify(S.pen)); renderDrawbar(); };
+  function setDrawMode(on, continueId) {
+    S.drawMode = on;
+    drawbar.hidden = !on;
+    viewport.classList.toggle('drawing', on);
+    $('#btn-draw').classList.toggle('on', on);
+    drawSession = null;
+    if (on && continueId) {
+      const it = byId(continueId);
+      if (it && it.type === 'draw') drawSession = { id: it.id, abs: it.strokes.map((st) => ({ ...st, p: st.p.map((v, i) => v * (i % 2 ? it.h / it.natH : it.w / it.natW) + (i % 2 ? it.y : it.x)) })), geo: geoOf(it) };
+    }
+    if (on) { setSel([]); renderDrawbar(); }
+  }
+  const geoOf = (it) => [it.x, it.y, it.w, it.h, it.rotation, it.flipX, it.flipY, it.strokes.length].join();
+  const r1 = (v) => Math.round(v * 10) / 10;
+  function rebuildDrawing(it, abs) {
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const st of abs) {
+      const pad = st.w / 2 + 2;
+      for (let i = 0; i < st.p.length; i += 2) {
+        l = Math.min(l, st.p[i] - pad); r = Math.max(r, st.p[i] + pad);
+        t = Math.min(t, st.p[i + 1] - pad); b = Math.max(b, st.p[i + 1] + pad);
+      }
+    }
+    it.x = r1(l); it.y = r1(t); it.w = Math.max(1, r1(r - l)); it.h = Math.max(1, r1(b - t));
+    it.natW = it.w; it.natH = it.h;
+    it.strokes = abs.map((st) => ({ c: st.c, w: st.w, o: st.o, p: st.p.map((v, i) => r1(v - (i % 2 ? it.y : it.x))) }));
+  }
+  function startStroke(w, e) {
+    const before = snap();
+    let it = drawSession && byId(drawSession.id);
+    // Keep adding to the same drawing unless it was moved, resized or changed in the meantime (then start a new one).
+    if (!it || geoOf(it) !== drawSession.geo || it.strokes.length > 400) {
+      it = newItem({ type: 'draw', name: 'Drawing', x: w.x, y: w.y, w: 1, h: 1, natW: 1, natH: 1, strokes: [] });
+      S.scene.items.push(it);
+      drawSession = { id: it.id, abs: [], geo: '' };
+    }
+    const st = { c: S.pen.c, w: S.pen.w, o: S.pen.o, p: [r1(w.x), r1(w.y)] };
+    drawSession.abs.push(st);
+    rebuildDrawing(it, drawSession.abs);
+    drawSession.geo = geoOf(it);
+    S.drag = { kind: 'draw', before, it, st };
+    viewport.setPointerCapture(e.pointerId);
+    liveRefresh();
+    sendLive();
+  }
+  function strokeMove(d, w, e) {
+    const pts = e.getCoalescedEvents ? e.getCoalescedEvents().map((ce) => toWorld(ce.clientX, ce.clientY)) : [w];
+    const min = 1.5 / S.zoom; // skip points that are closer than ~1.5 screen pixels
+    let added = false;
+    for (const p of pts.length ? pts : [w]) {
+      const lx = d.st.p[d.st.p.length - 2], ly = d.st.p[d.st.p.length - 1];
+      if (Math.hypot(p.x - lx, p.y - ly) < min) continue;
+      if (d.st.p.length >= 7998) break;
+      d.st.p.push(r1(p.x), r1(p.y));
+      added = true;
+    }
+    if (!added) return;
+    rebuildDrawing(d.it, drawSession.abs);
+    drawSession.geo = geoOf(d.it);
+    liveRefresh();
+    sendLive();
+  }
+  drawbar.addEventListener('click', (e) => {
+    const sw = e.target.closest('[data-c]');
+    if (sw) { S.pen.c = sw.dataset.c; savePen(); return; }
+    if (e.target.closest('#pen-new')) { drawSession = null; toast('The next line starts a new drawing', 'info', 1800); }
+    if (e.target.closest('#pen-done')) setDrawMode(false);
+  });
+  drawbar.addEventListener('input', (e) => {
+    if (e.target.id === 'pen-color') S.pen.c = e.target.value;
+    if (e.target.id === 'pen-width') S.pen.w = Number(e.target.value);
+    if (e.target.id === 'pen-opacity') S.pen.o = Number(e.target.value) / 100;
+    savePen();
+  });
+  drawbar.addEventListener('pointerdown', (e) => e.stopPropagation());
+
   // Built-in widgets (fed live from Twitch by the server). Defaults match the server's.
   const WIDGET_DEFAULTS = {
     chat: { name: 'Chat', w: 460, h: 620, fontSize: 26, bgAlpha: 0.45, maxLines: 12, fadeAfter: 0, hideCommands: true, showEmotes: true,
@@ -1763,7 +1859,9 @@
     else if (mod) handled = false;
     else if ((k === 'delete' || k === 'backspace') && S.zoneSel) deleteZone(S.zoneSel);
     else if (k === 'delete' || k === 'backspace') deleteSel();
+    else if (k === 'escape' && S.drawMode) setDrawMode(false);
     else if (k === 'escape') { hideMenus(); setSel([]); renderZones(); }
+    else if (k === 'p') setDrawMode(!S.drawMode);
     else if (k.startsWith('arrow')) {
       const step = e.shiftKey ? 10 : 1;
       nudge(k === 'arrowleft' ? -step : k === 'arrowright' ? step : 0, k === 'arrowup' ? -step : k === 'arrowdown' ? step : 0);
@@ -1896,6 +1994,23 @@
         <p class="tip">${/clips\.twitch\.tv\/embed/.test(it.url || '') ? "Twitch's clip player: silent here, with sound on stream. A trigger's Show plays it from the start." : 'Alert boxes, chat, goals… The page is shown here as a preview and runs live in the OBS overlay.'}</p>`;
     }
     if (!multi && it.type === 'widget') h += widgetProps(it);
+    if (!multi && it.type === 'draw') {
+      h += `<div class="subhead">Drawing</div>
+        <p class="muted" style="font-size:12px;margin:4px 0">${it.strokes.length} line${it.strokes.length === 1 ? '' : 's'}</p>
+        <label class="row"><span>Colour</span><input type="color" id="draw-recolor" value="${esc(it.strokes.length ? it.strokes[it.strokes.length - 1].c : '#ffffff')}" title="Give every line this colour"></label>
+        <div class="btnrow">${btn('drawContinue', 'pencil', 'Draw more on this drawing', 'Draw more')}${btn('drawUndo', 'undo', 'Remove the last line', 'Remove last line')}</div>`;
+    }
+    {
+      const fxv = it.fx || 'none';
+      h += `<div class="subhead">Effect</div>
+        <label class="row"><span>Motion</span><select data-key="fx" data-kind="text">${[['none', 'None'], ['dvd', 'DVD bounce'], ['spin', 'Spin'], ['pulse', 'Pulse'], ['float', 'Float'], ['wiggle', 'Wiggle'], ['rainbow', 'Rainbow'], ['blink', 'Blink']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
+      if (fxv !== 'none') {
+        h += rangeField('fxSpeed', 'Speed', 0.25, 4, 0.05, 'num', '×');
+        if (fxv === 'dvd') h += checkField('fxHue', 'New colour on every bounce');
+        h += `<label class="row check"><input type="checkbox" id="fx-preview" ${renderer.previewFx ? 'checked' : ''}> Preview effects here</label>
+          <p class="tip">${fxv === 'dvd' ? (grp || it.groupId ? 'The whole group bounces around the stream frame together.' : 'Bounces around the stream frame, starting where you placed it.') + ' ' : ''}Effects always run on stream. Here they only move while Preview is on, and the selection frame stays where the item is placed.</p>`;
+      }
+    }
     const vids = sel.filter((i) => i.type === 'video');
     if (multi && vids.length) {
       const allStopped = vids.every((v) => v.playing === false);
@@ -1986,7 +2101,18 @@
     if (!inp) return;
     applyProp(inp.dataset.key, parseInput(inp));
     commitProps();
-    if (['url', 'shape', 'w', 'h', 'volume'].includes(inp.dataset.key)) renderProps();
+    if (['url', 'shape', 'w', 'h', 'volume', 'fx'].includes(inp.dataset.key)) renderProps();
+  });
+  // Drawing colour and effect preview (not plain item properties).
+  propsEl.addEventListener('change', (e) => {
+    if (e.target.id === 'draw-recolor') {
+      const c = e.target.value;
+      mutate(() => selItems().forEach((it) => { if (it.type === 'draw') it.strokes.forEach((st) => { st.c = c; }); }));
+    } else if (e.target.id === 'fx-preview') {
+      renderer.previewFx = e.target.checked;
+      localStorage.setItem('sc-preview-fx', renderer.previewFx ? '1' : '0');
+      renderer.render(S.scene.items);
+    }
   });
   // Group name field (not an item property).
   propsEl.addEventListener('change', (e) => {
@@ -2055,6 +2181,8 @@
           .then((r) => r.json()).then((j) => { if (j.error) toast(j.error, 'error'); else if (!j.overlays) toast('Shown here. No OBS overlay is open right now.', 'info', 2500); })
           .catch(() => toast('Could not reach the server', 'error'));
       },
+      drawContinue: () => { const it = selItems()[0]; if (it && it.type === 'draw') setDrawMode(true, it.id); },
+      drawUndo: () => mutate(() => { const it = selItems()[0]; if (it && it.type === 'draw' && it.strokes.length) it.strokes.pop(); }),
       goalPlus: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current += 1; })),
       goalMinus: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current = Math.max(0, it.current - 1); })),
       goalReset: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current = 0; })),
@@ -2468,6 +2596,7 @@
     if (url && url.trim()) addFromUrl(url.trim(), null);
   });
   $('#btn-text').addEventListener('click', addText);
+  $('#btn-draw').addEventListener('click', () => setDrawMode(!S.drawMode));
   $('#btn-clip').addEventListener('click', () => addClip(null));
   $('#btn-shape').addEventListener('click', addShape);
   $('#btn-web').addEventListener('click', addWeb);

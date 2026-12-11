@@ -21,6 +21,7 @@
     <button class="btn" id="btn-library" title="Library: everything you uploaded, used or not"><i data-icon="library"></i><span>Library</span></button>
     <button class="btn" id="btn-clip" title="Add a Twitch clip"><i data-icon="clip"></i><span>Twitch clip</span></button>
     <button class="btn" id="btn-emotes" title="Place Twitch, 7TV, BetterTTV or FrankerFaceZ emotes"><i data-icon="smile"></i><span>Emotes</span></button>
+    <button class="btn" id="btn-draw" title="Draw freehand on the canvas (P)"><i data-icon="pencil"></i><span>Draw</span></button>
     <button class="btn" id="btn-text" title="Add text (T)"><i data-icon="text"></i><span>Text</span></button>
     <button class="btn" id="btn-shape" title="Add a shape"><i data-icon="shape"></i><span>Shape</span></button>
     <button class="btn" id="btn-zone" title="Add a zone: a labelled area to organise your storage (never shown on stream)"><i data-icon="zone"></i><span>Zone</span></button>
@@ -60,6 +61,15 @@
 
 <main id="workspace">
   <div id="canvas-wrap">
+    <div id="drawbar" hidden>
+      <span class="db-title"><i data-icon="pencil"></i>Draw</span>
+      <span class="db-colors"></span>
+      <label class="db-custom" title="Any colour"><input type="color" id="pen-color"></label>
+      <label class="db-range" title="Line width"><span>Size</span><input type="range" id="pen-width" min="1" max="80" step="1"><output id="pen-width-out"></output></label>
+      <label class="db-range" title="Opacity"><span>Opacity</span><input type="range" id="pen-opacity" min="10" max="100" step="5"><output id="pen-opacity-out"></output></label>
+      <button class="btn small" id="pen-new" title="Start a separate drawing">New drawing</button>
+      <button class="btn small primary" id="pen-done" title="Stop drawing (Esc or P)">Done</button>
+    </div>
     <div id="viewport" tabindex="-1">
       <div id="grid"></div>
       <div id="world">
@@ -118,6 +128,7 @@
       <span class="hk"><kbd>F</kbd> <kbd>Shift</kbd><kbd>F</kbd> <kbd>1</kbd><em>Stream · all · 100%</em></span>
       <span class="hk"><kbd>H</kbd><em>Preview</em></span>
       <span class="hk"><kbd>T</kbd><em>Text</em></span>
+      <span class="hk"><kbd>P</kbd><em>Draw</em></span>
       <span class="hk"><kbd>Ctrl</kbd><kbd>C</kbd><kbd>X</kbd><kbd>V</kbd><em>Copy · cut · paste</em></span>
       <span class="hk"><kbd>Ctrl</kbd><kbd>D</kbd><em>Duplicate</em></span>
       <span class="hk"><kbd>Ctrl</kbd><kbd>Z</kbd> <kbd>Ctrl</kbd><kbd>Y</kbd><em>Undo · redo</em></span>

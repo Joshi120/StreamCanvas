@@ -170,6 +170,7 @@
       W = msg.scene.stage.width;
       H = msg.scene.stage.height;
       fit();
+      renderer.setStage(W, H); // DVD bounce stays inside the stream frame
       renderer.render(msg.scene.items);
       syncSounds(msg.scene);
       emoteFx = msg.scene.emoteFx || null;

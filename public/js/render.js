@@ -53,8 +53,14 @@
       this.broken = new Set();   // ids of images/videos that failed to load (Stream check)
       this.audioBlocked = false; // the browser refused to play sound (a normal browser tab, not OBS)
       this.onMediaState = null;
+      this.stageW = 1920; this.stageH = 1080;
+      this.previewFx = opts.previewFx == null ? this.mode !== 'editor' : !!opts.previewFx; // effects move in the editor only on request
+      this.movers = new Map(); // DVD bounce: one per item, or per group
+      this.fxRaf = 0;
       root.classList.add('sc-root', `sc-${this.mode}`);
     }
+
+    setStage(w, h) { this.stageW = w; this.stageH = h; }
 
     render(items) {
       const seen = new Set();
@@ -68,6 +74,7 @@
         }
         this.apply(rec, it, i);
       });
+      this.updateMovers(items);
       for (const [id, rec] of this.els) {
         if (!seen.has(id)) {
           if (rec.type === 'video') { rec.inner.pause(); rec.inner.removeAttribute('src'); rec.inner.load(); }
@@ -108,15 +115,23 @@
           inner.setAttribute('scrolling', 'no');
           inner.setAttribute('referrerpolicy', 'no-referrer');
           break;
+        case 'draw':
+          inner = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          inner.setAttribute('preserveAspectRatio', 'none');
+          break;
         default:
           inner = document.createElement('div');
       }
       inner.classList.add('sc-inner', `sc-${it.type}`);
       if (it.type === 'widget') inner.classList.add('sc-w-' + it.widget);
-      wrap.appendChild(inner);
+      // Effects animate this middle layer, so they never fight with the item's own rotation and flip.
+      const fxEl = document.createElement('div');
+      fxEl.className = 'sc-fx';
+      fxEl.appendChild(inner);
+      wrap.appendChild(fxEl);
       // Never re-order DOM nodes afterwards (that would restart videos and reload iframes): z-index does layering.
       this.root.appendChild(wrap);
-      return { type: it.type, kind: it.widget, wrap, inner, last: {}, w: it.type === 'widget' ? { queue: [], showing: null, timer: null, it } : null };
+      return { type: it.type, kind: it.widget, wrap, fxEl, inner, last: {}, w: it.type === 'widget' ? { queue: [], showing: null, timer: null, it } : null };
     }
 
     markBroken(id, broken) {
@@ -154,7 +169,9 @@
       s.top = it.y + 'px';
       s.width = it.w + 'px';
       s.height = it.h + 'px';
-      s.transform = it.rotation ? `rotate(${it.rotation}deg)` : '';
+      rec.it = it;
+      s.transform = this.wrapTransform(rec);
+      this.applyFx(rec, it);
       s.opacity = it.opacity;
       s.zIndex = index + 1;
       // Hidden items vanish from the stream, but stay on the editor canvas as faint ghosts so you can find them.
@@ -231,6 +248,15 @@
           st.borderRadius = it.shape === 'ellipse' ? '50%' : it.radius + 'px';
           break;
         }
+        case 'draw': {
+          const sig = it.natW + 'x' + it.natH + ':' + it.strokes.length + ':' + it.strokes.reduce((n, st) => n + st.p.length, 0) + ':' + it.strokes.map((st) => st.c + st.w + st.o).join();
+          if (L.sig !== sig) {
+            L.sig = sig;
+            inner.setAttribute('viewBox', `0 0 ${it.natW} ${it.natH}`);
+            inner.innerHTML = it.strokes.map((st) => `<path d="${strokePath(st.p)}" stroke="${st.c}" stroke-width="${st.w}" stroke-opacity="${st.o}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
+          }
+          break;
+        }
         case 'widget': {
           const st = inner.style;
           ensureFont(it.fontFamily);
@@ -261,6 +287,105 @@
       }
     }
   }
+
+  // Smooth line through the points: quadratic curves via the midpoints.
+  function strokePath(p) {
+    if (p.length < 4) return `M${p[0]} ${p[1]}l0.01 0`;
+    let d = `M${p[0]} ${p[1]}`;
+    for (let i = 2; i < p.length - 2; i += 2) d += `Q${p[i]} ${p[i + 1]} ${(p[i] + p[i + 2]) / 2} ${(p[i + 1] + p[i + 3]) / 2}`;
+    return d + `L${p[p.length - 2]} ${p[p.length - 1]}`;
+  }
+  const FX_BASE = { spin: 4, pulse: 1.2, float: 3, wiggle: 0.6, rainbow: 4, blink: 1.4 }; // seconds per cycle at speed 1
+
+  // ---------------------------------------------------------------- effects
+  Object.assign(SceneRenderer.prototype, {
+    wrapTransform(rec) {
+      const it = rec.it, m = rec.dvd;
+      return (m ? `translate(${m.dx}px, ${m.dy}px) ` : '') + (it.rotation ? `rotate(${it.rotation}deg)` : '');
+    },
+    applyFx(rec, it) {
+      const fx = this.previewFx && it.fx && it.fx !== 'none' && it.fx !== 'dvd' ? it.fx : '';
+      const L = rec.last;
+      if (L.fx !== fx || L.fxSpeed !== it.fxSpeed) {
+        if (L.fx) rec.fxEl.classList.remove('sc-fx-' + L.fx);
+        if (fx) {
+          rec.fxEl.classList.add('sc-fx-' + fx);
+          rec.fxEl.style.animationDuration = (FX_BASE[fx] / (it.fxSpeed || 1)).toFixed(3) + 's';
+        } else rec.fxEl.style.animationDuration = '';
+        L.fx = fx;
+        L.fxSpeed = it.fxSpeed;
+      }
+      if (!rec.dvd) rec.fxEl.style.filter = '';
+    },
+    // DVD mode: the item (or its whole group) bounces around the stream frame.
+    updateMovers(items) {
+      const groups = new Map();
+      if (this.previewFx) {
+        for (const it of items) {
+          if (it.fx !== 'dvd' || !it.visible) continue;
+          const key = it.groupId || it.id;
+          const g = groups.get(key) || { ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false };
+          g.ids.push(it.id);
+          g.l = Math.min(g.l, it.x); g.t = Math.min(g.t, it.y); g.r = Math.max(g.r, it.x + it.w); g.b = Math.max(g.b, it.y + it.h);
+          groups.set(key, g);
+        }
+      }
+      for (const [key, m] of this.movers) if (!groups.has(key)) { this.movers.delete(key); for (const id of m.ids) this.clearDvd(id); }
+      for (const [key, g] of groups) {
+        let m = this.movers.get(key);
+        if (!m || m.l !== g.l || m.t !== g.t || m.r !== g.r || m.b !== g.b) {
+          // New, or moved/resized in the editor: start again from where it is placed.
+          const old = m;
+          const v = 180 * g.speed;
+          m = { ...g, x: g.l, y: g.t, vx: old ? Math.sign(old.vx) * v : v, vy: old ? Math.sign(old.vy) * v : v * 0.75, hueDeg: old ? old.hueDeg : 0 };
+          if (old) for (const id of old.ids) if (!g.ids.includes(id)) this.clearDvd(id);
+          this.movers.set(key, m);
+        } else {
+          m.ids = g.ids; m.hue = g.hue;
+          const v = 180 * g.speed;
+          m.vx = Math.sign(m.vx) * v; m.vy = Math.sign(m.vy) * v * 0.75;
+        }
+      }
+      if (this.movers.size && !this.fxRaf) { this.fxLast = performance.now(); this.fxRaf = requestAnimationFrame((t) => this.fxTick(t)); }
+    },
+    clearDvd(id) {
+      const rec = this.els.get(id);
+      if (!rec || !rec.dvd) return;
+      rec.dvd = null;
+      rec.wrap.style.transform = this.wrapTransform(rec);
+      rec.fxEl.style.filter = '';
+    },
+    fxTick(now) {
+      this.fxRaf = 0;
+      if (!this.movers.size) return;
+      const dt = Math.min(0.1, (now - this.fxLast) / 1000);
+      this.fxLast = now;
+      const W = this.stageW, H = this.stageH;
+      for (const m of this.movers.values()) {
+        const bw = m.r - m.l, bh = m.b - m.t;
+        let bounced = false;
+        if (bw < W) {
+          m.x += m.vx * dt;
+          if (m.x < 0) { m.x = -m.x; m.vx = Math.abs(m.vx); bounced = true; }
+          if (m.x > W - bw) { m.x = 2 * (W - bw) - m.x; m.vx = -Math.abs(m.vx); bounced = true; }
+        }
+        if (bh < H) {
+          m.y += m.vy * dt;
+          if (m.y < 0) { m.y = -m.y; m.vy = Math.abs(m.vy); bounced = true; }
+          if (m.y > H - bh) { m.y = 2 * (H - bh) - m.y; m.vy = -Math.abs(m.vy); bounced = true; }
+        }
+        if (bounced && m.hue) m.hueDeg = (m.hueDeg + 70 + Math.random() * 140) % 360;
+        for (const id of m.ids) {
+          const rec = this.els.get(id);
+          if (!rec) continue;
+          rec.dvd = { dx: m.x - m.l, dy: m.y - m.t };
+          rec.wrap.style.transform = this.wrapTransform(rec);
+          rec.fxEl.style.filter = m.hue && m.hueDeg ? `hue-rotate(${m.hueDeg.toFixed(0)}deg) saturate(1.4)` : '';
+        }
+      }
+      this.fxRaf = requestAnimationFrame((t) => this.fxTick(t));
+    },
+  });
 
   // ---------------------------------------------------------------- widgets
   Object.assign(SceneRenderer.prototype, {

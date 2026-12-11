@@ -808,3 +808,19 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .lib-meta .used { color: var(--ok); }
 .lib-acts { position: absolute; top: 4px; right: 4px; display: none; gap: 2px; background: rgba(14,14,20,.85); border-radius: 7px; }
 .lib-card:hover .lib-acts { display: flex; }
+
+/* ---------- draw mode */
+#btn-draw.on { background: var(--accent-soft); border-color: rgba(145,70,255,.6); }
+#viewport.drawing, #viewport.drawing * { cursor: crosshair !important; }
+#drawbar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 10px;
+  padding: 6px 8px 6px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line-2); box-shadow: 0 10px 30px rgba(0,0,0,.45); white-space: nowrap; }
+#drawbar[hidden] { display: none; }
+.db-title { display: flex; align-items: center; gap: 6px; font-weight: 700; color: #d6c2ff; }
+.db-colors { display: flex; gap: 4px; }
+.db-swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--line-2); background: var(--c); cursor: pointer; padding: 0; }
+.db-swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.db-custom input { width: 26px; height: 24px; padding: 1px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg); cursor: pointer; }
+.db-range { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.db-range input { width: 80px; accent-color: var(--accent); }
+.db-range output { width: 34px; font-variant-numeric: tabular-nums; color: var(--text); }
+@media (max-width: 1100px) { .db-title, .db-range span { display: none; } .db-range input { width: 60px; } }

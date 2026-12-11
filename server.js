@@ -165,7 +165,7 @@ const httpUrl = (v) => (typeof v === 'string' && /^https?:\/\/[^\s"'<>]+$/i.test
 
 function sanitizeItem(it, uid) {
   if (!it || typeof it !== 'object') return null;
-  const type = oneOf(it.type, ['image', 'video', 'text', 'shape', 'web', 'widget'], null);
+  const type = oneOf(it.type, ['image', 'video', 'text', 'shape', 'web', 'widget', 'draw'], null);
   if (!type) return null;
   const o = {
     id: typeof it.id === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(it.id) ? it.id : newKey(8),
@@ -181,6 +181,10 @@ function sanitizeItem(it, uid) {
     flipY: bool(it.flipY, false),
   };
   if (typeof it.groupId === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(it.groupId)) o.groupId = it.groupId;
+  // Motion effects (only animate in the overlay, and in the editor while "Preview effects" is on).
+  o.fx = oneOf(it.fx, FX_KINDS, 'none');
+  o.fxSpeed = num(it.fxSpeed, 1, 0.1, 10);
+  o.fxHue = bool(it.fxHue, true); // DVD: new colour on every bounce
   if (type === 'image' || type === 'video') {
     const src = str(it.src, '', 4000);
     const local = new RegExp(`^/media/${uid}/[a-f0-9]+\\.[a-z0-9]+$`).test(src);
@@ -231,6 +235,20 @@ function sanitizeItem(it, uid) {
   } else if (type === 'web') {
     o.url = httpUrl(it.url);
     o.nonce = num(it.nonce, 0, 0, 1e15);
+  } else if (type === 'draw') {
+    // Freehand drawing: strokes as point lists in the drawing's own pixels (natW × natH), scaled with the item.
+    o.natW = num(it.natW, o.w, 1, 1e6);
+    o.natH = num(it.natH, o.h, 1, 1e6);
+    o.strokes = [];
+    let budget = 60000;
+    for (const st of Array.isArray(it.strokes) ? it.strokes.slice(0, 1000) : []) {
+      if (!st || !Array.isArray(st.p) || budget <= 0) continue;
+      const p = st.p.slice(0, Math.min(8000, budget)).map((v) => Math.round(num(v, 0, -1e6, 1e6) * 10) / 10);
+      if (p.length % 2) p.pop();
+      if (!p.length) continue;
+      budget -= p.length;
+      o.strokes.push({ c: color(st.c, '#ff4fa3'), w: num(st.w, 6, 0.5, 400), o: num(st.o, 1, 0.05, 1), p });
+    }
   } else if (type === 'widget') {
     // Built-in widgets fed live from Twitch: chat box, alerts, shoutouts, goal bar.
     const w = oneOf(it.widget, WIDGET_KINDS, 'chat');
@@ -381,6 +399,7 @@ function sanitizeScene(s, uid) {
   out.chat = { channel: str(ch.channel, '', 25).toLowerCase().replace(/[^a-z0-9_]/g, '') };
   return out;
 }
+const FX_KINDS = ['none', 'dvd', 'spin', 'pulse', 'float', 'wiggle', 'rainbow', 'blink'];
 const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal'];
 const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'];
 

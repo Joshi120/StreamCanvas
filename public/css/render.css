@@ -1,6 +1,20 @@
 /* Shared by editor and overlay: keep these identical so placement stays 1:1. */
 .sc-root { position: absolute; left: 0; top: 0; width: 0; height: 0; color-scheme: normal; }
 .sc-item { position: absolute; box-sizing: border-box; transform-origin: 50% 50%; }
+.sc-fx { position: absolute; inset: 0; transform-origin: 50% 50%; }
+.sc-draw { overflow: visible; }
+.sc-fx-spin { animation: sc-fx-spin 4s linear infinite; }
+.sc-fx-pulse { animation: sc-fx-pulse 1.2s ease-in-out infinite; }
+.sc-fx-float { animation: sc-fx-float 3s ease-in-out infinite; }
+.sc-fx-wiggle { animation: sc-fx-wiggle .6s ease-in-out infinite alternate; }
+.sc-fx-rainbow { animation: sc-fx-rainbow 4s linear infinite; }
+.sc-fx-blink { animation: sc-fx-blink 1.4s ease-in-out infinite; }
+@keyframes sc-fx-spin { to { transform: rotate(360deg); } }
+@keyframes sc-fx-pulse { 50% { transform: scale(1.12); } }
+@keyframes sc-fx-float { 50% { transform: translateY(-8%); } }
+@keyframes sc-fx-wiggle { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+@keyframes sc-fx-rainbow { to { filter: hue-rotate(360deg) saturate(1.4); } }
+@keyframes sc-fx-blink { 50% { opacity: .15; } }
 .sc-inner { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: 0; display: block; box-sizing: border-box; }
 img.sc-inner, video.sc-inner { object-fit: fill; }
 iframe.sc-inner { background: transparent; color-scheme: normal; }
