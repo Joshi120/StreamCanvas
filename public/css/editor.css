@@ -842,3 +842,5 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .act-line.link:hover { background: var(--panel-2); }
 .act-t { color: var(--muted); margin-right: 6px; }
 .act-empty { color: var(--muted); font-family: inherit; margin: 8px 2px; }
+.menu-sep { height: 1px; background: var(--line); margin: 5px 4px; }
+.menu a.req-pending { color: #ffd59a; }

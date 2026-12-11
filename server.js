@@ -1248,7 +1248,7 @@ async function clipInfo(input) {
 async function twitchCallback(req, res, url) {
   const cookies = parseCookies(req);
   const state = url.searchParams.get('state');
-  const clearState = [cookie('sc_state', '', 0), cookie('sc_flow', '', 0)];
+  const clearState = [cookie('sc_state', '', 0), cookie('sc_flow', '', 0), cookie('sc_next', '', 0)];
   const flow = cookies.sc_flow === 'events' ? 'events' : 'login';
   if (url.searchParams.get('error')) {
     return redirect(res, '/login?error=' + encodeURIComponent(url.searchParams.get('error_description') || 'Login cancelled'), { 'Set-Cookie': clearState });
@@ -1297,7 +1297,7 @@ async function twitchCallback(req, res, url) {
     const user = upsertUser(`tw_${tw.id}`, {
       provider: 'twitch', login: tw.login, displayName: tw.display_name, avatar: tw.profile_image_url, lastLogin: Date.now(),
     });
-    redirect(res, '/editor', { 'Set-Cookie': startSession(res, user, clearState) });
+    redirect(res, cookies.sc_next === 'apply' ? '/apply' : '/editor', { 'Set-Cookie': startSession(res, user, clearState) });
   } catch (e) {
     console.error('Twitch login failed:', e.message);
     redirect(res, '/login?error=' + encodeURIComponent('Twitch login failed: ' + e.message), { 'Set-Cookie': clearState });
@@ -1357,7 +1357,9 @@ async function handle(req, res) {
       scope: '',
       state,
     });
-    return redirect(res, `https://id.twitch.tv/oauth2/authorize?${q}`, { 'Set-Cookie': cookie('sc_state', state, 600) });
+    // ?next=apply: "Request a canvas" on the login page goes straight to the request form after logging in.
+    const next = url.searchParams.get('next') === 'apply' ? 'apply' : '';
+    return redirect(res, `https://id.twitch.tv/oauth2/authorize?${q}`, { 'Set-Cookie': [cookie('sc_state', state, 600), cookie('sc_next', next, next ? 600 : 0)] });
   }
   if (p === '/auth/twitch/events' && method === 'GET') {
     // A canvas owner allows us to receive their channel point redemptions and follows (one-time consent).

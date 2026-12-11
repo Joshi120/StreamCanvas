@@ -130,19 +130,23 @@
     const a = S.account;
     const ownsOne = a.canvases.some((c) => c.role === 'owner');
     $('#usermenu-head').innerHTML = `<b>${esc(S.me.displayName)}</b><small>${S.me.provider === 'twitch' ? 'Twitch · ' + esc(S.me.login) : 'Local account'}</small>`;
+    // No canvas of your own (e.g. a moderator): link to the request form, or show how the request is doing.
+    const requestLink = ownsOne ? '' : a.status === 'pending'
+      ? `<a href="/apply" class="req-pending">${icon('reload', 15)}Your canvas request is waiting<kbd>pending</kbd></a>`
+      : `<a href="/apply">${icon('plus', 15)}${a.status === 'denied' ? 'Request your own canvas again' : 'Request your own canvas'}</a>`;
     $('#usermenu-extra').innerHTML =
-      (a.isAdmin ? `<a href="/admin">${icon('check', 15)}Canvas requests${a.pendingRequests ? `<span class="badge">${a.pendingRequests}</span>` : ''}</a>` : '') +
-      (!ownsOne ? `<a href="/apply">${icon('plus', 15)}Request your own canvas</a>` : '');
+      (a.isAdmin ? `<a href="/admin">${icon('check', 15)}Canvas requests${a.pendingRequests ? `<span class="badge">${a.pendingRequests}</span>` : ''}</a>` : '') + requestLink;
     if (a.isAdmin && a.pendingRequests) $('#btn-user').classList.add('has-badge');
 
     // Canvas switcher: shows whose canvas this is, and lets you jump to the others you can edit.
     const c = S.canvas;
     $('#canvas-switch').innerHTML = `${c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : ''}<span>${c.role === 'owner' ? 'My canvas' : esc(c.displayName) + "'s canvas"}</span>
-      ${c.role === 'mod' ? '<em>moderator</em>' : ''}${a.canvases.length > 1 ? icon('chevronDown', 14) : ''}`;
+      ${c.role === 'mod' ? '<em>moderator</em>' : ''}${a.canvases.length > 1 || !ownsOne ? icon('chevronDown', 14) : ''}`;
     $('#canvas-menu').innerHTML = `<div class="menu-head"><b>Canvases you can edit</b><small>Switch to work on another streamer's canvas</small></div>` +
       a.canvases.map((x) => `<a href="/editor?c=${encodeURIComponent(x.id)}" class="${x.id === c.id ? 'current' : ''}">
         ${x.avatar ? `<img src="${esc(x.avatar)}" alt="">` : icon('monitor', 15)}${x.role === 'owner' ? 'My canvas' : esc(x.displayName)}
-        <kbd>${x.role === 'owner' ? 'owner' : 'moderator'}</kbd></a>`).join('');
+        <kbd>${x.role === 'owner' ? 'owner' : 'moderator'}</kbd></a>`).join('') +
+      (requestLink ? `<div class="menu-sep"></div>${requestLink}` : '');
     // Moderators can edit everything, but the OBS link and moderator list belong to the owner.
     document.title = `StreamCanvas — ${c.role === 'owner' ? 'My canvas' : c.displayName + "'s canvas"}`;
     // Which code the server runs (on Render: the deployed commit). Compare with the latest commit on GitHub.
@@ -2674,7 +2678,7 @@
   $('#canvas-switch').addEventListener('click', (e) => {
     const m = $('#canvas-menu');
     if (!m.hidden) { m.hidden = true; return; }
-    if (S.account.canvases.length < 2) return;
+    if (S.account.canvases.length < 2 && S.account.canvases.some((c) => c.role === 'owner')) return;
     const r = e.currentTarget.getBoundingClientRect();
     showMenuAt(m, r.left, r.bottom + 6);
   });
