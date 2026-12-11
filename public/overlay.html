@@ -162,6 +162,8 @@
       applySound(msg.id, msg);
     } else if (msg.type === 'sounds') {
       for (const [id, st] of Object.entries(msg.states || {})) applySound(id, st);
+    } else if (msg.type === 'widget') {
+      renderer.feed(msg); // chat lines, alerts, shoutouts for the widgets
     } else if (msg.type === 'emotes' && Array.isArray(msg.list)) {
       burst(msg.list.filter((u) => typeof u === 'string' && /^https:\/\//.test(u)));
     }

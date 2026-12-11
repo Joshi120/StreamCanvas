@@ -1608,6 +1608,73 @@
     addItem(newItem({ type: 'web', name, url: clean, nonce: 0, x: p.x, y: p.y, w: p.w, h: p.h, visible: placedVisible(p) }), p.zone);
   }
 
+  // Built-in widgets (fed live from Twitch by the server). Defaults match the server's.
+  const WIDGET_DEFAULTS = {
+    chat: { name: 'Chat', w: 460, h: 620, fontSize: 26, bgAlpha: 0.45, maxLines: 12, fadeAfter: 0, hideCommands: true, showEmotes: true,
+      hideUsers: 'nightbot, streamelements, streamlabs, moobot, fossabot, wizebot' },
+    alerts: { name: 'Alerts', w: 960, h: 240, fontSize: 44, bgAlpha: 0.85, duration: 6,
+      aFollow: true, aSub: true, aGift: true, aRaid: true, aCheer: true, aRedeem: false,
+      tFollow: '{name} just followed!', tSub: '{name} just subscribed!', tGift: '{name} gifted {amount} subs!',
+      tRaid: '{name} is raiding with {amount} viewers!', tCheer: '{name} cheered {amount} bits!', tRedeem: '{name} redeemed {reward}' },
+    shoutout: { name: 'Shoutouts', w: 900, h: 220, fontSize: 40, bgAlpha: 0.85, command: '!so', duration: 12,
+      soTitle: 'Go follow {name}!', soText: 'Last seen playing {game}' },
+    goal: { name: 'Goal', w: 820, h: 120, fontSize: 34, bgAlpha: 0.85, goalKind: 'follows', goalLabel: 'Follower goal', current: 0, target: 50 },
+  };
+  function addWidget(kind) {
+    const d = WIDGET_DEFAULTS[kind];
+    if (!d) return null;
+    const p = placeNew(d.w, d.h);
+    const it = newItem({
+      type: 'widget', widget: kind, fontFamily: 'Segoe UI', color: '#ffffff', accent: '#9146ff', bgColor: '#0e0e14', radius: 16,
+      ...d, x: p.x, y: p.y, w: p.w, h: p.h, visible: placedVisible(p),
+    });
+    addItem(it, p.zone);
+    return it;
+  }
+  function showItem(id) {
+    const it = byId(id);
+    if (!it) return;
+    setSel([id]);
+    fitRect(it.x, it.y, it.x + it.w, it.y + it.h, 160);
+  }
+  function widgetProps(it) {
+    const tpl = (key, label, ph) => `<label class="row"><span>${label}</span><input type="text" data-key="${key}" data-kind="text" maxlength="200" placeholder="${ph || ''}" spellcheck="false"></label>`;
+    let h = `<div class="subhead">${{ chat: 'Chat box', alerts: 'Alerts', shoutout: 'Shoutouts', goal: 'Goal bar' }[it.widget]}</div>`;
+    if (it.widget === 'chat') {
+      h += rangeField('maxLines', 'Lines', 1, 60, 1, 'int', '')
+        + rangeField('fadeAfter', 'Fade after', 0, 120, 1, 'int', 's')
+        + checkField('hideCommands', 'Hide !commands')
+        + checkField('showEmotes', 'Show emotes as images')
+        + `<label class="row"><span>Hide</span><input type="text" data-key="hideUsers" data-kind="text" maxlength="500" placeholder="bots, comma separated" spellcheck="false"></label>`
+        + `<p class="tip">Fade after 0 = lines stay. Deleted messages and timed-out viewers disappear automatically.</p>`;
+    } else if (it.widget === 'alerts') {
+      h += rangeField('duration', 'Show for', 1, 30, 0.5, 'num', 's');
+      for (const [k, l] of [['Follow', 'Follows'], ['Sub', 'Subs'], ['Gift', 'Gift subs'], ['Raid', 'Raids'], ['Cheer', 'Cheers'], ['Redeem', 'Channel points']]) {
+        h += `<div class="wrow">${checkField('a' + k, l)}${tpl('t' + k, 'Text')}</div>`;
+      }
+      h += `<p class="tip">{name}, {amount} (bits, gifts, raid viewers, sub months) and {reward} are filled in. Follows and channel points need Connect in Studio → Triggers. Add sounds with a trigger.</p>`;
+    } else if (it.widget === 'shoutout') {
+      h += `<label class="row"><span>Command</span><input type="text" data-key="command" data-kind="text" maxlength="30" spellcheck="false"></label>`
+        + rangeField('duration', 'Show for', 2, 60, 1, 'int', 's')
+        + tpl('soTitle', 'Title', '{name}') + tpl('soText', 'Line', '{game}')
+        + `<p class="tip">A mod or you types “${esc(it.command)} name” in chat. {name}, {game} (last game streamed), {title} and {login} are filled in.</p>`;
+    } else if (it.widget === 'goal') {
+      h += `<label class="row"><span>Counts</span>${seg('goalKind', [['follows', 'Follows'], ['subs', 'Subs'], ['bits', 'Bits'], ['manual', 'Manual']])}</label>`
+        + `<label class="row"><span>Label</span><input type="text" data-key="goalLabel" data-kind="text" maxlength="80"></label>`
+        + `<div class="grid2">${numField('current', 'Now')}${numField('target', 'Goal')}</div>`
+        + `<div class="btnrow">${btn('goalMinus', 'minus', 'One less')}${btn('goalPlus', 'plus', 'One more')}${btn('goalReset', 'reload', 'Back to 0', 'Reset')}</div>`
+        + `<p class="tip">Follows, subs (gift subs count too) and bits add up automatically while chat is read.</p>`;
+    }
+    h += `<div class="subhead">Look</div>
+      <label class="row"><span>Font</span><input type="text" data-key="fontFamily" data-kind="text" list="font-list" spellcheck="false"></label>
+      ${rangeField('fontSize', 'Size', 10, 120, 1, 'int', 'px')}
+      ${colorField('color', 'Text')}${colorField('accent', 'Accent')}
+      <label class="row"><span>Background</span><input type="color" data-key="bgColor" data-kind="text"><input type="range" data-key="bgAlpha" data-kind="pct" min="0" max="100" step="1"><output data-out="bgAlpha" data-unit="%"></output></label>
+      ${rangeField('radius', 'Corners', 0, 100, 1, 'int', 'px')}`;
+    if (it.widget !== 'goal') h += `<div class="btnrow">${btn('wtest', 'play', 'Show sample content here and on stream', 'Test')}</div>`;
+    return h;
+  }
+
   // drag & drop / paste
   let dragDepth = 0;
   const hasDropData = (e) => [...(e.dataTransfer?.types || [])].some((t) => t === 'Files' || t === 'text/uri-list');
@@ -1797,6 +1864,7 @@
         <div class="btnrow">${btn('reload', 'reload', 'Reload the page in the editor and in OBS', 'Reload')}</div>
         <p class="tip">Alert boxes, chat, goals… The page is shown here as a preview and runs live in the OBS overlay.</p>`;
     }
+    if (!multi && it.type === 'widget') h += widgetProps(it);
     const vids = sel.filter((i) => i.type === 'video');
     if (multi && vids.length) {
       const allStopped = vids.every((v) => v.playing === false);
@@ -1949,6 +2017,16 @@
         mutate(() => vids.forEach((v) => { v.muted = mute; if (!mute && !v.volume) v.volume = 1; }));
       },
       reload: () => mutate(() => selItems().forEach((it) => { if (it.type === 'web') it.nonce = Date.now(); })),
+      wtest: () => {
+        const it = selItems()[0];
+        if (!it || it.type !== 'widget') return;
+        fetch(apiBase() + '/widgets/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: it.id }) })
+          .then((r) => r.json()).then((j) => { if (j.error) toast(j.error, 'error'); else if (!j.overlays) toast('Shown here. No OBS overlay is open right now.', 'info', 2500); })
+          .catch(() => toast('Could not reach the server', 'error'));
+      },
+      goalPlus: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current += 1; })),
+      goalMinus: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current = Math.max(0, it.current - 1); })),
+      goalReset: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current = 0; })),
       addText, addShape, addWeb, addZone: () => addZone(S.ctxPoint), importFile: () => $('#file-input').click(),
       fitStage, fitAll, togglePreview: () => setPreview({ visible: !S.scene.preview.visible }),
       selectAll: () => setSel(S.scene.items.filter((i) => i.visible && !i.locked).map((i) => i.id)),
@@ -2350,7 +2428,7 @@
 
   // ------------------------------------------------------------------ shared with studio.js
   window.SC = {
-    S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase,
+    S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
     get renderer() { return renderer; },
     onRender: null,     // studio.js: redraw the sound list
     onEvent: null,      // studio.js: live sound messages

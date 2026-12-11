@@ -31,11 +31,11 @@
   const tabs = [...document.querySelectorAll('.studio-tabs .tab')];
   let current = localStorage.getItem('sc-studio-tab') || 'sounds';
   function showTab(name) {
-    if (!['sounds', 'triggers', 'emotes'].includes(name)) name = 'sounds';
+    if (!['sounds', 'widgets', 'triggers', 'live', 'emotes'].includes(name)) name = 'sounds';
     current = name;
     localStorage.setItem('sc-studio-tab', name);
     for (const t of tabs) { t.classList.toggle('on', t.dataset.tab === name); t.setAttribute('aria-selected', String(t.dataset.tab === name)); }
-    for (const p of ['sounds', 'triggers', 'emotes']) $('#panel-' + p).hidden = p !== name;
+    for (const p of ['sounds', 'widgets', 'triggers', 'live', 'emotes']) $('#panel-' + p).hidden = p !== name;
     renderPanels(true);
   }
   for (const t of tabs) t.addEventListener('click', () => showTab(t.dataset.tab));
@@ -325,7 +325,7 @@
   for (const ev of ['input', 'change']) tPanel.addEventListener(ev, onFieldChange);
   tPanel.addEventListener('toggle', (e) => { if (e.target.classList.contains('tw-sim')) localStorage.setItem('sc-sim-open', e.target.open ? '1' : '0'); }, true);
   // Typing in the Studio never triggers canvas shortcuts.
-  for (const p of ['#panel-triggers', '#panel-emotes']) $(p).addEventListener('keydown', (e) => { if (e.target.matches('input, select, textarea')) e.stopPropagation(); });
+  for (const p of ['#panel-triggers', '#panel-emotes', '#panel-widgets', '#panel-live']) $(p).addEventListener('keydown', (e) => { if (e.target.matches('input, select, textarea')) e.stopPropagation(); });
 
   // ------------------------------------------------------------ emotes tab
   const STYLES = { rise: 'Float up', rain: 'Rain down', bounce: 'Bounce around', pop: 'Pop in place' };
@@ -463,21 +463,151 @@
     // Don't redraw under someone typing; and only when something this tab shows changed.
     const typing = document.activeElement && panel.contains(document.activeElement) && document.activeElement.matches('input[type=text], input[type=number], input[type=search], input[type=range]');
     const sc = scene();
-    const sig = current + JSON.stringify([sc.triggers, sc.emoteFx, sc.chat, status, (sc.sounds || []).map((s) => s.id + s.name),
-      current === 'triggers' ? [sc.items.map((i) => i.id + i.name), (sc.groups || []).map((g) => g.id + g.name)] : 0]);
+    const sig = current + JSON.stringify(current === 'widgets' ? [sc.items.filter((i) => i.type === 'widget').map((i) => [i.id, i.name, i.widget, i.visible, i.current, i.target]), SC.S.sel, status.channel, status.chat]
+      : current === 'live' ? [status.channel, status.chat, live.overlays]
+      : [sc.triggers, sc.emoteFx, sc.chat, status, (sc.sounds || []).map((s) => s.id + s.name),
+        current === 'triggers' ? [sc.items.map((i) => i.id + i.name), (sc.groups || []).map((g) => g.id + g.name)] : 0]);
     if ((!force && sig === lastSig) || (typing && !force)) return;
     if (typing && force && current === 'emotes') return;
     lastSig = sig;
     const scroll = panel.querySelector('.tw-scroll')?.scrollTop || 0;
-    if (current === 'triggers') renderTriggers(); else renderEmotes();
+    if (current === 'triggers') renderTriggers();
+    else if (current === 'widgets') renderWidgets();
+    else if (current === 'live') { renderLive(); return; }
+    else renderEmotes();
     const sc2 = panel.querySelector('.tw-scroll');
     if (sc2) sc2.scrollTop = scroll;
   }
+  // ------------------------------------------------------------ widgets tab
+  const WIDGETS = {
+    chat: { icon: 'chat', title: 'Chat box', text: 'Your Twitch chat on stream, with emotes. Bots and !commands can be hidden.' },
+    alerts: { icon: 'star', title: 'Alerts', text: 'Follows, subs, gift subs, raids, cheers and channel points pop up on stream.' },
+    shoutout: { icon: 'users', title: 'Shoutouts', text: 'A mod types “!so name”: their avatar, name and last game appear.' },
+    goal: { icon: 'flag', title: 'Goal bar', text: 'Follower, sub or bits goal that fills up by itself, or count by hand.' },
+  };
+  function renderWidgets() {
+    const list = scene().items.filter((i) => i.type === 'widget');
+    const sel = new Set(SC.S.sel || []);
+    $('#panel-widgets').innerHTML = `
+      <div class="studio-head">${chatLine()}<p class="tw-note" style="margin:0">Widgets are fed live from your chat and Twitch events. Like everything else they land in New media: drag them into the stream frame.</p></div>
+      <div class="tw-scroll">
+        <div class="wg-add">${Object.entries(WIDGETS).map(([k, w]) => `<button class="wg-card" data-add="${k}">
+          <span class="wg-ic">${I(w.icon, 18)}</span><span class="wg-tx"><b>${w.title}</b><small>${w.text}</small></span><span class="wg-plus">${I('plus', 16)}</span></button>`).join('')}</div>
+        <div class="trig-actions-head">On your canvas</div>
+        ${list.length ? `<ul class="wg-list">${list.map((it) => `<li class="${sel.has(it.id) ? 'sel' : ''}" data-id="${it.id}">
+          <span class="kind">${I(WIDGETS[it.widget].icon, 14)}</span>
+          <button class="wg-name" data-act="show" title="Select and show on the canvas"><b>${esc(it.name)}</b><small>${WIDGETS[it.widget].title}${it.widget === 'goal' ? ` · ${it.current} / ${it.target}` : ''}${it.visible ? '' : ' · hidden'}</small></button>
+          ${it.widget !== 'goal' ? `<button class="ibtn" data-act="wtest" title="Show sample content">${I('play', 14)}</button>` : ''}
+        </li>`).join('')}</ul>` : '<p class="tw-note">No widgets yet. Add one above.</p>'}
+      </div>`;
+  }
+  $('#panel-widgets').addEventListener('click', (e) => {
+    const add = e.target.closest('[data-add]');
+    if (add) { SC.addWidget(add.dataset.add); return; }
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const id = b.closest('li').dataset.id;
+    if (b.dataset.act === 'show') SC.showItem(id);
+    if (b.dataset.act === 'wtest') api('/widgets/test', { method: 'POST', body: { id } }).catch((err) => SC.toast(err.message, 'error'));
+  });
+
+  // ------------------------------------------------------------ live tab
+  let statusSeen = false;
+  const live = { enabled: false, info: null, stats: null, chat: [], overlays: 0, loaded: false };
+  function loadLive() {
+    return api('/live').then((j) => {
+      Object.assign(live, j, { loaded: true });
+      SC.renderer.feed({ widget: 'chat-history', lines: j.chat || [] });
+      if (current === 'live') renderLive();
+    }).catch(() => {});
+  }
+  const fmtDur = (ms) => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  };
+  function lineHtml(l) {
+    const body = l.parts.map((p) => (p.e ? `<img class="lc-emote" src="${esc(p.e)}" alt="${esc(p.c)}" title="${esc(p.c)}">` : esc(p.t))).join('');
+    const badge = l.badges && l.badges.includes('broadcaster') ? '<span class="lc-b bc" title="Streamer">●</span>' : l.badges && l.badges.includes('moderator') ? '<span class="lc-b md" title="Moderator">●</span>' : l.badges && l.badges.includes('vip') ? '<span class="lc-b vp" title="VIP">●</span>' : '';
+    return `<div class="lc-line" data-id="${esc(l.id)}">${badge}<b style="color:${esc(l.color || '#a970ff')}">${esc(l.name)}</b>${l.action ? ' ' : ': '}<span${l.action ? ' class="lc-act"' : ''}>${body}</span></div>`;
+  }
+  function renderStats() {
+    const el = $('#live-stats');
+    if (!el) return;
+    const st = live.stats || {};
+    const cell = (n, l) => `<div class="ls-cell"><b>${Number(n || 0).toLocaleString()}</b><small>${l}</small></div>`;
+    el.innerHTML = cell(st.follows, 'Follows') + cell(st.subs, 'Subs') + cell(st.gifts, 'Gift subs') + cell(st.bits, 'Bits')
+      + cell(st.raids, 'Raids') + cell(st.redeems, 'Redeems') + cell(st.messages, 'Messages') + cell(st.chatters, 'Chatters');
+    const since = $('#live-since');
+    if (since) since.textContent = st.since ? 'since ' + new Date(st.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  }
+  function renderLive() {
+    const el = $('#panel-live');
+    const i = live.info;
+    let head;
+    if (!status.channel) head = `<p class="tw-note">Set a Twitch channel (Studio → Triggers or Emotes) to see your stream here.</p>`;
+    else if (!live.enabled) head = `<div class="lv-card"><div class="lv-state"><span class="dot"></span><b>#${esc(status.channel)}</b></div><p class="tw-note">Live status, viewers and title need the Twitch app keys (set on Render). Chat and the counters below work without them.</p></div>`;
+    else if (!i) head = `<div class="lv-card"><div class="lv-state"><span class="dot"></span><b>#${esc(status.channel)}</b><span class="muted">checking…</span></div></div>`;
+    else head = `<div class="lv-card ${i.live ? 'on' : ''}">
+        <div class="lv-state"><span class="dot"></span><b>${i.live ? 'LIVE' : 'Offline'}</b><span class="muted">#${esc(i.channel || status.channel)}</span>
+          ${i.live ? `<span class="lv-num" title="Viewers">${I('users', 13)}${Number(i.viewers).toLocaleString()}</span><span class="lv-num" title="Uptime" id="lv-uptime">${fmtDur(Date.now() - Date.parse(i.startedAt))}</span>` : ''}</div>
+        ${i.live && i.thumbnail ? `<img class="lv-thumb" src="${esc(i.thumbnail)}" alt="">` : ''}
+        <div class="lv-title">${esc(i.title || '(no title)')}</div>${i.game ? `<div class="lv-game">${esc(i.game)}</div>` : ''}
+      </div>`;
+    el.innerHTML = `
+      <div class="studio-head">${chatLine()}${head}
+        <div class="lv-overlay ${live.overlays ? 'ok' : ''}">${I('obs', 13)}<span>${live.overlays ? `OBS overlay connected${live.overlays > 1 ? ` (${live.overlays})` : ''}` : 'OBS overlay not open'}</span></div>
+      </div>
+      <div class="tw-scroll lv-body">
+        <div class="trig-actions-head">This stream <span id="live-since" class="muted"></span><button class="btn small lv-reset" data-act="reset" title="Start counting from zero">Reset</button></div>
+        <div id="live-stats" class="ls-grid"></div>
+        <div class="trig-actions-head">Chat</div>
+        <div id="live-chat" class="lv-chat">${live.chat.length ? live.chat.map(lineHtml).join('') : '<p class="tw-note">Chat messages show up here while chat is read.</p>'}</div>
+      </div>`;
+    renderStats();
+    const c = $('#live-chat');
+    c.scrollTop = c.scrollHeight;
+  }
+  function appendChatLine(l) {
+    const c = current === 'live' && $('#live-chat');
+    if (!c) return;
+    const atBottom = c.scrollHeight - c.scrollTop - c.clientHeight < 40;
+    const note = c.querySelector('.tw-note');
+    if (note) note.remove();
+    c.insertAdjacentHTML('beforeend', lineHtml(l));
+    while (c.children.length > 150) c.firstElementChild.remove();
+    if (atBottom) c.scrollTop = c.scrollHeight;
+  }
+  $('#panel-live').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act=reset]');
+    if (b) api('/live/reset', { method: 'POST' }).catch((err) => SC.toast(err.message, 'error'));
+  });
+  setInterval(() => {
+    const u = current === 'live' && live.info && live.info.live && $('#lv-uptime');
+    if (u) u.lastChild.textContent = fmtDur(Date.now() - Date.parse(live.info.startedAt));
+  }, 1000);
+
   const prevRender = SC.onRender;
   SC.onRender = () => { if (prevRender) prevRender(); renderPanels(false); };
   const prevEvent = SC.onEvent;
   SC.onEvent = (msg) => {
-    if (msg.type === 'twitch-status') { const { type, ...rest } = msg; status = rest; renderPanels(false); return; }
+    if (msg.type === 'twitch-status') {
+      const { type, ...rest } = msg;
+      const first = !statusSeen;
+      statusSeen = true;
+      status = rest;
+      renderPanels(false);
+      if (first) loadLive();
+      return;
+    }
+    if (msg.type === 'widget') {
+      SC.renderer.feed(msg); // chat box / alerts / shoutouts preview on the canvas
+      if (msg.widget === 'chat' && !msg.line.test) { live.chat.push(msg.line); if (live.chat.length > 150) live.chat.shift(); appendChatLine(msg.line); }
+      if (msg.widget === 'clear') { live.chat = live.chat.filter((l) => !(msg.all || (msg.msgId && l.id === msg.msgId) || (msg.login && l.login === msg.login))); if (current === 'live') renderLive(); }
+      return;
+    }
+    if (msg.type === 'live') { live.info = msg.info; if (msg.stats) live.stats = msg.stats; if (current === 'live') renderLive(); return; }
+    if (msg.type === 'live-stats') { live.stats = msg.stats; if (current === 'live') renderStats(); return; }
+    if (msg.type === 'overlays') { live.overlays = msg.count; renderPanels(false); }
     if (msg.type === 'twitch-event') {
       status.recent = [msg.event, ...(status.recent || [])].slice(0, 30);
       renderPanels(false);

@@ -103,6 +103,23 @@ A soundboard for your stream. Drop sound files (MP3, WAV, OGG, M4A, AAC, FLAC, O
 
 **Browser** is your own listening volume: it sets how loud sounds and canvas videos are in your editor tab and never changes the stream. The headphones button next to it switches listening on or off; turning the slider up switches it on. It's remembered per browser, so each moderator sets their own.
 
+### Widgets
+
+The **Widgets** tab adds built-in widgets to your canvas. Like other new items they land in New media; drag them into the stream frame. Select one to change its look (font, size, colours, background, corners) and its settings in the properties panel; **Test** shows sample content in the editor and on stream.
+
+| Widget | What it does |
+|---|---|
+| Chat box | Your Twitch chat on stream, with Twitch, 7TV, BetterTTV and FrankerFaceZ emotes as images. Set the number of lines and an optional fade-out; hides !commands and bots (list them under **Hide**). Deleted messages and timed-out or banned viewers disappear |
+| Alerts | Follows, subs, gift subs, raids, cheers and channel points (each can be switched off), one after another. Write your own text with {name}, {amount} and {reward} |
+| Shoutouts | A mod or you types `!so name` (the command can be changed): the channel's avatar, name and last game appear for a few seconds |
+| Goal bar | A follower, sub (gift subs count) or bits goal that fills up by itself, or a manual one with +, − and Reset |
+
+Follows and channel points for alerts need **Connect** in the Triggers tab. Avatars and games in shoutouts need the Twitch app keys (set on Render).
+
+### Live
+
+The **Live** tab shows whether you are live, viewers, uptime, title, game and a thumbnail (needs the Twitch app keys), whether the OBS overlay is connected, counters for this stream (follows, subs, gift subs, bits, raids, channel points, messages, chatters; they start over when a new stream starts, or with **Reset**), and your chat.
+
 ### Triggers
 
 The **Triggers** tab reacts to your Twitch channel: a trigger plays a Studio sound and/or shows an item or group on stream for a few seconds (videos restart from the beginning), then hides it again. Keep alert media hidden (eye button) and let a trigger show it.
@@ -117,7 +134,7 @@ The **Triggers** tab reacts to your Twitch channel: a trigger plays a Studio sou
 
 Each trigger has a cooldown, and chat or reward triggers also have a per-viewer cooldown. **▶** runs a trigger's actions right away; **Simulate an event** sends a fake event through all triggers to test them. **Recent events** lists redemptions, cheers, subs, raids, follows and the chat messages that fired something.
 
-Triggers run on the server, so they work while the editor is closed, as long as the OBS overlay is open. Chat, cheers, subs, gift subs and raids come from reading your chat, which needs no permission. **Channel points and follows** need a one-time OK: the canvas owner clicks **Connect** in the Triggers tab (hosted version with Twitch login only, because Twitch delivers these events to a public https address). StreamCanvas doesn't store the token; **Disconnect** stops it again. A local account picks the channel to read under **Channel**.
+Triggers run on the server, so they work while the editor is closed, as long as the OBS overlay is open. Chat is read while the editor or the OBS overlay is open. Chat, cheers, subs, gift subs and raids come from reading your chat, which needs no permission. **Channel points and follows** need a one-time OK: the canvas owner clicks **Connect** in the Triggers tab (hosted version with Twitch login only, because Twitch delivers these events to a public https address). StreamCanvas doesn't store the token; **Disconnect** stops it again. A local account picks the channel to read under **Channel**.
 
 ### Emotes on stream
 

@@ -671,3 +671,50 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .ep-cell img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .ep-foot { padding: 8px 14px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
 @media (max-width: 1100px) { .brand-name, #topbar .user > span, #topbar .btn:not(.icon) > span:not(.zoom-label) { display: none; } #topbar { gap: 6px; } }
+.wrow { border-left: 2px solid var(--line-2); padding-left: 8px; margin: 8px 0; }
+.wrow .row { margin: 3px 0; }
+.wrow .row > span:first-child { width: 40px; }
+
+/* ---------- studio: five tabs, widgets, live */
+.studio-tabs { padding: 6px 6px 0; gap: 1px; }
+.studio-tabs .tab { flex: 1; flex-direction: column; justify-content: center; gap: 2px; height: 46px; padding: 0 2px; font-size: 11.5px; min-width: 0; }
+.wg-add { display: grid; gap: 6px; }
+.wg-card { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.wg-card:hover { border-color: var(--accent); background: var(--accent-soft); }
+.wg-ic { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: #d6c2ff; flex: none; }
+.wg-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.wg-tx small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.wg-plus { color: var(--muted); }
+.wg-list { list-style: none; margin: 0; padding: 0; }
+.wg-list li { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 8px; }
+.wg-list li.sel { background: var(--accent-soft); }
+.wg-list .kind { color: var(--accent); }
+.wg-name { flex: 1; min-width: 0; display: flex; flex-direction: column; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; padding: 2px 0; }
+.wg-name small { color: var(--muted); font-size: 11.5px; }
+.wg-list .ibtn { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.wg-list .ibtn:hover { background: var(--line); color: var(--text); }
+.lv-card { padding: 9px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line-2); margin: 4px 0 8px; }
+.lv-card.on { border-color: rgba(255,92,108,.55); }
+.lv-state { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lv-state .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line-2); }
+.lv-card.on .lv-state .dot { background: var(--err); box-shadow: 0 0 8px var(--err); }
+.lv-card.on .lv-state b { color: #ff8b97; }
+.lv-num { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text); }
+.lv-num + .lv-num { margin-left: 8px; }
+.lv-thumb { display: block; width: 100%; border-radius: 6px; margin-top: 8px; aspect-ratio: 16 / 9; object-fit: cover; background: var(--panel-2); }
+.lv-title { margin-top: 6px; font-weight: 600; overflow-wrap: anywhere; }
+.lv-game { color: var(--muted); font-size: 12px; }
+.lv-overlay { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--warn); }
+.lv-overlay.ok { color: var(--ok); }
+.lv-body { display: flex; flex-direction: column; }
+.lv-reset { float: right; height: 20px; font-size: 11px; padding: 0 6px; text-transform: none; letter-spacing: 0; margin-top: -3px; }
+.ls-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.ls-cell { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 4px; text-align: center; display: flex; flex-direction: column; }
+.ls-cell b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.ls-cell small { color: var(--muted); font-size: 10.5px; }
+.lv-chat { flex: 1; min-height: 160px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12.5px; user-select: text; }
+.lc-line { padding: 2px 0; overflow-wrap: anywhere; line-height: 1.45; }
+.lc-emote { height: 22px; vertical-align: middle; margin: -3px 1px; }
+.lc-act { font-style: italic; }
+.lc-b { font-size: 9px; margin-right: 4px; vertical-align: 2px; }
+.lc-b.bc { color: var(--err); } .lc-b.md { color: var(--ok); } .lc-b.vp { color: #ff4fa3; }

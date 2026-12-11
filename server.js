@@ -165,7 +165,7 @@ const httpUrl = (v) => (typeof v === 'string' && /^https?:\/\/[^\s"'<>]+$/i.test
 
 function sanitizeItem(it, uid) {
   if (!it || typeof it !== 'object') return null;
-  const type = oneOf(it.type, ['image', 'video', 'text', 'shape', 'web'], null);
+  const type = oneOf(it.type, ['image', 'video', 'text', 'shape', 'web', 'widget'], null);
   if (!type) return null;
   const o = {
     id: typeof it.id === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(it.id) ? it.id : newKey(8),
@@ -231,6 +231,45 @@ function sanitizeItem(it, uid) {
   } else if (type === 'web') {
     o.url = httpUrl(it.url);
     o.nonce = num(it.nonce, 0, 0, 1e15);
+  } else if (type === 'widget') {
+    // Built-in widgets fed live from Twitch: chat box, alerts, shoutouts, goal bar.
+    const w = oneOf(it.widget, WIDGET_KINDS, 'chat');
+    Object.assign(o, {
+      widget: w,
+      fontFamily: str(it.fontFamily, 'Segoe UI', 100).replace(/["'<>;{}\\]/g, ''),
+      fontSize: num(it.fontSize, w === 'chat' ? 26 : 40, 6, 400),
+      color: color(it.color, '#ffffff'), accent: color(it.accent, '#9146ff'),
+      bgColor: color(it.bgColor, '#0e0e14'), bgAlpha: num(it.bgAlpha, w === 'chat' ? 0.45 : 0.85, 0, 1),
+      radius: num(it.radius, 16, 0, 1e4),
+    });
+    if (w === 'chat') {
+      Object.assign(o, {
+        maxLines: Math.round(num(it.maxLines, 12, 1, 60)), fadeAfter: num(it.fadeAfter, 0, 0, 3600),
+        hideCommands: bool(it.hideCommands, true), showEmotes: bool(it.showEmotes, true),
+        hideUsers: str(it.hideUsers, 'nightbot, streamelements, streamlabs, moobot, fossabot, wizebot', 500),
+      });
+    } else if (w === 'alerts') {
+      const t = (k, d) => str(it[k], d, 200);
+      Object.assign(o, {
+        duration: num(it.duration, 6, 1, 120),
+        aFollow: bool(it.aFollow, true), aSub: bool(it.aSub, true), aGift: bool(it.aGift, true),
+        aRaid: bool(it.aRaid, true), aCheer: bool(it.aCheer, true), aRedeem: bool(it.aRedeem, false),
+        tFollow: t('tFollow', '{name} just followed!'), tSub: t('tSub', '{name} just subscribed!'),
+        tGift: t('tGift', '{name} gifted {amount} subs!'), tRaid: t('tRaid', '{name} is raiding with {amount} viewers!'),
+        tCheer: t('tCheer', '{name} cheered {amount} bits!'), tRedeem: t('tRedeem', '{name} redeemed {reward}'),
+      });
+    } else if (w === 'shoutout') {
+      Object.assign(o, {
+        command: str(it.command, '!so', 30).trim().toLowerCase() || '!so', duration: num(it.duration, 12, 2, 120),
+        soTitle: str(it.soTitle, 'Go follow {name}!', 200), soText: str(it.soText, 'Last seen playing {game}', 200),
+      });
+    } else if (w === 'goal') {
+      Object.assign(o, {
+        goalKind: oneOf(it.goalKind, ['follows', 'subs', 'bits', 'manual'], 'follows'),
+        goalLabel: str(it.goalLabel, 'Follower goal', 80),
+        current: Math.round(num(it.current, 0, 0, 1e9)), target: Math.round(num(it.target, 50, 1, 1e9)),
+      });
+    }
   }
   return o;
 }
@@ -342,6 +381,7 @@ function sanitizeScene(s, uid) {
   out.chat = { channel: str(ch.channel, '', 25).toLowerCase().replace(/[^a-z0-9_]/g, '') };
   return out;
 }
+const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal'];
 const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'];
 
 // Default "New media" zone: right of the stream with a gap, so new things never land on stream.
@@ -589,8 +629,8 @@ function syncChatSoon() { clearTimeout(chatSyncTimer); chatSyncTimer = setTimeou
 function syncChat() {
   const now = Date.now();
   for (const uid of activeCanvases()) {
-    const sc = getScene(uid), ch = channelFor(uid);
-    if (ch && (sc.emoteFx.enabled || sc.triggers.some((t) => t.enabled))) chatLastWanted.set(ch, now);
+    const ch = channelFor(uid);
+    if (ch) chatLastWanted.set(ch, now);
   }
   for (const [ch, at] of chatLastWanted) if (now - at > 90e3) chatLastWanted.delete(ch);
   twitch.chat.setChannels(chatLastWanted.keys());
@@ -598,11 +638,9 @@ function syncChat() {
 setInterval(syncChat, 30e3).unref();
 function twitchStatus(uid) {
   const u = users[uid] || {}, ch = channelFor(uid);
-  const sc = getScene(uid);
-  const used = sc.emoteFx.enabled || sc.triggers.some((t) => t.enabled);
   return {
     channel: ch, ownChannel: u.provider === 'twitch',
-    chat: !ch ? 'nochannel' : !used ? 'unused' : twitch.chat.isJoined(ch) ? 'live' : 'connecting',
+    chat: !ch ? 'nochannel' : twitch.chat.isJoined(ch) ? 'live' : 'connecting',
     events: { possible: eventSubPossible && u.provider === 'twitch', connected: !!(u.eventsub && !u.eventsub.revoked), revoked: !!(u.eventsub && u.eventsub.revoked), results: (u.eventsub && u.eventsub.results) || [] },
     recent: recentEvents.get(uid) || [],
   };
@@ -687,6 +725,9 @@ function fireTrigger(uid, t) {
 async function handleTwitchEvent(uid, ev, simulated = false) {
   const sc = getScene(uid);
   const now = Date.now();
+  if (ev.kind === 'clear') { clearChat(uid, ev); return []; }
+  if (!simulated) countStats(uid, ev);
+  feedWidgets(uid, sc, ev, simulated).catch((e) => console.error('Widget update failed:', e.message));
   const fired = [];
   for (const t of sc.triggers) {
     if (t.enabled && triggerMatches(t, ev) && cooldownOk(uid, t, ev, now)) { fireTrigger(uid, t); fired.push(t.name); }
@@ -714,6 +755,117 @@ async function handleTwitchEvent(uid, ev, simulated = false) {
   }
   return fired;
 }
+
+// ---------------------------------------------------------------- widgets + Live tab
+const chatBuffers = new Map(); // ownerId -> last chat lines (chat widget after a reload, Live tab)
+const sessionStats = new Map(); // ownerId -> counts since the stream started (or since reset)
+const liveInfo = new Map();    // ownerId -> { live, title, game, viewers, startedAt, … }
+const widgetsOf = (sc, kind) => sc.items.filter((it) => it.type === 'widget' && it.widget === kind);
+function toWidgets(uid, msg, overlaysToo = true) {
+  toRoom(uid, msg);
+  if (overlaysToo) toOverlays(uid, msg);
+}
+function newStats() { return { since: Date.now(), follows: 0, subs: 0, gifts: 0, bits: 0, raids: 0, redeems: 0, messages: 0, chatters: new Set() }; }
+const statsView = (st) => st && ({ since: st.since, follows: st.follows, subs: st.subs, gifts: st.gifts, bits: st.bits, raids: st.raids, redeems: st.redeems, messages: st.messages, chatters: st.chatters.size });
+let statsTimers = new Map();
+function countStats(uid, ev) {
+  if (!sessionStats.has(uid)) sessionStats.set(uid, newStats());
+  const st = sessionStats.get(uid);
+  if (ev.kind === 'message') {
+    st.messages++;
+    if (ev.user.login && st.chatters.size < 100000) st.chatters.add(ev.user.login);
+    if (ev.bits) st.bits += ev.bits;
+  } else if (ev.kind === 'follow') st.follows++;
+  else if (ev.kind === 'sub') st.subs++;
+  else if (ev.kind === 'gift') st.gifts += ev.count || 1;
+  else if (ev.kind === 'raid') st.raids++;
+  else if (ev.kind === 'redeem') st.redeems++;
+  if (!statsTimers.has(uid)) {
+    statsTimers.set(uid, setTimeout(() => { statsTimers.delete(uid); toRoom(uid, { type: 'live-stats', stats: statsView(sessionStats.get(uid)) }); }, 1000));
+  }
+}
+function clearChat(uid, ev) {
+  const buf = chatBuffers.get(uid) || [];
+  const keep = buf.filter((l) => !(ev.all || (ev.msgId && l.id === ev.msgId) || (ev.login && l.login === ev.login)));
+  chatBuffers.set(uid, keep);
+  toWidgets(uid, { type: 'widget', widget: 'clear', msgId: ev.msgId || '', login: ev.login || '', all: !!ev.all });
+}
+async function feedWidgets(uid, sc, ev, simulated) {
+  // Chat lines: chat widgets on stream, and the Live tab in the editor.
+  if (ev.kind === 'message') {
+    const chatWidgets = widgetsOf(sc, 'chat');
+    if (chatWidgets.length || rooms.get(uid)?.size) {
+      const map = await twitch.wordMap(channelFor(uid) || ev.channel).catch(() => null);
+      const line = {
+        id: ev.id || newKey(6), login: ev.user.login, name: ev.user.name || ev.user.login, color: ev.user.color || '',
+        parts: twitch.messageParts(ev, map), action: !!ev.action, at: Date.now(),
+        badges: ['broadcaster', 'moderator', 'vip', 'subscriber'].filter((b) => ev.user[b]),
+      };
+      if (!simulated) {
+        const buf = chatBuffers.get(uid) || [];
+        buf.push(line);
+        if (buf.length > 80) buf.splice(0, buf.length - 80);
+        chatBuffers.set(uid, buf);
+      }
+      toWidgets(uid, { type: 'widget', widget: 'chat', line }, chatWidgets.length > 0);
+    }
+    // Shoutouts: "!so somebody" from a mod or the streamer.
+    const words = ev.text.trim().split(/\s+/);
+    const cmd = (words[0] || '').toLowerCase();
+    const so = widgetsOf(sc, 'shoutout').filter((w) => w.command === cmd);
+    if (so.length && words[1] && (ev.user.moderator || ev.user.broadcaster)) {
+      const card = await twitch.userCard(words[1].replace(/^@/, '')).catch(() => null);
+      if (card) toWidgets(uid, { type: 'widget', widget: 'shoutout', command: cmd, card });
+    }
+  }
+  // Alerts.
+  const alertKind = ev.kind === 'message' ? (ev.bits ? 'cheer' : null) : ev.kind;
+  if (alertKind && ['follow', 'sub', 'gift', 'raid', 'cheer', 'redeem'].includes(alertKind) && widgetsOf(sc, 'alerts').length) {
+    toWidgets(uid, { type: 'widget', widget: 'alert', alert: {
+      kind: alertKind, name: ev.user.name || ev.user.login || 'Someone',
+      amount: alertKind === 'cheer' ? ev.bits : alertKind === 'gift' ? ev.count : alertKind === 'raid' ? ev.viewers : alertKind === 'sub' ? ev.months : 0,
+      months: ev.months || 0, reward: ev.reward ? ev.reward.title : '', message: alertKind === 'raid' ? '' : String(ev.text || '').replace(alertKind === 'cheer' ? /(^|\s)[a-z]+\d+(?=\s|$)/gi : /$^/, ' ').replace(/\s+/g, ' ').trim().slice(0, 300),
+    } });
+  }
+  // Goals count up by themselves.
+  if (!simulated) {
+    const add = { follows: ev.kind === 'follow' ? 1 : 0, subs: ev.kind === 'sub' ? 1 : ev.kind === 'gift' ? ev.count || 1 : 0, bits: ev.kind === 'message' ? ev.bits || 0 : 0 };
+    const goals = widgetsOf(sc, 'goal').filter((g) => add[g.goalKind] > 0);
+    if (goals.length) {
+      const ids = new Set(goals.map((g) => g.id));
+      serverChange(uid, (s2) => { for (const it of s2.items) if (ids.has(it.id)) it.current += add[it.goalKind]; });
+    }
+  }
+}
+// Stream info for the Live tab: polled for canvases in use (needs the Twitch app keys).
+async function pollLive() {
+  if (!twitch.enabled) return;
+  for (const uid of activeCanvases()) {
+    const ch = channelFor(uid);
+    if (!ch) continue;
+    try {
+      const info = await twitch.streamInfo(ch);
+      if (!info) continue;
+      const prev = liveInfo.get(uid);
+      // A new stream starts a new session.
+      if (info.live && (!prev || prev.startedAt !== info.startedAt)) {
+        const st = sessionStats.get(uid);
+        if (!st || st.since < Date.parse(info.startedAt)) sessionStats.set(uid, Object.assign(newStats(), { since: Date.parse(info.startedAt) }));
+      }
+      liveInfo.set(uid, { ...info, channel: ch, at: Date.now() });
+      toRoom(uid, { type: 'live', info: liveInfo.get(uid), stats: statsView(sessionStats.get(uid)) });
+    } catch (e) { /* try again next round */ }
+  }
+}
+setInterval(pollLive, 60e3).unref();
+function liveSnapshot(uid) {
+  if (!sessionStats.has(uid)) sessionStats.set(uid, newStats());
+  return { enabled: twitch.enabled, info: liveInfo.get(uid) || null, stats: statsView(sessionStats.get(uid)), chat: chatBuffers.get(uid) || [], overlays: overlayCount(uid) };
+}
+const SAMPLE_ALERTS = [
+  { kind: 'follow', amount: 0 }, { kind: 'sub', amount: 3 }, { kind: 'gift', amount: 5 },
+  { kind: 'raid', amount: 42 }, { kind: 'cheer', amount: 500 }, { kind: 'redeem', amount: 0, reward: 'Hydrate!' },
+];
 
 // EventSub: notifications we already handled (Twitch may send one twice).
 const seenEventIds = new Set();
@@ -1077,6 +1229,7 @@ async function handle(req, res) {
     res.write(sse({ type: 'build', build: OVERLAY_BUILD }));
     res.write(sse({ type: 'scene', scene: getScene(owner.id) }));
     res.write(sse({ type: 'sounds', states: soundSnapshot(owner.id) }));
+    res.write(sse({ type: 'widget', widget: 'chat-history', lines: chatBuffers.get(owner.id) || [] }));
     return;
   }
 
@@ -1197,6 +1350,37 @@ async function handle(req, res) {
       return sendJson(res, 200, await twitch.emotesFor(ch));
     }
     if (sub === '/twitch' && method === 'GET') return sendJson(res, 200, twitchStatus(ownerId));
+    if (sub === '/live' && method === 'GET') {
+      if (twitch.enabled && channelFor(ownerId) && !liveInfo.has(ownerId)) await pollLive().catch(() => {});
+      return sendJson(res, 200, liveSnapshot(ownerId));
+    }
+    if (sub === '/live/reset' && method === 'POST') {
+      sessionStats.set(ownerId, newStats());
+      toRoom(ownerId, { type: 'live-stats', stats: statsView(sessionStats.get(ownerId)) });
+      return sendJson(res, 200, { ok: true });
+    }
+    // A widget's "Test" button: sample content in the editor and on stream.
+    if (sub === '/widgets/test' && method === 'POST') {
+      const b = await readJsonBody(req, 16 * 1024);
+      const w = getScene(ownerId).items.find((it) => it.id === b.id && it.type === 'widget');
+      if (!w) return sendJson(res, 404, { error: 'No such widget' });
+      if (w.widget === 'chat') {
+        const names = [['Fennec', '#ff7f50'], ['NightOwl', '#8a7cff'], ['Pixel', '#3ddc97'], ['Mod_Mia', '#ffb547']];
+        const lines = ['hello chat!', 'that was so clean', 'LUL', 'gg everyone'];
+        names.forEach(([n, c], i) => setTimeout(() => toWidgets(ownerId, { type: 'widget', widget: 'chat', line: {
+          id: newKey(6), login: n.toLowerCase(), name: n, color: c, at: Date.now(), action: false, badges: i === 3 ? ['moderator'] : [],
+          parts: [{ t: lines[i] }], test: true } }), i * 400));
+      } else if (w.widget === 'alerts') {
+        const enabledKinds = SAMPLE_ALERTS.filter((a) => w['a' + a.kind[0].toUpperCase() + a.kind.slice(1)]);
+        const pick = (enabledKinds.length ? enabledKinds : SAMPLE_ALERTS)[Math.floor(Math.random() * (enabledKinds.length || SAMPLE_ALERTS.length))];
+        toWidgets(ownerId, { type: 'widget', widget: 'alert', alert: { name: 'TestViewer', months: pick.amount, reward: pick.reward || '', message: pick.kind === 'sub' ? 'Love the stream!' : '', ...pick } });
+      } else if (w.widget === 'shoutout') {
+        const ch = channelFor(ownerId) || String(b.login || '');
+        const card = (ch && await twitch.userCard(ch).catch(() => null)) || { login: ch || 'streamer', name: ch || 'Streamer', avatar: '', game: 'Just Chatting', title: '' };
+        toWidgets(ownerId, { type: 'widget', widget: 'shoutout', command: w.command, card });
+      }
+      return sendJson(res, 200, { ok: true, overlays: overlayCount(ownerId) });
+    }
     if (sub === '/twitch/simulate' && method === 'POST') {
       const b = await readJsonBody(req, 16 * 1024);
       const kind = oneOf(b.kind, ['message', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'], 'message');
@@ -1290,6 +1474,7 @@ server.on('upgrade', (req, socket) => {
     ows.send({ type: 'build', build: OVERLAY_BUILD });
     ows.send({ type: 'scene', scene: getScene(owner.id) });
     ows.send({ type: 'sounds', states: soundSnapshot(owner.id) });
+    ows.send({ type: 'widget', widget: 'chat-history', lines: chatBuffers.get(owner.id) || [] });
     notifyOverlayCount(owner.id);
     ows.onmessage = () => {}; // the overlay only listens
     ows.onclose = () => { overlaySockets.get(owner.id)?.delete(ows); notifyOverlayCount(owner.id); };

@@ -28,6 +28,15 @@
   }
   const fontStack = (name) => `"${String(name || 'Segoe UI').replace(/"/g, '')}", "Segoe UI", system-ui, sans-serif`;
 
+  const escHtml = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // "{name} gifted {amount} subs!" with the values filled in; {name} is highlighted.
+  function fillTemplate(tpl, vals) {
+    return escHtml(tpl).replace(/\{(name|amount|reward|months|game|title|login)\}/g, (_, k) =>
+      k === 'name' ? `<b class="sc-acc">${escHtml(vals.name)}</b>` : escHtml(vals[k] == null ? '' : vals[k]));
+  }
+  const NAME_COLORS = ['#ff7f50', '#9acd32', '#1e90ff', '#ff69b4', '#daa520', '#5f9ea0', '#00ff7f', '#b22222', '#d2691e', '#8a2be2'];
+  const nameColor = (login) => NAME_COLORS[[...String(login)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 3) % NAME_COLORS.length];
+
   function rgba(hex, a) {
     const n = parseInt(String(hex || '#000000').slice(1), 16) || 0;
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
@@ -40,6 +49,7 @@
       this.els = new Map();
       this.audio = !!opts.audio;
       this.volumeScale = opts.volumeScale == null ? 1 : opts.volumeScale; // editor-only "Browser" volume
+      this.chat = [];   // chat lines shared by all chat widgets
       root.classList.add('sc-root', `sc-${this.mode}`);
     }
 
@@ -48,8 +58,8 @@
       items.forEach((it, i) => {
         seen.add(it.id);
         let rec = this.els.get(it.id);
-        if (!rec || rec.type !== it.type) {
-          if (rec) rec.wrap.remove();
+        if (!rec || rec.type !== it.type || rec.kind !== it.widget) {
+          if (rec) { if (rec.w) clearTimeout(rec.w.timer); rec.wrap.remove(); }
           rec = this.create(it);
           this.els.set(it.id, rec);
         }
@@ -58,6 +68,7 @@
       for (const [id, rec] of this.els) {
         if (!seen.has(id)) {
           if (rec.type === 'video') { rec.inner.pause(); rec.inner.removeAttribute('src'); rec.inner.load(); }
+          if (rec.w) clearTimeout(rec.w.timer);
           rec.wrap.remove();
           this.els.delete(id);
         }
@@ -93,10 +104,11 @@
           inner = document.createElement('div');
       }
       inner.classList.add('sc-inner', `sc-${it.type}`);
+      if (it.type === 'widget') inner.classList.add('sc-w-' + it.widget);
       wrap.appendChild(inner);
       // Never re-order DOM nodes afterwards (that would restart videos and reload iframes): z-index does layering.
       this.root.appendChild(wrap);
-      return { type: it.type, wrap, inner, last: {} };
+      return { type: it.type, kind: it.widget, wrap, inner, last: {}, w: it.type === 'widget' ? { queue: [], showing: null, timer: null, it } : null };
     }
 
     // Browsers hold back autoplay in hidden pages. Start any video that should be running but isn't.
@@ -201,6 +213,19 @@
           st.borderRadius = it.shape === 'ellipse' ? '50%' : it.radius + 'px';
           break;
         }
+        case 'widget': {
+          const st = inner.style;
+          ensureFont(it.fontFamily);
+          st.setProperty('--w-font', fontStack(it.fontFamily));
+          st.setProperty('--w-size', it.fontSize + 'px');
+          st.setProperty('--w-color', it.color);
+          st.setProperty('--w-accent', it.accent);
+          st.setProperty('--w-bg', rgba(it.bgColor, it.bgAlpha));
+          st.setProperty('--w-radius', it.radius + 'px');
+          rec.w.it = it;
+          this.drawWidget(rec);
+          break;
+        }
         case 'web': {
           if (L.url !== it.url || L.nonce !== it.nonce) {
             inner.src = it.url || 'about:blank';
@@ -213,6 +238,102 @@
       }
     }
   }
+
+  // ---------------------------------------------------------------- widgets
+  Object.assign(SceneRenderer.prototype, {
+    // Live data from the server: chat lines, alerts, shoutouts.
+    feed(msg) {
+      if (msg.widget === 'chat-history') { this.chat = (msg.lines || []).slice(-80); this.redrawChat(); return; }
+      if (msg.widget === 'chat') {
+        this.chat.push(msg.line);
+        if (this.chat.length > 80) this.chat.splice(0, this.chat.length - 80);
+        this.redrawChat();
+        return;
+      }
+      if (msg.widget === 'clear') {
+        this.chat = this.chat.filter((l) => !(msg.all || (msg.msgId && l.id === msg.msgId) || (msg.login && l.login === msg.login)));
+        this.redrawChat();
+        return;
+      }
+      for (const rec of this.els.values()) {
+        if (rec.type !== 'widget') continue;
+        const it = rec.w.it;
+        if (msg.widget === 'alert' && it.widget === 'alerts') {
+          const k = msg.alert.kind;
+          if (!it['a' + k[0].toUpperCase() + k.slice(1)]) continue;
+          rec.w.queue.push(msg.alert);
+          if (rec.w.queue.length > 30) rec.w.queue.shift();
+          if (!rec.w.showing) this.nextCard(rec);
+        } else if (msg.widget === 'shoutout' && it.widget === 'shoutout' && (!msg.command || it.command === msg.command)) {
+          rec.w.queue = [msg.card];
+          clearTimeout(rec.w.timer);
+          rec.w.showing = null;
+          this.nextCard(rec);
+        }
+      }
+    },
+    redrawChat() {
+      for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'chat') this.drawWidget(rec);
+    },
+    // Alerts and shoutouts: one card at a time, each for the widget's duration.
+    nextCard(rec) {
+      const next = rec.w.queue.shift();
+      rec.w.showing = next || null;
+      rec.w.leaving = false;
+      this.drawWidget(rec);
+      if (!next) return;
+      const ms = rec.w.it.duration * 1000;
+      rec.w.timer = setTimeout(() => {
+        rec.w.leaving = true;
+        this.drawWidget(rec);
+        rec.w.timer = setTimeout(() => this.nextCard(rec), 450);
+      }, ms);
+    },
+    drawWidget(rec) {
+      const it = rec.w.it, el = rec.inner, editor = this.mode === 'editor';
+      const sig = JSON.stringify([it, rec.w.showing, rec.w.leaving, it.widget === 'chat' ? this.chat.length && this.chat[this.chat.length - 1].id + this.chat.length : 0]);
+      if (rec.w.sig === sig) return;
+      rec.w.sig = sig;
+      if (it.widget === 'chat') {
+        const hidden = new Set(String(it.hideUsers || '').toLowerCase().split(/[\s,]+/).filter(Boolean));
+        const now = Date.now();
+        let lines = this.chat.filter((l) => !hidden.has(l.login) && !(it.hideCommands && /^!/.test((l.parts[0] && l.parts[0].t) || '')));
+        if (it.fadeAfter > 0 && !editor) lines = lines.filter((l) => l.at + it.fadeAfter * 1000 > now || l.test);
+        lines = lines.slice(-it.maxLines);
+        if (!lines.length && editor) {
+          el.innerHTML = '<div class="sc-ph">Chat messages appear here</div>';
+          return;
+        }
+        el.innerHTML = lines.map((l) => {
+          const body = l.parts.map((p) => (p.e ? (it.showEmotes ? `<img class="sc-emote" src="${escHtml(p.e)}" alt="${escHtml(p.c)}">` : escHtml(p.c)) : escHtml(p.t))).join('');
+          const fade = it.fadeAfter > 0 && !editor ? ` style="animation-delay:${Math.max(0, (l.at + it.fadeAfter * 1000 - now) / 1000).toFixed(2)}s"` : '';
+          return `<div class="sc-line${fade ? ' sc-fading' : ''}"${fade}><span class="sc-name" style="color:${escHtml(l.color || nameColor(l.login))}">${escHtml(l.name)}</span>${l.action ? ' ' : '<span class="sc-colon">:</span> '}<span class="sc-msg${l.action ? ' sc-action' : ''}">${body}</span></div>`;
+        }).join('');
+        return;
+      }
+      if (it.widget === 'goal') {
+        const pct = Math.max(0, Math.min(1, it.current / Math.max(1, it.target)));
+        el.innerHTML = `<div class="sc-goal-top"><span>${escHtml(it.goalLabel)}</span><span class="sc-goal-num">${it.current.toLocaleString()} / ${it.target.toLocaleString()}</span></div>
+          <div class="sc-goal-track"><div class="sc-goal-fill${pct >= 1 ? ' done' : ''}" style="width:${(pct * 100).toFixed(2)}%"></div></div>`;
+        return;
+      }
+      const card = rec.w.showing;
+      if (!card) {
+        el.innerHTML = editor ? `<div class="sc-ph">${it.widget === 'alerts' ? 'Alerts appear here' : 'Shoutouts appear here'}</div>` : '';
+        return;
+      }
+      const cls = 'sc-card' + (rec.w.leaving ? ' sc-out' : ' sc-in');
+      if (it.widget === 'alerts') {
+        const tpl = it['t' + card.kind[0].toUpperCase() + card.kind.slice(1)] || '{name}';
+        el.innerHTML = `<div class="${cls}"><div class="sc-card-title">${fillTemplate(tpl, card)}</div>${card.message ? `<div class="sc-card-text">${escHtml(card.message)}</div>` : ''}</div>`;
+      } else {
+        const text = card.game || !/\{game\}/.test(it.soText) ? fillTemplate(it.soText, card) : '';
+        el.innerHTML = `<div class="${cls} sc-so">${card.avatar ? `<img class="sc-avatar" src="${escHtml(card.avatar)}" alt="">` : ''}
+          <div class="sc-so-body"><div class="sc-card-title">${fillTemplate(it.soTitle, card)}</div>${text ? `<div class="sc-card-text">${text}</div>` : ''}
+          <div class="sc-card-link">twitch.tv/${escHtml(card.login)}</div></div></div>`;
+      }
+    },
+  });
 
   global.SceneRenderer = SceneRenderer;
   global.SceneRenderer.rgba = rgba;
