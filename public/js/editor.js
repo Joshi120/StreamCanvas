@@ -797,6 +797,14 @@
     sendCursor(w);
     $('#status-pos').textContent = `${Math.round(w.x)}, ${Math.round(w.y)}${inStage ? '' : ' · outside stream'}`;
     const d = S.drag;
+    if (!d && S.drawMode && (e.buttons & 1) && lastDrawEnd && lastDrawEnd.cut && performance.now() - lastDrawEnd.t < 1500) {
+      // Still holding the button, but the line was ended (the browser cancelled the pointer): carry on from where it stopped.
+      const from = lastDrawEnd;
+      lastDrawEnd = null;
+      startStroke(from, e);
+      strokeMove(S.drag, w, e);
+      return;
+    }
     if (!d) {
       if (e.target.closest('.seltools')) return;
       const h = S.space ? null : hitTest(e.clientX, e.clientY);
@@ -895,6 +903,11 @@
   function endDrag(e) {
     const d = S.drag;
     if (!d) return;
+    if (d.kind === 'draw') {
+      if (e && e.pointerId !== d.pid) return; // another pen/touch/palm: not the hand that draws
+      flushStroke(d);
+      lastDrawEnd = { x: d.st.p[d.st.p.length - 2], y: d.st.p[d.st.p.length - 1], t: performance.now(), cut: !e || e.type !== 'pointerup' };
+    }
     S.drag = null;
     try { viewport.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
     if (d.kind === 'pan') {
@@ -1639,6 +1652,7 @@
   const PEN_COLORS = ['#ff4fa3', '#ff5c6c', '#ffb547', '#facc15', '#3ddc97', '#4fa3ff', '#a970ff', '#ffffff', '#111111'];
   S.pen = Object.assign({ c: '#ff4fa3', w: 8, o: 1 }, readJsonLS('sc-pen', {}));
   S.drawMode = false;
+  let lastDrawEnd = null; // where the last line ended, to join a line the browser interrupted
   let drawSession = null; // { id, abs: strokes in canvas coordinates, geo: the item's box when we last set it }
   const drawbar = $('#drawbar');
   function renderDrawbar() {
@@ -1701,6 +1715,7 @@
   // The drawing being drawn into right now (looked up fresh: a live update may have replaced the object).
   const currentDrawing = () => drawSession && byId(drawSession.id);
   function startStroke(w, e) {
+    e.preventDefault(); // never let the browser start a native drag or text selection instead
     const before = snap();
     let it = currentDrawing();
     // Keep adding to the same drawing unless it was moved, resized or changed in the meantime (then start a new one).
@@ -1710,17 +1725,30 @@
     drawSession.abs.push(st);
     rebuildDrawing(it, drawSession.abs);
     drawSession.geo = geoOf(it);
-    S.drag = { kind: 'draw', before, st };
-    viewport.setPointerCapture(e.pointerId);
+    S.drag = { kind: 'draw', before, st, pid: e.pointerId, pending: [] };
+    try { viewport.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     liveRefresh();
     sendLive();
   }
+  // Points are collected as they come and drawn once per frame, so a slow frame never makes the line lag or drop.
   function strokeMove(d, w, e) {
+    if (e.pointerId !== d.pid) return;
     const pts = e.getCoalescedEvents ? e.getCoalescedEvents().map((ce) => toWorld(ce.clientX, ce.clientY)) : [];
+    d.pending.push(...(pts.length ? pts : [w]));
+    if (!d.raf) {
+      d.raf = requestAnimationFrame(() => flushStroke(d));
+      d.timer = setTimeout(() => flushStroke(d), 50); // in case frames are held back
+    }
+  }
+  function flushStroke(d) {
+    if (d.raf) cancelAnimationFrame(d.raf);
+    clearTimeout(d.timer);
+    d.raf = 0;
+    const pts = d.pending.splice(0);
     const min = 2 / S.zoom; // skip points closer than ~2 screen pixels
     let it = currentDrawing(), added = false;
-    if (!it) return;
-    for (const p of pts.length ? pts : [w]) {
+    if (!it || !pts.length) return;
+    for (const p of pts) {
       const lx = d.st.p[d.st.p.length - 2], ly = d.st.p[d.st.p.length - 1];
       if (Math.hypot(p.x - lx, p.y - ly) < min) continue;
       if (d.st.p.length >= STROKE_MAX || sizeOf(drawSession.abs) >= ITEM_MAX) {
@@ -1741,6 +1769,7 @@
     liveRefresh();
     sendLive();
   }
+  viewport.addEventListener('dragstart', (e) => { if (S.drawMode) e.preventDefault(); });
   drawbar.addEventListener('click', (e) => {
     const sw = e.target.closest('[data-c]');
     if (sw) { S.pen.c = sw.dataset.c; savePen(); return; }
