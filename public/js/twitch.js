@@ -394,8 +394,29 @@
   function loadEmotes(force) {
     if (!force && emoteCache && emoteCanvas === SC.S.canvas.id) return Promise.resolve(emoteCache);
     if (!force && emotePromise) return emotePromise;
-    emotePromise = api('/emotes').then((j) => { emoteCache = j; emoteCanvas = SC.S.canvas.id; return j; }).finally(() => { emotePromise = null; });
+    emotePromise = api('/emotes').then(async (j) => {
+      if ((j.failed || []).includes('7tv')) await browser7tv(j);
+      emoteCache = j; emoteCanvas = SC.S.canvas.id; return j;
+    }).finally(() => { emotePromise = null; });
     return emotePromise;
+  }
+  // The server couldn't reach 7TV (it sometimes turns away hosting servers): get 7TV's lists from this browser instead.
+  async function browser7tv(j) {
+    const conv = (set, scope) => ((set && set.emotes) || []).map((e) => {
+      const d = e.data || {};
+      const host = d.host && d.host.url ? 'https:' + d.host.url : `https://cdn.7tv.app/emote/${e.id}`;
+      return { provider: '7tv', scope, code: e.name, url: host + '/4x.webp', thumb: host + '/1x.webp', animated: !!d.animated };
+    });
+    const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const [ch, gl] = await Promise.all([j.twitchId ? get('https://7tv.io/v3/users/twitch/' + j.twitchId) : null, get('https://7tv.io/v3/emote-sets/global')]);
+    const add = [...conv(ch && ch.emote_set, 'channel'), ...conv(gl, 'global')];
+    if (!add.length) return;
+    const have = new Set(j.emotes.map((e) => e.provider + ':' + e.code));
+    const fresh = add.filter((e) => !have.has('7tv:' + e.code));
+    // Channel emotes first, like the server's list.
+    j.emotes = [...fresh.filter((e) => e.scope === 'channel'), ...j.emotes.filter((e) => e.scope === 'channel'), ...fresh.filter((e) => e.scope !== 'channel'), ...j.emotes.filter((e) => e.scope !== 'channel')];
+    j.errors = (j.errors || []).filter((x) => !x.startsWith('7tv'));
+    j.failed = j.failed.filter((x) => x !== '7tv');
   }
   const picker = document.createElement('div');
   picker.id = 'emote-picker';
@@ -429,10 +450,11 @@
       $('.ep-ch', picker).title = j.channel ? '' : 'Set a Twitch channel in Studio → Emotes to see its emotes';
       const q = pickQuery.toLowerCase();
       const list = j.emotes.filter((e) => (pickFilter === 'all' || e.provider === pickFilter) && (!q || e.code.toLowerCase().includes(q)));
-      const section = (title, arr) => arr.length ? `<div class="ep-sec">${esc(title)} <small>${arr.length}</small></div><div class="ep-cells">${arr.slice(0, 400).map((e) =>
+      const section = (title, arr) => arr.length ? `<div class="ep-sec">${esc(title)} <small>${arr.length}</small></div><div class="ep-cells">${arr.slice(0, 1500).map((e) =>
         `<button class="ep-cell" title="${esc(e.code)} (${esc(SOURCES[e.provider] || e.provider)})" data-url="${esc(e.url)}" data-code="${esc(e.code)}"><img loading="lazy" src="${esc(e.thumb)}" alt="${esc(e.code)}"></button>`).join('')}</div>` : '';
       const ch = list.filter((e) => e.scope === 'channel'), gl = list.filter((e) => e.scope !== 'channel');
-      grid.innerHTML = (section('Channel', ch) + section('Global', gl)) || `<div class="tw-note">${j.emotes.length ? 'No emote matches.' : 'No emotes found.'}${j.errors && j.errors.length ? '<br>' + esc(j.errors.join(' · ')) : ''}</div>`;
+      const warn = j.errors && j.errors.length ? `<div class="tw-note warn">Some emotes could not be loaded: ${esc(j.errors.join(' · '))}</div>` : '';
+      grid.innerHTML = warn + ((section('Channel', ch) + section('Global', gl)) || `<div class="tw-note">${j.emotes.length ? 'No emote matches.' : 'No emotes found.'}</div>`);
     } catch (err) {
       grid.innerHTML = `<div class="tw-note warn">Could not load emotes: ${esc(err.message)}</div>`;
     }

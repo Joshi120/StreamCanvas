@@ -662,12 +662,106 @@ function applyEditorPatch(ownerId, conn, patch) {
   if (!change) return;
   setScene(ownerId, clean);
   toRoom(ownerId, { type: 'patch', patch: change, by: conn.cid }, conn);
+  for (const a of describeChange(current, clean, change)) logActivity(ownerId, whoOf(conn), a.verb, a.target, a.itemId);
   // If the server had to correct something (invalid values), tell the sender too.
   const correction = ScenePatch.diff(wanted, clean);
   if (correction) conn.ws.send({ type: 'patch', patch: correction, by: 'server' });
   toOverlays(ownerId, { type: 'scene', scene: clean });
   if (change.triggers || change.emoteFx || change.chat) { syncChatSoon(); if (change.chat) toRoom(ownerId, { type: 'twitch-status', ...twitchStatus(ownerId) }); }
 }
+// ---------------------------------------------------------------- activity log
+// Who changed what on the canvas, in plain words ("Mia moved image “Logo”"). Quick repeats of the same
+// thing (a drag sends many updates) become one line. The last 300 lines are kept per canvas.
+const activityFile = (uid) => path.join(userDir(uid), 'activity.json');
+const activities = new Map();
+function getActivity(uid) {
+  let a = activities.get(uid);
+  if (!a) {
+    a = readJson(activityFile(uid), []);
+    if (!Array.isArray(a)) a = [];
+    activities.set(uid, a);
+  }
+  return a;
+}
+const whoOf = (conn) => ({ uid: conn.user.id, name: conn.user.displayName || conn.user.login || 'Someone', color: conn.color });
+function whoUser(ownerId, user) {
+  const conn = [...(rooms.get(ownerId) || [])].find((c) => c.user.id === user.id);
+  return conn ? whoOf(conn) : { uid: user.id, name: user.displayName || user.login || 'Someone', color: colorFor(user.id) };
+}
+function logActivity(ownerId, who, verb, target, itemId) {
+  const list = getActivity(ownerId);
+  const now = Date.now();
+  const last = list[list.length - 1];
+  let entry;
+  if (last && last.uid === who.uid && last.verb === verb && last.target === target && now - last.at < 10000) {
+    last.at = now;
+    entry = last;
+  } else {
+    entry = { id: newKey(6), at: now, uid: who.uid, name: who.name, color: who.color, verb, target: String(target || '').slice(0, 160), itemId: itemId || '' };
+    list.push(entry);
+    if (list.length > 300) list.splice(0, list.length - 300);
+  }
+  writeSoon(activityFile(ownerId), () => JSON.stringify(getActivity(ownerId)), 2000);
+  toRoom(ownerId, { type: 'activity', entry });
+}
+const KIND_NAMES = { image: 'image', video: 'video', text: 'text', shape: 'shape', web: 'browser source', draw: 'drawing' };
+function itemLabel(it) {
+  if (!it) return 'an item';
+  let kind = it.type === 'widget' ? ({ chat: 'chat box', alerts: 'alerts', shoutout: 'shoutouts', goal: 'goal bar' }[it.widget] || 'widget')
+    : it.type === 'image' && /\.(gif|apng)(\?|$)/i.test(it.src || '') ? 'GIF' : it.type === 'web' && /clips\.twitch\.tv/.test(it.url || '') ? 'Twitch clip' : KIND_NAMES[it.type] || it.type;
+  return it.name && it.name.toLowerCase() !== kind.toLowerCase() ? `${kind} “${it.name}”` : kind;
+}
+function itemVerb(old, it) {
+  const changed = new Set(Object.keys(it).filter((k) => JSON.stringify(it[k]) !== JSON.stringify(old[k])));
+  const only = (...keys) => [...changed].every((k) => keys.includes(k));
+  if (changed.has('visible')) return it.visible ? 'showed' : 'hid';
+  if (changed.has('locked')) return it.locked ? 'locked' : 'unlocked';
+  if (changed.has('playToken') || changed.has('playing')) return it.playing === false ? 'stopped' : 'played';
+  if (changed.has('muted') && only('muted', 'volume')) return it.muted ? 'muted' : 'unmuted';
+  if (changed.has('strokes')) return 'drew on';
+  if (changed.has('fx') || changed.has('fxSpeed')) return 'changed the effect of';
+  if (changed.has('groupId') && only('groupId')) return it.groupId ? 'grouped' : 'ungrouped';
+  if (changed.has('text')) return 'edited';
+  if (only('x', 'y')) return 'moved';
+  if (only('x', 'y', 'w', 'h')) return 'resized';
+  if (only('rotation', 'x', 'y')) return 'rotated';
+  if (only('name')) return 'renamed';
+  return 'changed';
+}
+function describeChange(before, after, change) {
+  const out = [];
+  const prev = new Map(before.items.map((i) => [i.id, i]));
+  const groups = new Map(); // verb -> items, so "moved 3 items" instead of three lines
+  for (const it of change.upsert || []) {
+    const old = prev.get(it.id);
+    const verb = old ? itemVerb(old, it) : 'added';
+    if (!groups.has(verb)) groups.set(verb, []);
+    groups.get(verb).push(it);
+  }
+  const removed = (change.remove || []).map((id) => prev.get(id)).filter(Boolean);
+  if (removed.length) groups.set('deleted', removed);
+  for (const [verb, items] of groups) {
+    out.push(items.length === 1 ? { verb, target: itemLabel(items[0]), itemId: verb === 'deleted' ? '' : items[0].id }
+      : { verb, target: `${items.length} items`, itemId: verb === 'deleted' ? '' : items[0].id });
+  }
+  if (change.order && !change.upsert && !change.remove) out.push({ verb: 'reordered', target: 'layers' });
+  if (change.sounds) {
+    const a = before.sounds.length, b = after.sounds.length;
+    const names = new Map(before.sounds.map((x) => [x.id, x.name]));
+    if (b > a) out.push({ verb: 'added', target: `sound “${after.sounds.find((x) => !names.has(x.id))?.name || 'sound'}”` });
+    else if (b < a) out.push({ verb: 'removed', target: `sound “${before.sounds.find((x) => !after.sounds.some((y) => y.id === x.id))?.name || 'sound'}”` });
+    else out.push({ verb: 'changed', target: 'Studio sounds' });
+  }
+  if (change.soundMaster !== undefined) out.push({ verb: 'changed', target: 'the master volume' });
+  if (change.triggers) out.push({ verb: 'edited', target: 'triggers' });
+  if (change.zones) out.push({ verb: 'changed', target: 'zones' });
+  if (change.emoteFx) out.push({ verb: 'changed', target: 'chat emotes' });
+  if (change.stage) out.push({ verb: 'changed', target: 'the stream size' });
+  if (change.preview) out.push({ verb: 'changed', target: 'the stream preview' });
+  if (change.groups && !change.upsert && !change.remove) out.push({ verb: 'renamed', target: 'a group' });
+  return out;
+}
+
 // A change made by the server itself (a trigger showing something): everyone sees it, nobody "made" it.
 function serverChange(uid, mutate) {
   const current = getScene(uid);
@@ -1480,6 +1574,10 @@ async function handle(req, res) {
         const time = all || b.action === 'stop' ? 0 : num(b.time, 0, 0, 1e6);
         setSoundState(ownerId, id, playing, time, String(b.clientId || '').slice(0, 64));
       }
+      if (b.action === 'play' || b.action === 'stop' || all) {
+        const so = getScene(ownerId).sounds.find((x) => x.id === b.id);
+        logActivity(ownerId, whoUser(ownerId, user), all ? 'stopped' : b.action === 'play' ? 'played' : 'stopped', all ? 'all sounds' : `sound “${so ? so.name : 'sound'}”`);
+      }
       return sendJson(res, 200, { ok: true });
     }
     // Twitch: emote list for the picker, connection status, and testing triggers without going live.
@@ -1488,6 +1586,7 @@ async function handle(req, res) {
       return sendJson(res, 200, await twitch.emotesFor(ch));
     }
     if (sub === '/twitch' && method === 'GET') return sendJson(res, 200, twitchStatus(ownerId));
+    if (sub === '/activity' && method === 'GET') return sendJson(res, 200, { entries: getActivity(ownerId).slice(-150) });
     if (sub === '/check' && method === 'GET') {
       return sendJson(res, 200, { storage: { usedMB: Math.round(mediaUsage(ownerId) / 1024 / 1024 * 10) / 10, maxMB: cfg.maxStorageMB }, overlays: overlayDetails(ownerId) });
     }
