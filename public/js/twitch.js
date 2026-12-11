@@ -84,6 +84,7 @@
     const items = sc.items.map((it) => opt('item:' + it.id, `${it.type === 'video' ? 'Video' : it.type === 'image' ? 'Image' : it.type[0].toUpperCase() + it.type.slice(1)}: ${it.name}`, sel));
     return `<option value="">Pick something on the canvas…</option>${groups.join('')}${items.join('')}`;
   }
+  const pickBtn = (field) => `<button class="ibtn pick" data-act="pick" data-field="${field}" title="${field === 'zone' ? 'Pick a zone on the canvas' : 'Pick on the canvas: click an item (its group) or Alt+click for just the item'}">${I('target', 14)}</button>`;
   function zoneOptions(sel) {
     const zs = scene().zones || [];
     return `<option value="">${zs.length ? 'Pick a zone…' : 'No zones yet: add one with Zone'}</option>${zs.map((z) => opt(z.id, z.name + (z.inbox ? ' (new media)' : ''), sel)).join('')}`;
@@ -143,13 +144,13 @@
         ${t.actions.map((a, n) => a.type === 'sound'
           ? `<div class="trig-action" data-n="${n}"><span class="lbl">${I('music', 14)}Play</span><select data-a="id">${soundOptions(a.id)}</select><button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>`
           : a.type === 'move'
-          ? `<div class="trig-action move" data-n="${n}"><span class="lbl">${I('expand', 14)}Move</span><select data-a="target">${targetOptions(a.target)}</select>
+          ? `<div class="trig-action move" data-n="${n}"><span class="lbl">${I('expand', 14)}Move</span><select data-a="target">${targetOptions(a.target)}</select>${pickBtn('target')}
               <button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>
-            <div class="trig-action sub" data-n="${n}"><span class="lbl">to</span><select data-a="zone">${zoneOptions(a.zone)}</select>
+            <div class="trig-action sub" data-n="${n}"><span class="lbl">to</span><select data-a="zone">${zoneOptions(a.zone)}</select>${pickBtn('zone')}
               <input type="number" data-a="seconds" value="${a.seconds}" min="0" step="1" title="Seconds before it moves back (0 = stays there)"><em>s</em>
               <select data-a="slide" class="slide" title="How it gets there">${[[0, 'Jump'], [400, 'Slide fast'], [900, 'Slide'], [1800, 'Slide slowly']].map(([v, l]) => `<option value="${v}" ${Number(a.slide) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
             <div class="trig-action sub" data-n="${n}"><span class="lbl"></span><label class="chk" title="Videos and Twitch clips in it start from the beginning when it arrives, and stop when it moves back"><input type="checkbox" data-a="play" ${a.play !== false ? 'checked' : ''}>Play its videos</label></div>`
-          : `<div class="trig-action" data-n="${n}"><span class="lbl">${I('eye', 14)}Show</span><select data-a="target">${targetOptions(a.target)}</select>
+          : `<div class="trig-action" data-n="${n}"><span class="lbl">${I('eye', 14)}Show</span><select data-a="target">${targetOptions(a.target)}</select>${pickBtn('target')}
               <input type="number" data-a="seconds" value="${a.seconds}" min="0" step="1" title="Seconds on stream (0 = stays visible)"><em>s</em>
               <button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>`).join('')}
         <div class="trig-add">
@@ -264,6 +265,17 @@
         break;
       case 'add-sound': t.actions.push({ type: 'sound', id: '' }); SC.save(); renderPanels(true); break;
       case 'add-show': t.actions.push({ type: 'show', target: '', seconds: 5 }); SC.save(); renderPanels(true); break;
+      case 'pick': {
+        const n = Number(b.closest('.trig-action').dataset.n), field = b.dataset.field;
+        SC.pickFromCanvas({ kind: field === 'zone' ? 'zone' : 'target', onPick: (value) => {
+          const tt = triggers().find((x) => x.id === t.id);
+          if (!tt || !tt.actions[n]) return;
+          tt.actions[n][field] = value;
+          SC.save();
+          renderPanels(true);
+        } });
+        break;
+      }
       case 'add-move': t.actions.push({ type: 'move', target: '', zone: '', seconds: 10, slide: 900, play: true }); SC.save(); renderPanels(true); break;
       case 'rm-action': t.actions.splice(Number(b.closest('.trig-action').dataset.n), 1); SC.save(); renderPanels(true); break;
       case 'delete': {

@@ -1678,6 +1678,54 @@
     addItem(newItem({ type: 'web', name, url: clean, nonce: 0, x: p.x, y: p.y, w: p.w, h: p.h, visible: placedVisible(p) }), p.zone);
   }
 
+  // ------------------------------------------------------------------ pick from the canvas
+  // Other panels (Triggers) ask "click what you mean": an item, its whole group, or a zone.
+  let picking = null; // { kind: 'target' | 'zone', onPick, label }
+  const pickBanner = document.createElement('div');
+  pickBanner.id = 'pick-banner';
+  pickBanner.hidden = true;
+  $('#canvas-wrap').appendChild(pickBanner);
+  function pickFromCanvas(opts) {
+    picking = opts;
+    viewport.classList.add('picking');
+    pickBanner.hidden = false;
+    pickBanner.innerHTML = `${icon('target', 15)}<span>${opts.kind === 'zone' ? 'Click a zone on the canvas' : 'Click something on the canvas. A grouped item picks its whole group; hold <kbd>Alt</kbd> for just that item'}</span><button class="btn small" data-pick="cancel">Cancel (Esc)</button>`;
+  }
+  function endPick() {
+    picking = null;
+    viewport.classList.remove('picking');
+    pickBanner.hidden = true;
+  }
+  function zoneAt(e) {
+    const tag = e.target.closest && e.target.closest('.zone-label');
+    if (tag) return zoneById(tag.dataset.zone);
+    const w = toWorld(e.clientX, e.clientY);
+    // The smallest zone under the pointer (zones can sit inside bigger ones).
+    return zones().filter((z) => w.x >= z.x && w.x <= z.x + z.w && w.y >= z.y && w.y <= z.y + z.h).sort((a, b) => a.w * a.h - b.w * b.h)[0] || null;
+  }
+  $('#canvas-wrap').addEventListener('pointerdown', (e) => {
+    if (!picking) return;
+    if (e.target.closest('#pick-banner')) { if (e.target.closest('[data-pick=cancel]')) endPick(); return; }
+    if (e.button !== 0 || !e.target.closest('#viewport')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    let value = null, name = '';
+    if (picking.kind === 'zone') {
+      const z = zoneAt(e);
+      if (z) { value = z.id; name = z.name; }
+    } else {
+      const it = hitTest(e.clientX, e.clientY);
+      const g = it && it.groupId && !e.altKey ? groupById(it.groupId) : null;
+      if (g) { value = 'group:' + g.id; name = g.name; } else if (it) { value = 'item:' + it.id; name = it.name; }
+    }
+    if (!value) { toast(picking.kind === 'zone' ? 'No zone there. Click inside a zone or on its name tag.' : 'Nothing there. Click an image, video, text, widget…', 'info', 2200); return; }
+    const done = picking.onPick;
+    endPick();
+    done(value);
+    toast(`Picked “${name}”`, 'info', 1600);
+  }, true);
+  document.addEventListener('keydown', (e) => { if (picking && e.key === 'Escape') { e.stopPropagation(); endPick(); } }, true);
+
   // ------------------------------------------------------------------ draw
   // Freehand strokes. Everything drawn in one go (until Done or New drawing) is one drawing item,
   // which grows to fit. Strokes go out live, so OBS shows the line while you draw it.
@@ -2878,7 +2926,7 @@
   // ------------------------------------------------------------------ shared with studio.js
   window.SC = {
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
-    placeMedia, addClip, setSel, offStage, groupById,
+    placeMedia, addClip, setSel, offStage, groupById, pickFromCanvas,
     setHover: (id) => { if (S.hover !== id) { S.hover = id; renderUI(); } },
     onSelect: null, // layers.js: highlight the selection
     overlayUrl: () => overlayUrl(), stageW: () => stageW(), stageH: () => stageH(), openSettings: () => openSettings(), byId: (id) => byId(id),
