@@ -159,7 +159,7 @@
           <button class="btn small" data-act="add-move" title="Move an item or group into a zone, and back afterwards">${I('expand', 14)}<span>Move to zone</span></button>
           <button class="btn small danger" data-act="delete" title="Delete this trigger">${I('trash', 14)}</button>
         </div>
-        <p class="tw-note">Show makes the item (or group) visible on stream, restarts videos, and hides it again after the seconds you set. Keep alert media hidden (eye button) until a trigger shows it. Move to zone puts it in the middle of a zone (draw one with Zone in the toolbar, for example on the stream) and moves it back to where it was after the seconds you set; with Play its videos, its videos and clips start from the beginning when it arrives and stop when it goes back.</p>
+        <details class="trig-help" ${localStorage.getItem('sc-trig-help-open') === '1' ? 'open' : ''}><summary>${I('help', 13)}How these steps work</summary><p class="tw-note">Show makes the item (or group) visible on stream, restarts videos, and hides it again after the seconds you set. Keep alert media hidden (eye button) until a trigger shows it. Move to zone puts it in the middle of a zone (draw one with Zone in the toolbar, for example on the stream) and moves it back to where it was after the seconds you set; with Play its videos, its videos and clips start from the beginning when it arrives and stop when it goes back.</p></details>
       </div>` : ''}
     </div>`;
   }
@@ -353,7 +353,14 @@
     if (sum) sum.innerHTML = `<b>${esc(t.name)}</b><small>${esc(k.label)}: ${esc(s.what)} → ${esc(s.acts)}</small>`;
   }
   for (const ev of ['input', 'change']) tPanel.addEventListener(ev, onFieldChange);
-  tPanel.addEventListener('toggle', (e) => { if (e.target.classList.contains('tw-sim')) localStorage.setItem('sc-sim-open', e.target.open ? '1' : '0'); }, true);
+  tPanel.addEventListener('toggle', (e) => {
+    if (e.target.classList.contains('tw-sim')) localStorage.setItem('sc-sim-open', e.target.open ? '1' : '0');
+    // The explanation under trigger steps: open or closed for every trigger at once, remembered.
+    if (e.target.classList.contains('trig-help')) {
+      localStorage.setItem('sc-trig-help-open', e.target.open ? '1' : '0');
+      for (const d of tPanel.querySelectorAll('.trig-help')) if (d.open !== e.target.open) d.open = e.target.open;
+    }
+  }, true);
   // Typing in the Studio never triggers canvas shortcuts.
   for (const p of ['#panel-triggers', '#panel-emotes', '#panel-widgets', '#panel-live']) $(p).addEventListener('keydown', (e) => { if (e.target.matches('input, select, textarea')) e.stopPropagation(); });
 

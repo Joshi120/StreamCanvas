@@ -932,3 +932,10 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 #pick-banner .btn { background: rgba(0,0,0,.25); border-color: rgba(255,255,255,.3); color: #fff; }
 .trig-action .ibtn.pick { color: #d6c2ff; }
 .trig-action .ibtn.pick:hover { background: var(--accent-soft); color: #fff; }
+/* trigger steps: collapsible explanation */
+.trig-help { margin-top: 8px; }
+.trig-help summary { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--muted); font-size: 11.5px; list-style: none; user-select: none; }
+.trig-help summary::-webkit-details-marker { display: none; }
+.trig-help summary:hover { color: var(--text); }
+.trig-help[open] summary { color: #d6c2ff; }
+.trig-help .tw-note { margin-top: 4px; }
