@@ -126,6 +126,11 @@
   function setupUser() {
     setMyCursor();
     $('#user-name').textContent = S.me.displayName;
+    // Your role on the canvas you're looking at.
+    const roleText = S.canvas ? (S.canvas.role === 'owner' ? 'Owner' : 'Moderator') : '';
+    $('#user-role').textContent = roleText;
+    $('#user-role').className = 'role-badge ' + (S.canvas && S.canvas.role === 'mod' ? 'mod' : 'owner');
+    $('#user-role').title = (S.canvas && S.canvas.role === 'mod' ? 'You are a moderator on this canvas' : 'This is your canvas') + (S.account.isAdmin ? ' · you are also an admin' : '');
     if (S.me.avatar) $('#user-avatar').src = S.me.avatar;
     const a = S.account;
     const ownsOne = a.canvases.some((c) => c.role === 'owner');
@@ -1804,7 +1809,40 @@
     shoutout: { name: 'Shoutouts', w: 900, h: 220, fontSize: 40, bgAlpha: 0.85, command: '!so', duration: 12,
       soTitle: 'Go follow {name}!', soText: 'Last seen playing {game}' },
     goal: { name: 'Goal', w: 820, h: 120, fontSize: 34, bgAlpha: 0.85, goalKind: 'follows', goalLabel: 'Follower goal', current: 0, target: 50 },
+    timer: { name: 'Timer', w: 560, h: 220, fontSize: 96, bgAlpha: 0.6, timerMode: 'countdown', label: 'Starting in', doneText: 'Starting now!',
+      durationSec: 300, remainingSec: 300, running: false, endsAt: 0, startedAt: 0, elapsedSec: 0, untilTime: '20:00', hideWhenDone: false,
+      addSub: 60, addGift: 60, addBits: 10, addFollow: 0, maxSec: 0 },
   };
+  // "1:30:00", "5:00", "90" (seconds) or "10m" → seconds
+  function parseDuration(text) {
+    const t = String(text).trim().toLowerCase();
+    let m;
+    if ((m = /^(\d+(?:\.\d+)?)\s*(h|m|s)$/.exec(t))) return Math.round(Number(m[1]) * { h: 3600, m: 60, s: 1 }[m[2]]);
+    if (/^\d+(:\d{1,2}){0,2}$/.test(t)) return t.split(':').map(Number).reduce((a, n) => a * 60 + n, 0);
+    return NaN;
+  }
+  const fmtDur = (sec) => window.SceneRendererTimer.fmtTime(sec);
+  function timerCmd(kind, arg) {
+    const it = selItems()[0];
+    if (!it || it.widget !== 'timer') return;
+    const now = Date.now();
+    mutate(() => {
+      const count = it.timerMode === 'countup';
+      if (kind === 'start') {
+        if (count) it.startedAt = now; else { if (it.remainingSec <= 0) it.remainingSec = it.durationSec; it.endsAt = now + it.remainingSec * 1000; }
+        it.running = true;
+      } else if (kind === 'pause') {
+        if (count) it.elapsedSec += Math.max(0, (now - it.startedAt) / 1000); else it.remainingSec = Math.max(0, (it.endsAt - now) / 1000);
+        it.running = false;
+      } else if (kind === 'reset') {
+        it.running = false; it.remainingSec = it.durationSec; it.elapsedSec = 0; it.endsAt = 0; it.startedAt = 0;
+      } else if (kind === 'add') {
+        if (count) { if (it.running) it.startedAt -= arg * 1000; else it.elapsedSec = Math.max(0, it.elapsedSec + arg); }
+        else if (it.running) it.endsAt = Math.max(now, it.endsAt + arg * 1000);
+        else it.remainingSec = Math.max(0, it.remainingSec + arg);
+      }
+    });
+  }
   function addWidget(kind) {
     const d = WIDGET_DEFAULTS[kind];
     if (!d) return null;
@@ -1824,7 +1862,7 @@
   }
   function widgetProps(it) {
     const tpl = (key, label, ph) => `<label class="row"><span>${label}</span><input type="text" data-key="${key}" data-kind="text" maxlength="200" placeholder="${ph || ''}" spellcheck="false"></label>`;
-    let h = `<div class="subhead">${{ chat: 'Chat box', alerts: 'Alerts', shoutout: 'Shoutouts', goal: 'Goal bar' }[it.widget]}</div>`;
+    let h = `<div class="subhead">${{ chat: 'Chat box', alerts: 'Alerts', shoutout: 'Shoutouts', goal: 'Goal bar', timer: 'Timer' }[it.widget]}</div>`;
     if (it.widget === 'chat') {
       h += rangeField('maxLines', 'Lines', 1, 60, 1, 'int', '')
         + rangeField('fadeAfter', 'Fade after', 0, 120, 1, 'int', 's')
@@ -1843,6 +1881,24 @@
         + rangeField('duration', 'Show for', 2, 60, 1, 'int', 's')
         + tpl('soTitle', 'Title', '{name}') + tpl('soText', 'Line', '{game}')
         + `<p class="tip">A mod or you types “${esc(it.command)} name” in chat. {name}, {game} (last game streamed), {title} and {login} are filled in.</p>`;
+    } else if (it.widget === 'timer') {
+      const m = it.timerMode;
+      h += `<label class="row"><span>Type</span><select data-key="timerMode" data-kind="text">${[['countdown', 'Countdown'], ['until', 'Until a time'], ['countup', 'Stopwatch'], ['uptime', 'Stream uptime'], ['subathon', 'Subathon']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`
+        + `<label class="row"><span>Label</span><input type="text" data-key="label" data-kind="text" maxlength="80" placeholder="Starting in"></label>`;
+      if (m === 'countdown' || m === 'subathon') {
+        h += `<label class="row"><span>Length</span><input type="text" id="timer-dur" value="${fmtDur(it.durationSec)}" title="For example 5:00, 1:30:00, 90s or 10m" spellcheck="false"></label>`;
+      }
+      if (m === 'until') h += `<label class="row"><span>Until</span><input type="time" data-key="untilTime" data-kind="text"></label><p class="tip">Counts down to that time of day on the computer running OBS.</p>`;
+      if (m !== 'countup' && m !== 'uptime') h += `<label class="row"><span>When done</span><input type="text" data-key="doneText" data-kind="text" maxlength="80" placeholder="Starting now!"></label>` + checkField('hideWhenDone', 'Hide from stream when done');
+      if (m === 'countdown' || m === 'subathon' || m === 'countup') {
+        h += `<div class="btnrow">${it.running ? btn('timerPause', 'pause', 'Pause', 'Pause') : btn('timerStart', 'play', 'Start (also on stream)', 'Start')}${btn('timerReset', 'reload', 'Back to the start', 'Reset')}${btn('timerMinus', 'minus', 'One minute less', '1 min')}${btn('timerPlus', 'plus', 'One minute more', '1 min')}</div>`;
+      }
+      if (m === 'uptime') h += `<p class="tip">Starts by itself when you go live and shows “Offline” otherwise (needs the Twitch app keys, as on Render).</p>`;
+      if (m === 'subathon') {
+        h += `<div class="subhead">Time added</div><div class="grid2">${numField('addSub', 'Sub s')}${numField('addGift', 'Gift s')}${numField('addBits', '100 bits s', 'num')}${numField('addFollow', 'Follow s')}</div>`
+          + `<label class="row"><span>Max</span><input type="text" id="timer-max" value="${it.maxSec ? fmtDur(it.maxSec) : ''}" placeholder="no limit" title="The timer never goes above this, for example 12:00:00" spellcheck="false"></label>`
+          + `<p class="tip">Seconds added per sub, per gifted sub, per 100 bits and per follow while chat is read (follows need Connect in Triggers).</p>`;
+      }
     } else if (it.widget === 'goal') {
       h += `<label class="row"><span>Counts</span>${seg('goalKind', [['follows', 'Follows'], ['subs', 'Subs'], ['bits', 'Bits'], ['manual', 'Manual']])}</label>`
         + `<label class="row"><span>Label</span><input type="text" data-key="goalLabel" data-kind="text" maxlength="80"></label>`
@@ -1856,7 +1912,7 @@
       ${colorField('color', 'Text')}${colorField('accent', 'Accent')}
       <label class="row"><span>Background</span><input type="color" data-key="bgColor" data-kind="text"><input type="range" data-key="bgAlpha" data-kind="pct" min="0" max="100" step="1"><output data-out="bgAlpha" data-unit="%"></output></label>
       ${rangeField('radius', 'Corners', 0, 100, 1, 'int', 'px')}`;
-    if (it.widget !== 'goal') h += `<div class="btnrow">${btn('wtest', 'play', 'Show sample content here and on stream', 'Test')}</div>`;
+    if (it.widget !== 'goal' && it.widget !== 'timer') h += `<div class="btnrow">${btn('wtest', 'play', 'Show sample content here and on stream', 'Test')}</div>`;
     return h;
   }
 
@@ -2168,10 +2224,20 @@
     if (!inp) return;
     applyProp(inp.dataset.key, parseInput(inp));
     commitProps();
-    if (['url', 'shape', 'w', 'h', 'volume', 'fx'].includes(inp.dataset.key)) renderProps();
+    if (['url', 'shape', 'w', 'h', 'volume', 'fx', 'timerMode'].includes(inp.dataset.key)) renderProps();
   });
   // Drawing colour and effect preview (not plain item properties).
   propsEl.addEventListener('change', (e) => {
+    if (e.target.id === 'timer-dur' || e.target.id === 'timer-max') {
+      const it = selItems()[0];
+      const sec = e.target.value.trim() === '' && e.target.id === 'timer-max' ? 0 : parseDuration(e.target.value);
+      if (!it || !Number.isFinite(sec) || (e.target.id === 'timer-dur' && sec < 1)) { toast('Write a time like 5:00, 1:30:00, 90s or 10m', 'warn'); renderProps(); return; }
+      mutate(() => {
+        if (e.target.id === 'timer-max') it.maxSec = sec;
+        else { it.durationSec = sec; if (!it.running) it.remainingSec = sec; }
+      });
+      return;
+    }
     if (e.target.id === 'draw-recolor') {
       const c = e.target.value;
       mutate(() => selItems().forEach((it) => { if (it.type === 'draw') it.strokes.forEach((st) => { st.c = c; }); }));
@@ -2250,6 +2316,8 @@
       },
       drawContinue: () => { const it = selItems()[0]; if (it && it.type === 'draw') setDrawMode(true, it.id); },
       drawUndo: () => mutate(() => { const it = selItems()[0]; if (it && it.type === 'draw' && it.strokes.length) it.strokes.pop(); }),
+      timerStart: () => timerCmd('start'), timerPause: () => timerCmd('pause'), timerReset: () => timerCmd('reset'),
+      timerPlus: () => timerCmd('add', 60), timerMinus: () => timerCmd('add', -60),
       goalPlus: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current += 1; })),
       goalMinus: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current = Math.max(0, it.current - 1); })),
       goalReset: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current = 0; })),

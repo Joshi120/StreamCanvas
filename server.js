@@ -281,6 +281,20 @@ function sanitizeItem(it, uid) {
         command: str(it.command, '!so', 30).trim().toLowerCase() || '!so', duration: num(it.duration, 12, 2, 120),
         soTitle: str(it.soTitle, 'Go follow {name}!', 200), soText: str(it.soText, 'Last seen playing {game}', 200),
       });
+    } else if (w === 'timer') {
+      // Times are wall-clock milliseconds, so the editor and OBS show the same moment.
+      const dur = num(it.durationSec, 300, 1, 864000);
+      Object.assign(o, {
+        timerMode: oneOf(it.timerMode, ['countdown', 'until', 'countup', 'uptime', 'subathon'], 'countdown'),
+        label: str(it.label, 'Starting in', 80), doneText: str(it.doneText, 'Starting now!', 80),
+        durationSec: dur, remainingSec: num(it.remainingSec, dur, 0, 1e7),
+        running: bool(it.running, false), endsAt: num(it.endsAt, 0, 0, 1e15),
+        startedAt: num(it.startedAt, 0, 0, 1e15), elapsedSec: num(it.elapsedSec, 0, 0, 1e9),
+        untilTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(it.untilTime || '') ? it.untilTime : '20:00',
+        hideWhenDone: bool(it.hideWhenDone, false),
+        addSub: num(it.addSub, 60, 0, 86400), addGift: num(it.addGift, 60, 0, 86400),
+        addBits: num(it.addBits, 10, 0, 86400), addFollow: num(it.addFollow, 0, 0, 86400), maxSec: num(it.maxSec, 0, 0, 1e7),
+      });
     } else if (w === 'goal') {
       Object.assign(o, {
         goalKind: oneOf(it.goalKind, ['follows', 'subs', 'bits', 'manual'], 'follows'),
@@ -400,7 +414,7 @@ function sanitizeScene(s, uid) {
   return out;
 }
 const FX_KINDS = ['none', 'dvd', 'spin', 'pulse', 'float', 'wiggle', 'rainbow', 'blink'];
-const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal'];
+const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer'];
 const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'];
 
 // Default "New media" zone: right of the stream with a gap, so new things never land on stream.
@@ -707,7 +721,7 @@ function logActivity(ownerId, who, verb, target, itemId) {
 const KIND_NAMES = { image: 'image', video: 'video', text: 'text', shape: 'shape', web: 'browser source', draw: 'drawing' };
 function itemLabel(it) {
   if (!it) return 'an item';
-  let kind = it.type === 'widget' ? ({ chat: 'chat box', alerts: 'alerts', shoutout: 'shoutouts', goal: 'goal bar' }[it.widget] || 'widget')
+  let kind = it.type === 'widget' ? ({ chat: 'chat box', alerts: 'alerts', shoutout: 'shoutouts', goal: 'goal bar', timer: 'timer' }[it.widget] || 'widget')
     : it.type === 'image' && /\.(gif|apng)(\?|$)/i.test(it.src || '') ? 'GIF' : it.type === 'web' && /clips\.twitch\.tv/.test(it.url || '') ? 'Twitch clip' : KIND_NAMES[it.type] || it.type;
   return it.name && it.name.toLowerCase() !== kind.toLowerCase() ? `${kind} “${it.name}”` : kind;
 }
@@ -717,6 +731,8 @@ function itemVerb(old, it) {
   if (changed.has('visible')) return it.visible ? 'showed' : 'hid';
   if (changed.has('locked')) return it.locked ? 'locked' : 'unlocked';
   if (changed.has('playToken') || changed.has('playing')) return it.playing === false ? 'stopped' : 'played';
+  if (it.widget === 'timer' && changed.has('running')) return it.running ? 'started' : 'paused';
+  if (it.widget === 'timer' && (changed.has('endsAt') || changed.has('remainingSec') || changed.has('elapsedSec'))) return 'changed the time of';
   if (changed.has('muted') && only('muted', 'volume')) return it.muted ? 'muted' : 'unmuted';
   if (changed.has('strokes')) return 'drew on';
   if (changed.has('fx') || changed.has('fxSpeed')) return 'changed the effect of';
@@ -990,6 +1006,32 @@ async function feedWidgets(uid, sc, ev, simulated) {
       months: ev.months || 0, reward: ev.reward ? ev.reward.title : '', message: alertKind === 'raid' ? '' : String(ev.text || '').replace(alertKind === 'cheer' ? /(^|\s)[a-z]+\d+(?=\s|$)/gi : /$^/, ' ').replace(/\s+/g, ' ').trim().slice(0, 300),
     } });
   }
+  // Subathon timers get more time for subs, gift subs, bits and follows.
+  if (!simulated) {
+    const subathons = widgetsOf(sc, 'timer').filter((t) => t.timerMode === 'subathon');
+    if (subathons.length) {
+      const ids = new Set(subathons.map((t) => t.id));
+      const extra = (t) => ev.kind === 'sub' ? t.addSub : ev.kind === 'gift' ? t.addGift * (ev.count || 1)
+        : ev.kind === 'follow' ? t.addFollow : ev.kind === 'message' && ev.bits ? t.addBits * (ev.bits / 100) : 0;
+      if (subathons.some((t) => extra(t) > 0)) {
+        const now = Date.now();
+        serverChange(uid, (s2) => {
+          for (const t of s2.items) {
+            if (!ids.has(t.id)) continue;
+            const add = extra(t);
+            if (!add) continue;
+            if (t.running) {
+              let left = Math.max(0, (t.endsAt - now) / 1000) + add;
+              if (t.maxSec) left = Math.min(left, t.maxSec);
+              t.endsAt = now + left * 1000;
+            } else {
+              t.remainingSec = t.maxSec ? Math.min(t.remainingSec + add, t.maxSec) : t.remainingSec + add;
+            }
+          }
+        });
+      }
+    }
+  }
   // Goals count up by themselves.
   if (!simulated) {
     const add = { follows: ev.kind === 'follow' ? 1 : 0, subs: ev.kind === 'sub' ? 1 : ev.kind === 'gift' ? ev.count || 1 : 0, bits: ev.kind === 'message' ? ev.bits || 0 : 0 };
@@ -1016,6 +1058,10 @@ async function pollLive() {
         if (!st || st.since < Date.parse(info.startedAt)) sessionStats.set(uid, Object.assign(newStats(), { since: Date.parse(info.startedAt) }));
       }
       liveInfo.set(uid, { ...info, channel: ch, at: Date.now() });
+      // Uptime timers follow the stream: they start when it starts, and show offline when it ends.
+      const startMs = info.live ? Date.parse(info.startedAt) || 0 : 0;
+      const up = widgetsOf(getScene(uid), 'timer').filter((t) => t.timerMode === 'uptime' && t.startedAt !== startMs);
+      if (up.length) { const ids = new Set(up.map((t) => t.id)); serverChange(uid, (s2) => { for (const t of s2.items) if (ids.has(t.id)) t.startedAt = startMs; }); }
       toRoom(uid, { type: 'live', info: liveInfo.get(uid), stats: statsView(sessionStats.get(uid)) });
     } catch (e) { /* try again next round */ }
   }

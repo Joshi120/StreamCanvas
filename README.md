@@ -101,6 +101,8 @@ The whole middle of the page is the canvas. The purple frame is your stream: any
 | Stream preview | **Preview** button toggles it (**H**); the arrow next to it picks the source: Twitch player, screen/window capture, or a camera such as OBS Virtual Camera |
 | Player controls | **Player** next to Preview controls the Twitch preview: live or offline, play/pause, **Go live** (jump back to live), **Reload**, sound on/off with volume, and quality. Only for you: it starts muted so it doesn't echo your stream, and nothing reaches the stream |
 
+**Help:** the **?** in the top bar opens a quick tour. **What's new** pops up once after an update (and is in the account menu). Your role on the canvas (Owner or Moderator) shows next to your name.
+
 ## Studio (right side)
 
 A soundboard for your stream. Drop sound files (MP3, WAV, OGG, M4A, AAC, FLAC, OPUS) onto it or click **Add sounds**. Each sound has its own controls:
@@ -128,6 +130,7 @@ The **Widgets** tab adds built-in widgets to your canvas. Like other new items t
 | Alerts | Follows, subs, gift subs, raids, cheers and channel points (each can be switched off), one after another. Write your own text with {name}, {amount} and {reward} |
 | Shoutouts | A mod or you types `!so name` (the command can be changed): the channel's avatar, name and last game appear for a few seconds |
 | Goal bar | A follower, sub (gift subs count) or bits goal that fills up by itself, or a manual one with +, − and Reset |
+| Timer | **Countdown** ("Starting in 5:00", length like 5:00, 1:30:00, 90s or 10m), **Until a time** (counts down to e.g. 20:00), **Stopwatch**, **Stream uptime** (starts by itself when you go live; needs the Twitch app keys) or **Subathon** (a countdown that gains time per sub, gift sub, 100 bits and follow, with an optional maximum). Start, Pause, Reset and ±1 min in its settings; a text when it is done, optionally hidden from stream then |
 
 Follows and channel points for alerts need **Connect** in the Triggers tab. Avatars and games in shoutouts need the Twitch app keys (set on Render).
 

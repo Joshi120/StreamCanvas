@@ -387,8 +387,55 @@
     },
   });
 
+  // ---------------------------------------------------------------- timers
+  // Where a timer stands at "now" (ms). Countdowns round up (shows 0:01 until it is really over).
+  function timerState(it, now) {
+    const m = it.timerMode;
+    if (m === 'countup') return { sec: Math.floor(it.running ? it.elapsedSec + (now - it.startedAt) / 1000 : it.elapsedSec) };
+    if (m === 'uptime') return it.startedAt ? { sec: Math.floor((now - it.startedAt) / 1000) } : { offline: true };
+    let left;
+    if (m === 'until') {
+      const [h, mi] = String(it.untilTime || '20:00').split(':').map(Number);
+      const t = new Date(now);
+      t.setHours(h, mi, 0, 0);
+      let target = t.getTime();
+      if (target < now - 6 * 3600e3) target += 86400e3; // more than 6 h ago: it means tomorrow
+      left = (target - now) / 1000;
+    } else left = it.running ? (it.endsAt - now) / 1000 : it.remainingSec;
+    return { sec: Math.max(0, Math.ceil(left)), done: left <= 0 };
+  }
+  function fmtTime(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    const d = Math.floor(sec / 86400), h = Math.floor(sec / 3600) % 24, m = Math.floor(sec / 60) % 60, s = sec % 60;
+    const mm = String(m).padStart(h || d ? 2 : 1, '0'), ss = String(s).padStart(2, '0');
+    return (d ? `${d}d ` : '') + (h || d ? `${h}:` : '') + `${mm}:${ss}`;
+  }
+  global.SceneRendererTimer = { timerState, fmtTime };
+
   // ---------------------------------------------------------------- widgets
   Object.assign(SceneRenderer.prototype, {
+    tickTimer(rec) {
+      const it = rec.w.it, el = rec.inner, st = timerState(it, Date.now());
+      const done = !!st.done, off = !!st.offline;
+      const label = done ? '' : off ? '' : it.label;
+      const text = off ? 'Offline' : done ? it.doneText : fmtTime(st.sec);
+      if (rec.w.tLabel !== label) { rec.w.tLabel = label; el.querySelector('.sc-timer-label').textContent = label; }
+      if (rec.w.tText !== text) { rec.w.tText = text; el.querySelector('.sc-timer-time').textContent = text; }
+      el.classList.toggle('sc-timer-done', done);
+      el.classList.toggle('sc-timer-off', off);
+      el.classList.toggle('sc-timer-small', done && text.length > 8);
+      // "Hide when done": gone from stream, faint in the editor.
+      el.style.visibility = it.hideWhenDone && done && this.mode !== 'editor' ? 'hidden' : '';
+      el.style.opacity = it.hideWhenDone && done && this.mode === 'editor' ? '.35' : '';
+    },
+    ensureTimerTick() {
+      if (this.timerTimer) return;
+      this.timerTimer = setInterval(() => {
+        let any = false;
+        for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'timer') { any = true; this.tickTimer(rec); }
+        if (!any) { clearInterval(this.timerTimer); this.timerTimer = null; }
+      }, 250);
+    },
     // Live data from the server: chat lines, alerts, shoutouts.
     feed(msg) {
       if (msg.widget === 'chat-history') { this.chat = (msg.lines || []).slice(-80); this.redrawChat(); return; }
@@ -457,6 +504,13 @@
           const fade = it.fadeAfter > 0 && !editor ? ` style="animation-delay:${Math.max(0, (l.at + it.fadeAfter * 1000 - now) / 1000).toFixed(2)}s"` : '';
           return `<div class="sc-line${fade ? ' sc-fading' : ''}"${fade}><span class="sc-name" style="color:${escHtml(l.color || nameColor(l.login))}">${escHtml(l.name)}</span>${l.action ? ' ' : '<span class="sc-colon">:</span> '}<span class="sc-msg${l.action ? ' sc-action' : ''}">${body}</span></div>`;
         }).join('');
+        return;
+      }
+      if (it.widget === 'timer') {
+        if (!el.querySelector('.sc-timer-time')) el.innerHTML = '<div class="sc-timer-label"></div><div class="sc-timer-time"></div>';
+        rec.w.tLabel = rec.w.tText = null;
+        this.tickTimer(rec);
+        this.ensureTimerTick();
         return;
       }
       if (it.widget === 'goal') {

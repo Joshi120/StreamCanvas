@@ -1,0 +1,50 @@
+[
+  {
+    "id": "timer",
+    "title": "Timers, help and a new name",
+    "items": [
+      "New widget: Timer. Countdowns (\"Starting in 5:00\" or until a clock time), stopwatch, stream uptime and subathon timers that grow with subs, gift subs, bits and follows.",
+      "Horizyx by Lykai: new name and a black hole logo.",
+      "Player controls next to Preview: play/pause, go live, reload, sound and quality of the Twitch preview (only for you).",
+      "Help (?) in the top bar with a quick tour, this What's new window, and your role next to your name."
+    ]
+  },
+  {
+    "id": "layers",
+    "title": "Layers, activity and drawing",
+    "items": [
+      "Layers (toolbar): an optional list of everything on the canvas with search, show/hide, lock, rename, groups and drag to reorder.",
+      "Activity box next to who's online: who changed what, in plain words.",
+      "Draw (P): freehand lines anywhere, even live on stream. Long lines no longer stop.",
+      "Effects: DVD bounce, spin, pulse, float, wiggle, rainbow and blink for any item.",
+      "Request your own canvas from the login page or, for moderators, from the canvas switcher."
+    ]
+  },
+  {
+    "id": "library",
+    "title": "Library and Twitch clips",
+    "items": [
+      "Library (toolbar): everything you ever uploaded, used or not. Click or drag it onto the canvas.",
+      "Twitch clips: add a clip by its link; it plays in Twitch's clip player.",
+      "Emote picker: falls back to other sizes when an emote won't load, and shows every channel emote."
+    ]
+  },
+  {
+    "id": "obs",
+    "title": "OBS setup and Stream check",
+    "items": [
+      "OBS setup: drag a button into OBS and the browser source is created at the right size.",
+      "Stream check: a count of things to look at, like a missing or outdated overlay, the wrong size, media that doesn't load or an unfinished trigger."
+    ]
+  },
+  {
+    "id": "widgets",
+    "title": "Widgets, Live, Triggers and Emotes",
+    "items": [
+      "Widgets: chat box, alerts, shoutouts and goal bars, fed live from your chat.",
+      "Live: stream status, viewers, uptime, per-stream counters and your chat.",
+      "Triggers: chat commands, channel points, cheers, subs, raids and follows play sounds and show things on stream.",
+      "Emotes: chat emotes fly across the stream; place Twitch, 7TV, BTTV and FFZ emotes from the picker."
+    ]
+  }
+]

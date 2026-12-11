@@ -502,7 +502,7 @@
     // Don't redraw under someone typing; and only when something this tab shows changed.
     const typing = document.activeElement && panel.contains(document.activeElement) && document.activeElement.matches('input[type=text], input[type=number], input[type=search], input[type=range]');
     const sc = scene();
-    const sig = current + JSON.stringify(current === 'widgets' ? [sc.items.filter((i) => i.type === 'widget').map((i) => [i.id, i.name, i.widget, i.visible, i.current, i.target]), SC.S.sel, status.channel, status.chat]
+    const sig = current + JSON.stringify(current === 'widgets' ? [sc.items.filter((i) => i.type === 'widget').map((i) => [i.id, i.name, i.widget, i.visible, i.current, i.target, i.running]), SC.S.sel, status.channel, status.chat]
       : current === 'live' ? [status.channel, status.chat, live.overlays]
       : [sc.triggers, sc.emoteFx, sc.chat, status, (sc.sounds || []).map((s) => s.id + s.name),
         current === 'triggers' ? [sc.items.map((i) => i.id + i.name), (sc.groups || []).map((g) => g.id + g.name)] : 0]);
@@ -523,6 +523,7 @@
     alerts: { icon: 'star', title: 'Alerts', text: 'Follows, subs, gift subs, raids, cheers and channel points pop up on stream.' },
     shoutout: { icon: 'users', title: 'Shoutouts', text: 'A mod types “!so name”: their avatar, name and last game appear.' },
     goal: { icon: 'flag', title: 'Goal bar', text: 'Follower, sub or bits goal that fills up by itself, or count by hand.' },
+    timer: { icon: 'clock', title: 'Timer', text: 'Countdown (“Starting in 5:00” or until a time), stopwatch, stream uptime or a subathon timer.' },
   };
   function renderWidgets() {
     const list = scene().items.filter((i) => i.type === 'widget');
@@ -535,8 +536,8 @@
         <div class="trig-actions-head">On your canvas</div>
         ${list.length ? `<ul class="wg-list">${list.map((it) => `<li class="${sel.has(it.id) ? 'sel' : ''}" data-id="${it.id}">
           <span class="kind">${I(WIDGETS[it.widget].icon, 14)}</span>
-          <button class="wg-name" data-act="show" title="Select and show on the canvas"><b>${esc(it.name)}</b><small>${WIDGETS[it.widget].title}${it.widget === 'goal' ? ` · ${it.current} / ${it.target}` : ''}${it.visible ? '' : ' · hidden'}</small></button>
-          ${it.widget !== 'goal' ? `<button class="ibtn" data-act="wtest" title="Show sample content">${I('play', 14)}</button>` : ''}
+          <button class="wg-name" data-act="show" title="Select and show on the canvas"><b>${esc(it.name)}</b><small>${WIDGETS[it.widget].title}${it.widget === 'goal' ? ` · ${it.current} / ${it.target}` : ''}${it.widget === 'timer' && it.running ? ' · running' : ''}${it.visible ? '' : ' · hidden'}</small></button>
+          ${it.widget !== 'goal' && it.widget !== 'timer' ? `<button class="ibtn" data-act="wtest" title="Show sample content">${I('play', 14)}</button>` : ''}
         </li>`).join('')}</ul>` : '<p class="tw-note">No widgets yet. Add one above.</p>'}
       </div>`;
   }

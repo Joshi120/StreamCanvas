@@ -52,6 +52,14 @@ iframe.sc-inner { background: transparent; color-scheme: normal; }
 .sc-goal-track { height: .55em; border-radius: .3em; background: rgba(255,255,255,.15); overflow: hidden; }
 .sc-goal-fill { height: 100%; border-radius: inherit; background: var(--w-accent); transition: width .8s cubic-bezier(.2,.8,.2,1); }
 .sc-goal-fill.done { box-shadow: 0 0 .6em var(--w-accent); }
+.sc-w-timer { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .05em; padding: .2em .5em; background: var(--w-bg); border-radius: var(--w-radius); text-align: center; }
+.sc-timer-label { font-size: .38em; font-weight: 700; text-transform: uppercase; letter-spacing: .12em; color: var(--w-accent); }
+.sc-timer-label:empty { display: none; }
+.sc-timer-time { font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.05; white-space: nowrap; }
+.sc-timer-done .sc-timer-time { color: var(--w-accent); animation: sc-timer-pulse 1.2s ease-in-out infinite; }
+.sc-timer-small .sc-timer-time { font-size: .62em; white-space: normal; }
+.sc-timer-off .sc-timer-time { opacity: .55; font-size: .62em; }
+@keyframes sc-timer-pulse { 50% { transform: scale(1.06); } }
 .sc-ph { display: grid; place-items: center; width: 100%; height: 100%; box-sizing: border-box; border: 2px dashed rgba(145,70,255,.7); border-radius: var(--w-radius); color: rgba(255,255,255,.75); font-size: .7em; text-align: center; padding: .4em; }
 
 /* editor-only helpers */
