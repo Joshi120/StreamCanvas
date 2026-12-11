@@ -420,12 +420,35 @@
     renderAll();
   }
   function replay(fromStr, toStr) {
-    const change = ScenePatch.diff(JSON.parse(fromStr), JSON.parse(toStr));
-    if (change) ScenePatch.apply(S.scene, change);
+    const from = JSON.parse(fromStr), to = JSON.parse(toStr);
+    const change = ScenePatch.diff(from, to);
+    if (change) {
+      // Groups are merged, not replaced: groups other people made or removed meanwhile stay as they are.
+      delete change.groups;
+      ScenePatch.apply(S.scene, change);
+      S.scene.groups = mergeGroups(S.scene.groups || [], from.groups || [], to.groups || []);
+    }
+    // Items this step brings back (perhaps deleted by someone else since) get their group back too.
+    const have = new Set(S.scene.groups.map((g) => g.id));
+    for (const g of to.groups || []) {
+      if (!have.has(g.id) && S.scene.items.some((i) => i.groupId === g.id)) { S.scene.groups.push(ScenePatch.clone(g)); have.add(g.id); }
+    }
     normalizeGroups();
     S.sel = S.sel.filter((id) => byId(id));
     renderAll();
     save();
+  }
+  // Apply only the group changes of one step (from -> to) to the current group list.
+  function mergeGroups(cur, from, to) {
+    const before = new Map(from.map((g) => [g.id, JSON.stringify(g)]));
+    const after = new Map(to.map((g) => [g.id, g]));
+    const out = cur.filter((g) => !(before.has(g.id) && !after.has(g.id)));
+    for (const g of to) {
+      if (before.get(g.id) === JSON.stringify(g)) continue;
+      const n = out.findIndex((x) => x.id === g.id);
+      if (n >= 0) out[n] = ScenePatch.clone(g); else out.push(ScenePatch.clone(g));
+    }
+    return out;
   }
   function undo() { const e = S.history.pop(); if (!e) return; S.future.push(e); replay(e.after, e.before); }
   function redo() { const e = S.future.pop(); if (!e) return; S.history.push(e); replay(e.before, e.after); }

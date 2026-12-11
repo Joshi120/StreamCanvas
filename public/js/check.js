@@ -272,6 +272,7 @@
     }
     if (prevEvent) prevEvent(msg);
   };
-  SC.renderer.onMediaState = update;
+  // The renderer only exists once the editor has loaded the canvas.
+  (function hookRenderer() { if (SC.renderer) SC.renderer.onMediaState = update; else setTimeout(hookRenderer, 100); })();
   SC.openObsSetup = openSetup;
 })();

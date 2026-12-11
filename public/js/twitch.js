@@ -533,7 +533,7 @@
   // ------------------------------------------------------------ rendering + live updates
   let lastSig = '';
   function renderPanels(force) {
-    if (current === 'sounds') return;
+    if (current === 'sounds' || !scene()) return; // the canvas is still loading
     const panel = $('#panel-' + current);
     // Don't redraw under someone typing; and only when something this tab shows changed.
     const typing = document.activeElement && panel.contains(document.activeElement) && document.activeElement.matches('input[type=text], input[type=number], input[type=search], input[type=range]');
