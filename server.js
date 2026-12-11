@@ -1,6 +1,6 @@
 'use strict';
 /*
- * Starmaw — universal stream overlay editor.
+ * Horizyx — universal stream overlay editor.
  * Zero dependencies: plain Node.js (18+) http server.
  *
  *   /eventsub         Twitch EventSub webhook (channel points, follows)
@@ -1748,7 +1748,7 @@ fs.mkdirSync(USERS_DIR, { recursive: true });
 collectGarbageMedia();
 server.listen(cfg.port, cfg.host, () => {
   console.log('');
-  console.log('  Starmaw is running');
+  console.log('  Horizyx is running');
   console.log(`  Editor:  ${cfg.baseUrl}`);
   console.log(`  Data:    ${DATA_DIR}`);
   console.log(`  Twitch login: ${twitchEnabled ? 'enabled' : 'not configured (set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET)'}`);
