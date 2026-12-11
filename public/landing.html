@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lykai</title>
+<meta name="description" content="Lykai: streamer, Novabeast and maker of Horizyx, a stream overlay editor.">
+<link rel="icon" type="image/svg+xml" href="/img/logo.svg">
+<style>
+  :root { color-scheme: dark; --accent: #9146ff; --accent-2: #a970ff; --line: #2c2c37; --muted: #9a9aab; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    min-height: 100vh; display: flex; flex-direction: column; color: #ececf1; font: 15px/1.55 "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(900px 520px at 50% 18%, rgba(145,70,255,.24), transparent 65%),
+                radial-gradient(700px 420px at 85% 95%, rgba(79,163,255,.10), transparent 60%), #0b0b10;
+    overflow-x: hidden;
+  }
+  /* A slow starfield behind everything. */
+  .stars, .stars::after { position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background-image: radial-gradient(1px 1px at 12% 22%, #fff8, transparent), radial-gradient(1px 1px at 78% 14%, #fff9, transparent),
+      radial-gradient(1.5px 1.5px at 34% 68%, #d9c4ffaa, transparent), radial-gradient(1px 1px at 62% 44%, #fff6, transparent),
+      radial-gradient(1px 1px at 88% 72%, #fff8, transparent), radial-gradient(1.5px 1.5px at 22% 88%, #fff7, transparent),
+      radial-gradient(1px 1px at 48% 8%, #fff7, transparent), radial-gradient(1px 1px at 6% 52%, #c9b0ff99, transparent),
+      radial-gradient(1px 1px at 94% 36%, #fff6, transparent), radial-gradient(1.5px 1.5px at 70% 90%, #fff6, transparent);
+    background-size: 640px 640px; animation: drift 180s linear infinite; }
+  .stars::after { content: ""; background-size: 410px 410px; opacity: .6; animation-duration: 120s; }
+  @keyframes drift { to { background-position: 640px 320px; } }
+  @media (prefers-reduced-motion: reduce) { .stars, .stars::after { animation: none; } }
+
+  main { position: relative; z-index: 1; flex: 1; width: min(880px, calc(100vw - 40px)); margin: 0 auto; padding: 72px 0 40px; }
+  .hero { text-align: center; }
+  .hole { width: 148px; height: 148px; margin: 0 auto 10px; display: block; filter: drop-shadow(0 0 40px rgba(145,70,255,.45)); animation: float 9s ease-in-out infinite; }
+  @keyframes float { 50% { transform: translateY(-6px) rotate(2deg); } }
+  @media (prefers-reduced-motion: reduce) { .hole { animation: none; } }
+  h1 { margin: 0; font-size: clamp(44px, 8vw, 72px); letter-spacing: .04em; font-weight: 800;
+    background: linear-gradient(180deg, #fff 30%, #cbb2ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .tag { margin: 6px 0 0; color: var(--muted); font-size: 16px; }
+
+  h2 { margin: 64px 0 16px; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+  .project { display: flex; flex-direction: column; gap: 12px; padding: 22px; border-radius: 16px; text-decoration: none; color: inherit;
+    background: rgba(24,24,32,.82); border: 1px solid var(--line); backdrop-filter: blur(6px); transition: border-color .15s, transform .15s, box-shadow .15s; }
+  .project:hover { border-color: rgba(169,112,255,.7); transform: translateY(-2px); box-shadow: 0 18px 50px rgba(145,70,255,.18); }
+  .project .head { display: flex; align-items: center; gap: 12px; }
+  .project img { width: 44px; height: 44px; }
+  .project h3 { margin: 0; font-size: 19px; }
+  .project .kind { font-size: 12.5px; color: var(--muted); }
+  .project p { margin: 0; color: #c9c9d6; }
+  .project .go { margin-top: auto; align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 9px;
+    background: var(--accent); color: #fff; font-weight: 600; font-size: 14px; }
+  .project:hover .go { background: var(--accent-2); }
+  .project.soon { border-style: dashed; justify-content: center; align-items: center; text-align: center; color: var(--muted); min-height: 180px; }
+  .project.soon:hover { transform: none; box-shadow: none; border-color: var(--line); }
+
+  footer { position: relative; z-index: 1; text-align: center; padding: 24px; color: #6d6d7e; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="stars" aria-hidden="true"></div>
+<main>
+  <section class="hero">
+    <img class="hole" src="/img/logo.svg" alt="">
+    <h1>Lykai</h1>
+    <p class="tag">Streamer, Novabeast and builder of things for streams.</p>
+  </section>
+
+  <h2>Projects</h2>
+  <div class="projects">
+    <a class="project" href="{{BASE}}/">
+      <div class="head">
+        <img src="/img/logo.svg" alt="">
+        <div><h3>Horizyx</h3><div class="kind">Stream overlay editor</div></div>
+      </div>
+      <p>Design your stream overlay on an infinite canvas with your mods, live. Sounds, triggers, widgets and emotes, straight into OBS.</p>
+      <span class="go">Open Horizyx <span aria-hidden="true">→</span></span>
+    </a>
+    <div class="project soon">More coming soon.</div>
+  </div>
+</main>
+<footer>© <span id="year"></span> Lykai</footer>
+<script>document.getElementById('year').textContent = new Date().getFullYear();</script>
+</body>
+</html>

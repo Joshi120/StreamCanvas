@@ -180,7 +180,7 @@ Set them as environment variables (Render: **Environment** tab) or in `config.js
 |---|---|---|---|
 | `PORT` | `port` | 7070 | HTTP port (Render sets this itself) |
 | `HOST` | `host` | 127.0.0.1, or 0.0.0.0 on Render | Network interface. Use 0.0.0.0 so OBS on another PC can load the overlay |
-| `BASE_URL` | `baseUrl` | `RENDER_EXTERNAL_URL`, else http://localhost:7070 | Public address. Must match the Twitch redirect URL |
+| `BASE_URL` | `baseUrl` | `RENDER_EXTERNAL_URL`, else http://localhost:7070 | Public address. Must match the Twitch redirect URL. May include a path, e.g. `https://lykai.dev/horizyx`: the app then lives under `/horizyx` and the domain root shows the Lykai landing page (`public/landing.html`). Old addresses without the path keep working |
 | `DATA_DIR` | `dataDir` | data | Where layouts and uploads are stored |
 | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | `twitchClientId`, `twitchClientSecret` | (empty) | Twitch app keys for login |
 | `ADMIN_TWITCH_LOGINS` | `adminTwitchLogins` | (none) | Comma-separated Twitch logins who approve canvas requests (they always have a canvas) |

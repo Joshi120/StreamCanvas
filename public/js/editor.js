@@ -78,17 +78,17 @@
   // ------------------------------------------------------------------ boot
   async function boot() {
     hydrateIcons();
-    const meRes = await fetch('/api/me');
-    if (meRes.status === 401) { location.href = '/login'; return; }
+    const meRes = await fetch(SC_BASE + '/api/me');
+    if (meRes.status === 401) { location.href = SC_BASE + '/login'; return; }
     S.account = await meRes.json();
     S.me = S.account.user;
     // Which canvas? ?c=<id> if you may open it, else your own, else the first one you moderate.
     const want = new URLSearchParams(location.search).get('c');
     const list = S.account.canvases;
     S.canvas = list.find((c) => c.id === want) || list.find((c) => c.role === 'owner') || list[0];
-    if (!S.canvas) { location.href = '/apply'; return; }
-    const res = await fetch(`/api/c/${encodeURIComponent(S.canvas.id)}/scene`);
-    if (!res.ok) { location.href = '/apply'; return; }
+    if (!S.canvas) { location.href = SC_BASE + '/apply'; return; }
+    const res = await fetch(`${SC_BASE}/api/c/${encodeURIComponent(S.canvas.id)}/scene`);
+    if (!res.ok) { location.href = SC_BASE + '/apply'; return; }
     S.scene = (await res.json()).scene;
     S.scene.groups = S.scene.groups || [];
     const bv = localStorage.getItem('sc-browser-volume');
@@ -102,7 +102,7 @@
     new ResizeObserver(() => $('#canvas-wrap').style.setProperty('--hk-h', hotkeyBarHeight() + 'px')).observe($('#hotkeys'));
   }
   const isOwner = () => S.canvas.role === 'owner';
-  const apiBase = () => `/api/c/${encodeURIComponent(S.canvas.id)}`;
+  const apiBase = () => `${SC_BASE}/api/c/${encodeURIComponent(S.canvas.id)}`;
 
   // Your own mouse pointer: an arrow in your assigned colour with your name next to it (what others see of you).
   // It's a real CSS cursor (SVG), so it moves without any lag. Max cursor size is 128 px, so long names are cut.
@@ -137,10 +137,10 @@
     $('#usermenu-head').innerHTML = `<b>${esc(S.me.displayName)}</b><small>${S.me.provider === 'twitch' ? 'Twitch · ' + esc(S.me.login) : 'Local account'}</small>`;
     // No canvas of your own (e.g. a moderator): link to the request form, or show how the request is doing.
     const requestLink = ownsOne ? '' : a.status === 'pending'
-      ? `<a href="/apply" class="req-pending">${icon('reload', 15)}Your canvas request is waiting<kbd>pending</kbd></a>`
-      : `<a href="/apply">${icon('plus', 15)}${a.status === 'denied' ? 'Request your own canvas again' : 'Request your own canvas'}</a>`;
+      ? `<a href="${SC_BASE}/apply" class="req-pending">${icon('reload', 15)}Your canvas request is waiting<kbd>pending</kbd></a>`
+      : `<a href="${SC_BASE}/apply">${icon('plus', 15)}${a.status === 'denied' ? 'Request your own canvas again' : 'Request your own canvas'}</a>`;
     $('#usermenu-extra').innerHTML =
-      (a.isAdmin ? `<a href="/admin">${icon('check', 15)}Canvas requests${a.pendingRequests ? `<span class="badge">${a.pendingRequests}</span>` : ''}</a>` : '') + requestLink;
+      (a.isAdmin ? `<a href="${SC_BASE}/admin">${icon('check', 15)}Canvas requests${a.pendingRequests ? `<span class="badge">${a.pendingRequests}</span>` : ''}</a>` : '') + requestLink;
     if (a.isAdmin && a.pendingRequests) $('#btn-user').classList.add('has-badge');
 
     // Canvas switcher: shows whose canvas this is, and lets you jump to the others you can edit.
@@ -148,7 +148,7 @@
     $('#canvas-switch').innerHTML = `${c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : ''}<span>${c.role === 'owner' ? 'My canvas' : esc(c.displayName) + "'s canvas"}</span>
       ${c.role === 'mod' ? '<em>moderator</em>' : ''}${a.canvases.length > 1 || !ownsOne ? icon('chevronDown', 14) : ''}`;
     $('#canvas-menu').innerHTML = `<div class="menu-head"><b>Canvases you can edit</b><small>Switch to work on another streamer's canvas</small></div>` +
-      a.canvases.map((x) => `<a href="/editor?c=${encodeURIComponent(x.id)}" class="${x.id === c.id ? 'current' : ''}">
+      a.canvases.map((x) => `<a href="${SC_BASE}/editor?c=${encodeURIComponent(x.id)}" class="${x.id === c.id ? 'current' : ''}">
         ${x.avatar ? `<img src="${esc(x.avatar)}" alt="">` : icon('monitor', 15)}${x.role === 'owner' ? 'My canvas' : esc(x.displayName)}
         <kbd>${x.role === 'owner' ? 'owner' : 'moderator'}</kbd></a>`).join('') +
       (requestLink ? `<div class="menu-sep"></div>${requestLink}` : '');
@@ -495,7 +495,7 @@
   setInterval(() => wsSend({ type: 'ping', t: performance.now() }), 5000);
   function connectLive() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws?c=${encodeURIComponent(S.canvas.id)}&client=${CLIENT_ID}`);
+    ws = new WebSocket(`${proto}://${location.host}${SC_BASE}/ws?c=${encodeURIComponent(S.canvas.id)}&client=${CLIENT_ID}`);
     ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onLive(m); };
     ws.onclose = () => {
       wsReady = false;
@@ -543,7 +543,7 @@
       case 'kicked':
         kicked = true;
         modal({ title: 'Canvas closed', body: `<p>${esc(m.reason || 'You no longer have access to this canvas.')}</p>`, buttons: [{ label: 'OK', primary: true, value: () => 1 }] })
-          .then(() => { location.href = '/editor'; });
+          .then(() => { location.href = SC_BASE + '/editor'; });
         break;
       default: if (SC.onEvent) SC.onEvent(m); // Studio: sound, overlays
     }
@@ -2417,7 +2417,7 @@
       addText, addShape, addWeb, addZone: () => addZone(S.ctxPoint), importFile: () => $('#file-input').click(),
       fitStage, fitAll, togglePreview: () => setPreview({ visible: !S.scene.preview.visible }),
       selectAll: () => setSel(S.scene.items.filter((i) => i.visible && !i.locked).map((i) => i.id)),
-      logout: async () => { await fetch('/auth/logout', { method: 'POST' }); location.href = '/login'; },
+      logout: async () => { await fetch(SC_BASE + '/auth/logout', { method: 'POST' }); location.href = SC_BASE + '/login'; },
     };
     if (C[cmd]) C[cmd]();
   }
@@ -2775,7 +2775,7 @@
     return api;
   }
 
-  const overlayUrl = () => `${location.origin}/overlay/${S.canvas.overlayKey}`;
+  const overlayUrl = () => `${location.origin}${SC_BASE}/overlay/${S.canvas.overlayKey}`;
 
 
   const PRESETS = [[1920, 1080, '1080p (1920 × 1080)'], [2560, 1440, '1440p (2560 × 1440)'], [3840, 2160, '4K (3840 × 2160)'],

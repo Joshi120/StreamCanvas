@@ -12,7 +12,7 @@
   // ------------------------------------------------------------ what's new
   let changelog = null;
   const loadChangelog = () => (changelog ? Promise.resolve(changelog)
-    : fetch('/changelog.json', { cache: 'no-cache' }).then((r) => r.json()).then((j) => (changelog = Array.isArray(j) ? j : [])));
+    : fetch(SC_BASE + '/changelog.json', { cache: 'no-cache' }).then((r) => r.json()).then((j) => (changelog = Array.isArray(j) ? j : [])));
   function showWhatsNew() {
     loadChangelog().then((list) => {
       if (!list.length) return;

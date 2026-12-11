@@ -187,7 +187,7 @@
       ? ev.connected
         ? `<div class="tw-events ok">${I('check', 14)}<span>Channel points &amp; follows connected</span>${SC.isOwner() ? '<button class="btn small" data-act="events-off">Disconnect</button>' : ''}</div>`
         : `<div class="tw-events">${I('star', 14)}<span>${ev.revoked ? 'Twitch stopped sending channel points &amp; follows. Connect again.' : 'Channel points and follows need a one-time OK on Twitch.'}</span>
-            ${SC.isOwner() ? '<a class="btn small primary" href="/auth/twitch/events">Connect</a>' : '<small>(the streamer connects this)</small>'}</div>`
+            ${SC.isOwner() ? '<a class="btn small primary" href="' + SC_BASE + '/auth/twitch/events">Connect</a>' : '<small>(the streamer connects this)</small>'}</div>`
       : '';
     const list = triggers();
     const rewards = [...new Set(recent().filter((e) => e.reward && e.reward.title).map((e) => e.reward.title))];

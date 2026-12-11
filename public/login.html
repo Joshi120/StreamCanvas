@@ -72,15 +72,15 @@
   const err = new URLSearchParams(location.search).get('error');
   if (err) { const e = document.getElementById('error'); e.textContent = err; e.hidden = false; }
   let opts = { twitch: false, local: false, redirectUri: '' };
-  try { opts = await (await fetch('/auth/options')).json(); } catch { /* server down */ }
+  try { opts = await (await fetch(SC_BASE + '/auth/options')).json(); } catch { /* server down */ }
   document.getElementById('twitch').setAttribute('aria-disabled', String(!opts.twitch));
   document.getElementById('request').setAttribute('aria-disabled', String(!opts.twitch));
   document.getElementById('setup').hidden = opts.twitch;
   document.getElementById('redirect').textContent = opts.redirectUri;
   document.getElementById('local-wrap').hidden = !opts.local;
   document.getElementById('local').addEventListener('click', async () => {
-    const r = await fetch('/auth/local', { method: 'POST' });
-    if (r.ok) location.href = '/editor';
+    const r = await fetch(SC_BASE + '/auth/local', { method: 'POST' });
+    if (r.ok) location.href = SC_BASE + '/editor';
     else { const e = document.getElementById('error'); e.textContent = (await r.json()).error; e.hidden = false; }
   });
 })();

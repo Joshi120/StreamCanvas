@@ -56,7 +56,7 @@
     audio.muted = !SC.S.audio; // heard in the editor only with the headphones on
   }
   function send(action, id, extra = {}) {
-    return fetch(`/api/c/${encodeURIComponent(SC.S.canvas.id)}/sound`, {
+    return fetch(`${SC_BASE}/api/c/${encodeURIComponent(SC.S.canvas.id)}/sound`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, id, clientId: SC.CLIENT_ID, ...extra }),

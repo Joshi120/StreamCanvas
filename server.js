@@ -60,6 +60,9 @@ const DATA_DIR = cfg.dataDir;
 const USERS_DIR = path.join(DATA_DIR, 'users');
 const twitchEnabled = Boolean(cfg.twitchClientId && cfg.twitchClientSecret);
 const baseHost = new URL(cfg.baseUrl).host;
+// The app can live under a path, e.g. BASE_URL=https://lykai.dev/horizyx: then lykai.dev itself shows the landing page.
+const basePath = new URL(cfg.baseUrl).pathname.replace(/\/+$/, '');
+const PAGE_ROUTES = ['/login', '/editor', '/apply', '/admin'];
 const secureCookies = cfg.baseUrl.startsWith('https://');
 const twitch = createTwitch({ clientId: cfg.twitchClientId, clientSecret: cfg.twitchClientSecret, chatUrl: process.env.TWITCH_CHAT_URL });
 // Twitch only delivers EventSub webhooks to a public https address on port 443 (Render is fine, localhost is not).
@@ -1191,6 +1194,7 @@ function sendJson(res, status, obj) {
   res.end(JSON.stringify(obj));
 }
 function redirect(res, to, headers = {}) {
+  if (to.startsWith('/') && !to.startsWith('//')) to = basePath + to;
   res.writeHead(302, { Location: to, ...headers });
   res.end();
 }
@@ -1213,7 +1217,20 @@ async function readJsonBody(req, limit = 1024 * 1024) {
   catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
 }
 
+// Pages get the app's path prefix: links and scripts point under it, and scripts read window.SC_BASE.
+function serveHtml(req, res, file, headers) {
+  fs.readFile(file, 'utf8', (err, text) => {
+    if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); return; }
+    if (basePath) text = text.replace(/((?:href|src|action)=")\/(?!\/)/g, `$1${basePath}/`);
+    text = text.replace(/\{\{BASE\}\}/g, basePath)
+      .replace('<head>', `<head>\n<script>window.SC_BASE = ${JSON.stringify(basePath)};</script>`);
+    const body = Buffer.from(text, 'utf8');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Length': body.length, ...headers });
+    res.end(req.method === 'HEAD' ? undefined : body);
+  });
+}
 function serveFile(req, res, file, { cache = 'no-cache', headers = {} } = {}) {
+  if (path.extname(file).toLowerCase() === '.html') return serveHtml(req, res, file, headers);
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); return; }
     const base = {
@@ -1410,8 +1427,17 @@ const LOGIN_RE = /^[a-z0-9_]{1,25}$/;
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
-  const p = url.pathname;
+  let p = url.pathname;
   const method = req.method;
+
+  // Under a path prefix: /horizyx/... is the app. Addresses without it still work (saved media, old OBS links),
+  // except pages, which move under the prefix, and the domain root, which is the landing page.
+  if (basePath) {
+    if (p === basePath) return redirect(res, '/' + url.search);
+    if (p.startsWith(basePath + '/')) p = p.slice(basePath.length);
+    else if (p === '/') return serveFile(req, res, path.join(PUBLIC_DIR, 'landing.html'));
+    else if (PAGE_ROUTES.includes(p) || p === '/auth/twitch' || /^\/overlay\/[A-Za-z0-9_-]+\/?$/.test(p)) return redirect(res, p + url.search);
+  }
 
   // Keep login on one host so cookies and the OAuth redirect match.
   if (['/', '/login', '/editor', '/apply', '/admin', '/auth/twitch'].includes(p) && req.headers.host !== baseHost && isLoopback(req)) {
@@ -1806,6 +1832,7 @@ const server = http.createServer((req, res) => {
 server.on('upgrade', (req, socket) => {
   socket.on('error', () => {});
   const url = new URL(req.url, 'http://x');
+  if (basePath && url.pathname.startsWith(basePath + '/')) url.pathname = url.pathname.slice(basePath.length);
   if (url.pathname === '/ws/overlay') {
     const owner = userByOverlayKey(url.searchParams.get('key') || '');
     if (!owner || !isApproved(owner)) return rejectUpgrade(socket, 404, 'Not Found');

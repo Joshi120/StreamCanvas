@@ -51,9 +51,9 @@
       <div class="meta">${meta}</div>${u.note ? `<div class="note">“${esc(u.note)}”</div>` : ''}</div><div class="actions">${actions}</div></div>`;
   }
   async function load() {
-    const r = await fetch('/api/admin/users');
-    if (r.status === 401) { location.href = '/login'; return; }
-    if (r.status === 403) { location.href = '/editor'; return; }
+    const r = await fetch(SC_BASE + '/api/admin/users');
+    if (r.status === 401) { location.href = SC_BASE + '/login'; return; }
+    if (r.status === 403) { location.href = SC_BASE + '/editor'; return; }
     const { users } = await r.json();
     for (const s of ['pending', 'approved', 'denied', 'none']) {
       const list = users.filter((u) => u.status === s).sort((a, b) => (b.requestedAt || b.lastLogin) - (a.requestedAt || a.lastLogin));
@@ -66,7 +66,7 @@
     if (!b) return;
     if (b.dataset.status === 'none' && !confirm('Remove this streamer\'s canvas access? Their layout is kept, but nobody can edit it and their overlay stops until you approve them again.')) return;
     b.disabled = true;
-    const r = await fetch('/api/admin/users/' + encodeURIComponent(b.dataset.id), {
+    const r = await fetch(SC_BASE + '/api/admin/users/' + encodeURIComponent(b.dataset.id), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: b.dataset.status }),
     });
     if (!r.ok) alert((await r.json()).error || 'Failed');

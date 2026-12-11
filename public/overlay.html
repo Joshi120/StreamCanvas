@@ -24,7 +24,7 @@
   'use strict';
   // Add ?debug to the URL to see the stage frame and connection status in a normal browser.
   if (new URLSearchParams(location.search).has('debug')) document.body.classList.add('debug');
-  const key = location.pathname.split('/').filter(Boolean)[1];
+  const key = (location.pathname.match(/\/overlay\/([^/]+)/) || [])[1] || '';
   const stage = document.getElementById('stage');
   const status = document.getElementById('status');
   const root = document.createElement('div');
@@ -192,7 +192,7 @@
   function connect() {
     if (!wsWorked && wsFailures >= 3) return connectSSE();
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws/overlay?key=${encodeURIComponent(key)}&v=3`);
+    ws = new WebSocket(`${proto}://${location.host}${SC_BASE}/ws/overlay?key=${encodeURIComponent(key)}&v=3`);
     ws.onopen = () => { wsWorked = true; retryMs = 1000; status.textContent = 'live (websocket)'; sendInfo(); };
     ws.onmessage = (ev) => { try { onMessage(JSON.parse(ev.data)); } catch { /* ignore bad message */ } };
     ws.onclose = () => {
@@ -203,7 +203,7 @@
     };
   }
   function connectSSE() {
-    es = new EventSource(`/api/overlay/${encodeURIComponent(key)}/events?v=3`);
+    es = new EventSource(SC_BASE + `/api/overlay/${encodeURIComponent(key)}/events?v=3`);
     es.onopen = () => { status.textContent = 'live (fallback)'; };
     es.onmessage = (ev) => onMessage(JSON.parse(ev.data));
     es.onerror = () => {
