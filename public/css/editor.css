@@ -37,8 +37,7 @@ kbd { background: var(--panel-2); border: 1px solid var(--line-2); border-bottom
   border-bottom: 1px solid var(--line); z-index: 5; min-width: 0; overflow: hidden;
 }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; letter-spacing: .2px; margin-right: 6px; }
-.logo { width: 22px; height: 22px; border-radius: 6px; background: var(--accent); position: relative; box-shadow: 0 0 18px rgba(145,70,255,.45); }
-.logo::after { content: ""; position: absolute; inset: 6px 5px; border: 2px solid #fff; border-radius: 2px; }
+.logo { width: 30px; height: 30px; display: block; margin: -4px -2px; }
 .group { display: flex; align-items: center; gap: 4px; padding-left: 10px; border-left: 1px solid var(--line); }
 .group:first-of-type { border-left: 0; padding-left: 0; }
 .btn {

@@ -11,8 +11,7 @@ a { color: var(--accent-2); }
 .wrap { width: min(760px, calc(100vw - 32px)); margin: 48px auto; }
 .top { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; }
-.logo { width: 28px; height: 28px; border-radius: 8px; background: var(--accent); position: relative; box-shadow: 0 0 24px rgba(145,70,255,.55); }
-.logo::after { content: ""; position: absolute; inset: 8px 7px; border: 2.5px solid #fff; border-radius: 2px; }
+.logo { width: 38px; height: 38px; display: block; margin: -5px -3px; }
 .spacer { flex: 1; }
 .who { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .who img { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); }
