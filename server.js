@@ -357,6 +357,7 @@ function sanitizeScene(s, uid) {
       id, name: str(z.name, 'Zone', 60) || 'Zone',
       x: num(z.x, 0), y: num(z.y, 0), w: num(z.w, 800, 50, 1e6), h: num(z.h, 600, 50, 1e6),
       color: color(z.color, '#4fa3ff'), inbox, catchDrops: bool(z.catchDrops, true), carry: bool(z.carry, true),
+      locked: bool(z.locked, false), // locked zones can't be moved or resized
     });
   }
 

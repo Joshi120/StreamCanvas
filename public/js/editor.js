@@ -1026,11 +1026,12 @@
       const sx = z.x * zm + px, sy = z.y * zm + py, sw = z.w * zm, sh = z.h * zm;
       const danger = z.inbox && zoneOnStream(z);
       html += `<div class="zone-label ${S.zoneSel === z.id ? 'sel' : ''} ${danger ? 'danger' : ''}" data-zone="${z.id}" style="left:${sx}px;top:${sy}px;--zc:${z.color}"
-        title="Drag to move this zone${z.carry ? ' and everything in it' : ''}. Click for its settings.">${icon(z.inbox ? 'inbox' : 'folder', 12)}<span>${esc(z.name)}</span>
+        title="${z.locked ? 'Locked: click for its settings (unlock there or with L)' : `Drag to move this zone${z.carry ? ' and everything in it' : ''}. Click for its settings.`}">${icon(z.locked ? 'lock' : z.inbox ? 'inbox' : 'folder', 12)}<span>${esc(z.name)}</span>
         ${z.inbox ? '<em>new items</em>' : ''}${danger ? '<b>overlaps stream</b>' : ''}${videosInZone(z).length ? `<span class="zone-media">${zoneMediaButtons(z, true)}</span>` : ''}</div>`;
       if (S.zoneSel === z.id && !(S.drag && S.drag.kind === 'zmove')) {
-        html += `<div class="zone-frame" style="left:${sx}px;top:${sy}px;width:${sw}px;height:${sh}px">` +
-          Object.entries(HANDLES).map(([h, [lx, ly]]) => `<div class="handle" data-zh="${h}" style="left:${lx}%;top:${ly}%;cursor:${CURSORS[(HANDLE_ANGLE[h] % 180) / 45]}"></div>`).join('') + '</div>';
+        // A locked zone gets a plain frame: no handles to resize it.
+        html += `<div class="zone-frame ${z.locked ? 'locked' : ''}" style="left:${sx}px;top:${sy}px;width:${sw}px;height:${sh}px">` + (z.locked ? '' :
+          Object.entries(HANDLES).map(([h, [lx, ly]]) => `<div class="handle" data-zh="${h}" style="left:${lx}%;top:${ly}%;cursor:${CURSORS[(HANDLE_ANGLE[h] % 180) / 45]}"></div>`).join('')) + '</div>';
       }
     }
     return html;
@@ -1061,7 +1062,13 @@
     const w = toWorld(e.clientX, e.clientY);
     const z = zoneById(label ? label.dataset.zone : S.zoneSel);
     if (!z) return true;
-    if (S.zoneSel !== z.id) selectZone(z.id);
+    const wasSelected = S.zoneSel === z.id;
+    if (!wasSelected) selectZone(z.id);
+    if (z.locked) {
+      // Locked: clicking selects it (to unlock in its settings), but it never moves or resizes.
+      if (wasSelected) toast('This zone is locked. Unlock it in its settings or press L.', 'info', 2500);
+      return true;
+    }
     const before = snap();
     if (handle) {
       S.drag = { kind: 'zresize', id: z.id, h: handle.dataset.zh, z0: { ...z }, before };
@@ -1208,9 +1215,10 @@
     const danger = z.inbox && zoneOnStream(z);
     el.innerHTML = `
       ${danger ? `<p class="note-chip warn">${icon('eyeoff', 13)}<span>This zone overlaps the stream frame. New items still land here, but hidden from stream until you show them.</span></p>` : ''}
+      ${z.locked ? `<p class="note-chip warn">${icon('lock', 13)}<span>Locked: can't be moved or resized.</span><button class="btn" data-zcmd="lock">${icon('unlock', 13)}<span>Unlock</span></button></p>` : ''}
       <label class="row"><span>Name</span><input type="text" data-zkey="name" maxlength="60"></label>
       <label class="row"><span>Colour</span><input type="color" data-zkey="color"></label>
-      <div class="grid2">${['x', 'y', 'w', 'h'].map((k) => `<label class="num"><b>${k.toUpperCase()}</b><input type="number" data-zkey="${k}"></label>`).join('')}</div>
+      <div class="grid2">${['x', 'y', 'w', 'h'].map((k) => `<label class="num"><b>${k.toUpperCase()}</b><input type="number" data-zkey="${k}" ${z.locked ? 'disabled' : ''}></label>`).join('')}</div>
       <label class="row check"><input type="checkbox" data-zkey="inbox"> <span><b>New media zone</b>: everything imported or created goes here</span></label>
       ${z.inbox ? '<label class="row check"><input type="checkbox" data-zkey="catchDrops"> Also catch files dropped anywhere on the canvas</label>' : ''}
       <label class="row check"><input type="checkbox" data-zkey="carry"> Moving the zone moves what's inside it</label>
@@ -1220,6 +1228,7 @@
       <p class="tip">Zones are only visible here in the editor, never on stream. Drag the name tag to move a zone.</p>
       <div class="btnrow" style="margin-top:10px">
         <button class="btn" data-zcmd="show">${icon('fit', 15)}<span>Zoom to zone</span></button>
+        <button class="btn" data-zcmd="lock" title="Lock / unlock (L)">${icon(z.locked ? 'unlock' : 'lock', 15)}<span>${z.locked ? 'Unlock' : 'Lock'}</span></button>
         <span class="spacer"></span>
         <button class="btn danger" data-zcmd="delete">${icon('trash', 15)}<span>Delete zone</span></button>
       </div>`;
@@ -1268,6 +1277,7 @@
     const z = b && zoneById(S.zoneSel);
     if (!z) return;
     if (b.dataset.zcmd === 'delete') deleteZone(z.id);
+    if (b.dataset.zcmd === 'lock') toggleZoneLock(z);
     if (b.dataset.zcmd === 'show') { const r = zoneRect(z); fitRect(r.l, r.t, r.r, r.b); }
   });
 
@@ -1411,8 +1421,16 @@
       }
     });
   }
+  function toggleZoneLock(z) {
+    mutate(() => { z.locked = !z.locked; });
+    renderZones();
+    renderProps();
+    renderUI();
+  }
   function toggleFlag(key) {
     const sel = selItems();
+    // L with a zone selected locks or unlocks the zone.
+    if (!sel.length && key === 'locked' && S.zoneSel && zoneById(S.zoneSel)) { toggleZoneLock(zoneById(S.zoneSel)); return; }
     if (!sel.length) return;
     const val = !sel[0][key];
     mutate(() => sel.forEach((it) => { it[key] = val; }));

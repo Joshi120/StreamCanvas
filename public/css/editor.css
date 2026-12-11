@@ -919,3 +919,6 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .trig-action.sub .lbl { justify-content: flex-end; padding-right: 4px; }
 .trig-action select.slide { flex: none; width: 104px; }
 .trig-add { flex-wrap: wrap; }
+
+/* locked zones */
+.zone-frame.locked { outline: 1.5px dashed var(--warn); outline-offset: 2px; }
