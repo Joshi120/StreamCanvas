@@ -300,6 +300,7 @@
   const HANDLE_ANGLE = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
   const CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
 
+  const groupBgEl = $('#group-bg');
   function renderUI() {
     if (!S.scene) return;
     const z = S.zoom, px = S.panX, py = S.panY;
@@ -309,6 +310,14 @@
 
     // Every group gets a permanent dashed outline and a name tag, so grouped items are easy to spot.
     const selGroup = selectedGroup();
+    // The selected group (or the one you are editing inside) also gets a soft panel behind its items,
+    // a bit bigger than the group, so it is obvious what belongs together.
+    const bgGroup = selGroup || (S.enteredGroup && groupById(S.enteredGroup));
+    const bgMembers = bgGroup ? groupMembers(bgGroup.id) : [];
+    if (bgMembers.length) {
+      const b = bounds(bgMembers), pad = 18 / z;
+      groupBgEl.innerHTML = `<div class="group-bg ${selGroup ? '' : 'entered'}" style="left:${b.l - pad}px;top:${b.t - pad}px;width:${b.r - b.l + pad * 2}px;height:${b.b - b.t + pad * 2}px;border-radius:${14 / z}px;border-width:${2 / z}px"></div>`;
+    } else if (groupBgEl.firstChild) groupBgEl.innerHTML = '';
     const hovGroup = S.hover && byId(S.hover) ? byId(S.hover).groupId : null;
     for (const g of S.scene.groups || []) {
       if (selGroup && selGroup.id === g.id) continue;

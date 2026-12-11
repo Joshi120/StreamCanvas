@@ -939,3 +939,9 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .trig-help summary:hover { color: var(--text); }
 .trig-help[open] summary { color: #d6c2ff; }
 .trig-help .tw-note { margin-top: 4px; }
+
+/* soft panel behind the selected group (drawn under the items, editor only) */
+#group-bg { position: absolute; left: 0; top: 0; pointer-events: none; }
+.group-bg { position: absolute; box-sizing: border-box; border: 2px solid rgba(169,112,255,.75); background: rgba(145,70,255,.16);
+  box-shadow: 0 0 0 1px rgba(10,10,14,.4); }
+.group-bg.entered { background: rgba(145,70,255,.08); border-style: dashed; }
