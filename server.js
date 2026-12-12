@@ -1723,6 +1723,7 @@ function serveHtml(req, res, file, headers, fill = {}) {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); return; }
     if (basePath) text = text.replace(/((?:href|src|action)=")\/(?!\/)/g, `$1${basePath}/`);
     text = text.replace(/\{\{BASE\}\}/g, basePath)
+      .replace(/\{\{URL\}\}/g, cfg.baseUrl).replace(/\{\{ORIGIN\}\}/g, new URL(cfg.baseUrl).origin) // link previews need full addresses
       .replace(/\{\{([A-Z]+)\}\}/g, (all, k) => (Object.hasOwn(fill, k) ? fill[k] : all))
       .replace('<head>', `<head>\n<script>window.SC_BASE = ${JSON.stringify(basePath)};</script>`);
     const body = Buffer.from(text, 'utf8');
