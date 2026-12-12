@@ -194,6 +194,7 @@ function sanitizeItem(it, uid) {
   // Motion effects (only animate in the overlay, and in the editor while "Preview effects" is on).
   o.fx = oneOf(it.fx, FX_KINDS, 'none');
   o.fxSpeed = num(it.fxSpeed, 1, 0.1, 10);
+  o.fxSolo = bool(it.fxSolo, false); // in a group: move on its own instead of with the group
   o.fxHue = bool(it.fxHue, true); // plain DVD bounce: new colour on every bounce
   o.glide = Math.round(num(it.glide, 0, 0, 10000)); // ms: slide to a new position instead of jumping (set by "Move to zone")
   if (type === 'image' || type === 'video') {
@@ -916,7 +917,7 @@ function itemVerb(old, it) {
   if (it.widget === 'timer' && (changed.has('endsAt') || changed.has('remainingSec') || changed.has('elapsedSec'))) return 'changed the time of';
   if (changed.has('muted') && only('muted', 'volume')) return it.muted ? 'muted' : 'unmuted';
   if (changed.has('strokes')) return 'drew on';
-  if (changed.has('fx') || changed.has('fxSpeed')) return 'changed the effect of';
+  if (changed.has('fx') || changed.has('fxSpeed') || changed.has('fxSolo')) return 'changed the effect of';
   if (changed.has('groupId') && only('groupId')) return it.groupId ? 'grouped' : 'ungrouped';
   if (changed.has('text')) return 'edited';
   if (only('x', 'y')) return 'moved';

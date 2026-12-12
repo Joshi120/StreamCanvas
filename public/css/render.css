@@ -12,7 +12,7 @@
 .sc-fx-blink { animation: sc-fx-blink 1.4s ease-in-out infinite; }
 @keyframes sc-fx-spin { to { transform: rotate(360deg); } }
 @keyframes sc-fx-pulse { 50% { transform: scale(1.12); } }
-@keyframes sc-fx-float { 50% { transform: translateY(-8%); } }
+@keyframes sc-fx-float { 50% { transform: translate(var(--fx-dx, 0), var(--fx-dy, -8%)); } }
 @keyframes sc-fx-wiggle { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
 @keyframes sc-fx-rainbow { to { filter: hue-rotate(360deg) saturate(1.4); } }
 @keyframes sc-fx-rainbowgrey { from { filter: brightness(.58) sepia(1) saturate(9) hue-rotate(0deg); } to { filter: brightness(.58) sepia(1) saturate(9) hue-rotate(360deg); } }

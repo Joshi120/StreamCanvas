@@ -104,6 +104,7 @@
         }
         this.apply(rec, it, i);
       });
+      this.groupFx(items);
       this.updateMovers(items);
       for (const [id, rec] of this.els) {
         if (!seen.has(id)) {
@@ -362,8 +363,51 @@
         } else rec.fxEl.style.animationDuration = '';
         L.fx = fx;
         L.fxSpeed = it.fxSpeed;
+        L.fxSync = false;
+        if (rec.fxGroup) this.syncFx(rec);
       }
       if (!rec.dvd) rec.fxEl.style.filter = '';
+    },
+    // A group moves as one: members with the same effect turn, grow and drift around the centre of the group, in step.
+    groupFx(items) {
+      const units = new Map(), unit = (it) => (it.groupId && !it.fxSolo && it.fx && it.fx !== 'none' && !isDvd(it.fx) ? `${it.groupId}|${it.fx}|${it.fxSpeed || 1}` : '');
+      if (this.previewFx) {
+        for (const it of items) {
+          const key = unit(it);
+          if (!key) continue;
+          const u = units.get(key) || { n: 0, l: Infinity, t: Infinity, r: -Infinity, b: -Infinity };
+          const a = ((it.rotation || 0) * Math.PI) / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+          const w = (it.w * c + it.h * s) / 2, h = (it.w * s + it.h * c) / 2, x = it.x + it.w / 2, y = it.y + it.h / 2;
+          u.n++;
+          u.l = Math.min(u.l, x - w); u.r = Math.max(u.r, x + w); u.t = Math.min(u.t, y - h); u.b = Math.max(u.b, y + h);
+          units.set(key, u);
+        }
+      }
+      for (const it of items) {
+        const rec = this.els.get(it.id), u = units.get(unit(it)), on = !!u && u.n > 1, st = rec.fxEl.style;
+        if (!on) {
+          if (rec.fxGroup) { rec.fxGroup = false; st.transformOrigin = ''; st.removeProperty('--fx-dx'); st.removeProperty('--fx-dy'); }
+          continue;
+        }
+        // The effect runs inside the item's own rotation, so turn the group's centre (and "up") back by it.
+        const a = (-(it.rotation || 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+        const dx = (u.l + u.r) / 2 - (it.x + it.w / 2), dy = (u.t + u.b) / 2 - (it.y + it.h / 2), up = -0.08 * (u.b - u.t);
+        st.transformOrigin = `${(dx * c - dy * s + it.w / 2).toFixed(2)}px ${(dx * s + dy * c + it.h / 2).toFixed(2)}px`;
+        st.setProperty('--fx-dx', (-up * s).toFixed(2) + 'px');
+        st.setProperty('--fx-dy', (up * c).toFixed(2) + 'px');
+        const shown = this.mode === 'editor' || !!it.visible;
+        if (!rec.fxGroup || rec.last.fxShown !== shown) rec.last.fxSync = false; // a hidden item starts its animation anew
+        rec.fxGroup = true;
+        rec.last.fxShown = shown;
+        this.syncFx(rec);
+      }
+    },
+    // Everyone in step: count from the same moment, whenever an item joined.
+    syncFx(rec) {
+      if (rec.last.fxSync || !rec.last.fx) return;
+      const list = rec.fxEl.getAnimations();
+      for (const an of list) an.startTime = 0;
+      rec.last.fxSync = list.length > 0;
     },
     // DVD mode: the item (or its whole group) bounces around the stream frame.
     updateMovers(items) {
@@ -371,7 +415,7 @@
       if (this.previewFx) {
         for (const it of items) {
           if (!isDvd(it.fx) || !it.visible) continue;
-          const key = it.groupId || it.id;
+          const key = (!it.fxSolo && it.groupId) || it.id;
           const g = groups.get(key) || { ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false, rainbow: false };
           if (it.fx === 'dvdrainbow') g.rainbow = true;
           g.ids.push(it.id);
