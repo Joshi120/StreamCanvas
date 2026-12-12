@@ -194,7 +194,7 @@ function sanitizeItem(it, uid) {
   // Motion effects (only animate in the overlay, and in the editor while "Preview effects" is on).
   o.fx = oneOf(it.fx, FX_KINDS, 'none');
   o.fxSpeed = num(it.fxSpeed, 1, 0.1, 10);
-  o.fxHue = bool(it.fxHue, true); // DVD: new colour on every bounce
+  o.fxHue = bool(it.fxHue, true); // plain DVD bounce: new colour on every bounce
   o.glide = Math.round(num(it.glide, 0, 0, 10000)); // ms: slide to a new position instead of jumping (set by "Move to zone")
   if (type === 'image' || type === 'video') {
     const src = str(it.src, '', 4000);
@@ -482,7 +482,7 @@ function sanitizeScene(s, uid) {
   return out;
 }
 const MAX_SCENES = 50;
-const FX_KINDS = ['none', 'dvd', 'spin', 'pulse', 'float', 'wiggle', 'rainbow', 'blink'];
+const FX_KINDS = ['none', 'dvd', 'dvdrainbow', 'spin', 'pulse', 'float', 'wiggle', 'rainbow', 'blink'];
 const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer', 'poll', 'music'];
 const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'];
 

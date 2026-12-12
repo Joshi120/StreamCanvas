@@ -47,6 +47,21 @@
       vol: (best.snd || (best.img && !plain.snd) ? best.vol : plain.vol) ?? 1,
     };
   }
+  // White, grey and black have no hue to turn. Such items get tinted first, so colour effects work on a white logo too.
+  const noHue = (hex) => { const n = parseInt(String(hex || '').slice(1), 16) || 0, c = [n >> 16, (n >> 8) & 255, n & 255]; return Math.max(...c) - Math.min(...c) < 30; };
+  function imageNoHue(img) {
+    try {
+      const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+      c.width = c.height = 24;
+      g.drawImage(img, 0, 0, 24, 24);
+      const d = g.getImageData(0, 0, 24, 24).data;
+      let n = 0, sum = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 40) { n++; sum += Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]); }
+      return n > 0 && sum / n < 14;
+    } catch { return false; } // a picture from another site may not be looked into
+  }
+  const hueFilter = (deg, grey) => (grey ? `brightness(.58) sepia(1) saturate(9) hue-rotate(${deg.toFixed(0)}deg)` : `hue-rotate(${deg.toFixed(0)}deg) saturate(1.4)`);
+  const isDvd = (fx) => fx === 'dvd' || fx === 'dvdrainbow';
   const NAME_COLORS = ['#ff7f50', '#9acd32', '#1e90ff', '#ff69b4', '#daa520', '#5f9ea0', '#00ff7f', '#b22222', '#d2691e', '#8a2be2'];
   const nameColor = (login) => NAME_COLORS[[...String(login)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 3) % NAME_COLORS.length];
 
@@ -113,7 +128,11 @@
           inner.draggable = false;
           inner.alt = '';
           inner.addEventListener('error', () => this.markBroken(it.id, true));
-          inner.addEventListener('load', () => this.markBroken(it.id, false));
+          inner.addEventListener('load', () => {
+            this.markBroken(it.id, false);
+            const rec = this.els.get(it.id);
+            if (rec) { rec.grey = null; if (/rainbow|dvd/.test(rec.it.fx || '')) this.applyFx(rec, rec.it); }
+          });
           break;
         case 'video':
           inner = document.createElement('video');
@@ -313,7 +332,7 @@
     for (let i = 2; i < p.length - 2; i += 2) d += `Q${p[i]} ${p[i + 1]} ${(p[i] + p[i + 2]) / 2} ${(p[i + 1] + p[i + 3]) / 2}`;
     return d + `L${p[p.length - 2]} ${p[p.length - 1]}`;
   }
-  const FX_BASE = { spin: 4, pulse: 1.2, float: 3, wiggle: 0.6, rainbow: 4, blink: 1.4 }; // seconds per cycle at speed 1
+  const FX_BASE = { spin: 4, pulse: 1.2, float: 3, wiggle: 0.6, rainbow: 4, rainbowgrey: 4, blink: 1.4 }; // seconds per cycle at speed 1
 
   // ---------------------------------------------------------------- effects
   Object.assign(SceneRenderer.prototype, {
@@ -321,8 +340,19 @@
       const it = rec.it, m = rec.dvd;
       return (m ? `translate(${m.dx}px, ${m.dy}px) ` : '') + (it.rotation ? `rotate(${it.rotation}deg)` : '');
     },
+    // Is this item white, grey or black? Pictures are looked at once, when first needed.
+    isGrey(rec) {
+      const it = rec.it;
+      if (it.type === 'text') return noHue(it.color);
+      if (it.type === 'shape') return noHue(it.fill);
+      if (it.type === 'draw') return it.strokes.every((s) => noHue(s.c));
+      if (it.type !== 'image') return false;
+      if (rec.grey == null && rec.inner.complete && rec.inner.naturalWidth) rec.grey = imageNoHue(rec.inner);
+      return !!rec.grey;
+    },
     applyFx(rec, it) {
-      const fx = this.previewFx && it.fx && it.fx !== 'none' && it.fx !== 'dvd' ? it.fx : '';
+      let fx = this.previewFx && it.fx && it.fx !== 'none' && !isDvd(it.fx) ? it.fx : '';
+      if (fx === 'rainbow' && this.isGrey(rec)) fx = 'rainbowgrey';
       const L = rec.last;
       if (L.fx !== fx || L.fxSpeed !== it.fxSpeed) {
         if (L.fx) rec.fxEl.classList.remove('sc-fx-' + L.fx);
@@ -340,9 +370,10 @@
       const groups = new Map();
       if (this.previewFx) {
         for (const it of items) {
-          if (it.fx !== 'dvd' || !it.visible) continue;
+          if (!isDvd(it.fx) || !it.visible) continue;
           const key = it.groupId || it.id;
-          const g = groups.get(key) || { ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false };
+          const g = groups.get(key) || { ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false, rainbow: false };
+          if (it.fx === 'dvdrainbow') g.rainbow = true;
           g.ids.push(it.id);
           g.l = Math.min(g.l, it.x); g.t = Math.min(g.t, it.y); g.r = Math.max(g.r, it.x + it.w); g.b = Math.max(g.b, it.y + it.h);
           groups.set(key, g);
@@ -359,7 +390,7 @@
           if (old) for (const id of old.ids) if (!g.ids.includes(id)) this.clearDvd(id);
           this.movers.set(key, m);
         } else {
-          m.ids = g.ids; m.hue = g.hue;
+          m.ids = g.ids; m.hue = g.hue; m.rainbow = g.rainbow;
           const v = 180 * g.speed;
           m.vx = Math.sign(m.vx) * v; m.vy = Math.sign(m.vy) * v * 0.75;
         }
@@ -392,13 +423,14 @@
           if (m.y < 0) { m.y = -m.y; m.vy = Math.abs(m.vy); bounced = true; }
           if (m.y > H - bh) { m.y = 2 * (H - bh) - m.y; m.vy = -Math.abs(m.vy); bounced = true; }
         }
-        if (bounced && m.hue) m.hueDeg = (m.hueDeg + 70 + Math.random() * 140) % 360;
+        if (m.rainbow) m.hueDeg = (m.hueDeg + 90 * dt * m.speed) % 360;
+        else if (bounced && m.hue) m.hueDeg = (m.hueDeg + 70 + Math.random() * 140) % 360;
         for (const id of m.ids) {
           const rec = this.els.get(id);
           if (!rec) continue;
           rec.dvd = { dx: m.x - m.l, dy: m.y - m.t };
           rec.wrap.style.transform = this.wrapTransform(rec);
-          rec.fxEl.style.filter = m.hue && m.hueDeg ? `hue-rotate(${m.hueDeg.toFixed(0)}deg) saturate(1.4)` : '';
+          rec.fxEl.style.filter = m.rainbow || (m.hue && m.hueDeg) ? hueFilter(m.hueDeg, this.isGrey(rec)) : '';
         }
       }
       this.fxRaf = requestAnimationFrame((t) => this.fxTick(t));

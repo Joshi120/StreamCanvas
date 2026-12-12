@@ -2382,15 +2382,14 @@
     }
     {
       const fxv = it.fx || 'none';
-      const FX = { none: 'None', dvd: 'DVD bounce', spin: 'Spin', pulse: 'Pulse', float: 'Float', wiggle: 'Wiggle', rainbow: 'Rainbow', blink: 'Blink' };
+      const FX = { none: 'None', dvd: 'DVD bounce', dvdrainbow: 'Rainbow DVD bounce', spin: 'Spin', pulse: 'Pulse', float: 'Float', wiggle: 'Wiggle', rainbow: 'Rainbow', blink: 'Blink' };
       h += `<div class="subhead" data-sec="effect" data-hint="${FX[fxv]}">Effect</div>
         <label class="row"><span>Motion</span><select data-key="fx" data-kind="text">${Object.entries(FX).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
       if (fxv !== 'none') {
         h += rangeField('fxSpeed', 'Speed', 0.25, 4, 0.05, 'num', '×');
         if (fxv === 'dvd') h += checkField('fxHue', 'New colour on every bounce');
         h += `<label class="row check"><input type="checkbox" id="fx-preview" ${renderer.previewFx ? 'checked' : ''}> Play effects in the editor</label>
-          ${fxv === 'rainbow' ? '<p class="tip keep">Cycles through the colours. White, grey and black have no colour to change, so they stay as they are.</p>' : ''}
-          <p class="tip">${fxv === 'dvd' ? (grp || it.groupId ? 'The whole group bounces around the stream frame together.' : 'Bounces around the stream frame, starting where you placed it.') + ' ' : ''}Effects always run on stream, whatever you choose here. The selection frame stays where the item is placed.</p>`;
+          <p class="tip">${fxv.startsWith('dvd') ? (grp || it.groupId ? 'The whole group bounces around the stream frame together.' : 'Bounces around the stream frame, starting where you placed it.') + ' ' : ''}Effects always run on stream, whatever you choose here. The selection frame stays where the item is placed.</p>`;
       }
     }
     const vids = sel.filter((i) => i.type === 'video');
@@ -2494,6 +2493,7 @@
     if (!inp) return;
     if (inp.dataset.key === 'fx' && inp.value !== 'none') renderer.previewFx = true; // picked one: you want to see it
     applyProp(inp.dataset.key, parseInput(inp));
+    if (inp.dataset.key === 'fx' && inp.value === 'dvd') applyProp('fxHue', false); // plain, until you tick the new colours
     commitProps();
     if (['url', 'shape', 'w', 'h', 'volume', 'fx', 'timerMode'].includes(inp.dataset.key)) renderProps();
   });
