@@ -92,7 +92,8 @@
     S.scene = (await res.json()).scene;
     S.scene.groups = S.scene.groups || [];
     const bv = localStorage.getItem('sc-browser-volume');
-    renderer = new SceneRenderer(itemsEl, { mode: 'editor', previewFx: localStorage.getItem('sc-preview-fx') === '1', audio: S.audio, volumeScale: bv === null || !Number.isFinite(Number(bv)) ? 1 : Math.min(1, Math.max(0, Number(bv))) });
+    renderer = new SceneRenderer(itemsEl, { mode: 'editor', previewFx: localStorage.getItem('sc-preview-fx') !== '0', // effects move here too, unless switched off
+      audio: S.audio, volumeScale: bv === null || !Number.isFinite(Number(bv)) ? 1 : Math.min(1, Math.max(0, Number(bv))) });
     setupUser();
     setupFontList();
     if (!loadView()) fitStage();
@@ -2387,8 +2388,9 @@
       if (fxv !== 'none') {
         h += rangeField('fxSpeed', 'Speed', 0.25, 4, 0.05, 'num', '×');
         if (fxv === 'dvd') h += checkField('fxHue', 'New colour on every bounce');
-        h += `<label class="row check"><input type="checkbox" id="fx-preview" ${renderer.previewFx ? 'checked' : ''}> Preview effects here</label>
-          <p class="tip">${fxv === 'dvd' ? (grp || it.groupId ? 'The whole group bounces around the stream frame together.' : 'Bounces around the stream frame, starting where you placed it.') + ' ' : ''}Effects always run on stream. Here they only move while Preview is on, and the selection frame stays where the item is placed.</p>`;
+        h += `<label class="row check"><input type="checkbox" id="fx-preview" ${renderer.previewFx ? 'checked' : ''}> Play effects in the editor</label>
+          ${fxv === 'rainbow' ? '<p class="tip keep">Cycles through the colours. White, grey and black have no colour to change, so they stay as they are.</p>' : ''}
+          <p class="tip">${fxv === 'dvd' ? (grp || it.groupId ? 'The whole group bounces around the stream frame together.' : 'Bounces around the stream frame, starting where you placed it.') + ' ' : ''}Effects always run on stream, whatever you choose here. The selection frame stays where the item is placed.</p>`;
       }
     }
     const vids = sel.filter((i) => i.type === 'video');
@@ -2490,6 +2492,7 @@
   propsEl.addEventListener('change', (e) => {
     const inp = e.target.closest('[data-key]');
     if (!inp) return;
+    if (inp.dataset.key === 'fx' && inp.value !== 'none') renderer.previewFx = true; // picked one: you want to see it
     applyProp(inp.dataset.key, parseInput(inp));
     commitProps();
     if (['url', 'shape', 'w', 'h', 'volume', 'fx', 'timerMode'].includes(inp.dataset.key)) renderProps();

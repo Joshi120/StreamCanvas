@@ -8,7 +8,8 @@
       "Music in your web browser is left out unless you turn it on in the widget's settings.",
       "Choose what each moderator may do under Settings: everything, everything except deleting, or only running the show (scenes, sounds, triggers, show and hide, timers).",
       "Settings are sorted into pages now: OBS overlay, Moderators, Stream size and Shortcuts. The overlay link stays hidden until you press Show.",
-      "The properties panel has foldable sections now and remembers which ones you keep open. The question mark at the top shows or hides the explanations."
+      "The properties panel has foldable sections now and remembers which ones you keep open. The question mark at the top shows or hides the explanations.",
+      "Effects like spin and DVD bounce now move in the editor as soon as you pick one."
     ]
   },
   {
