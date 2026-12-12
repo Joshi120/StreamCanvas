@@ -140,7 +140,7 @@
       ? `<a href="${SC_BASE}/apply" class="req-pending">${icon('reload', 15)}Your canvas request is waiting<kbd>pending</kbd></a>`
       : `<a href="${SC_BASE}/apply">${icon('plus', 15)}${a.status === 'denied' ? 'Request your own canvas again' : 'Request your own canvas'}</a>`;
     $('#usermenu-extra').innerHTML =
-      (a.isAdmin ? `<a href="${SC_BASE}/admin">${icon('check', 15)}Canvas requests${a.pendingRequests ? `<span class="badge">${a.pendingRequests}</span>` : ''}</a>` : '') + requestLink;
+      (a.isAdmin ? `<a href="${SC_BASE}/admin">${icon('check', 15)}Canvas requests${a.pendingRequests ? `<span class="badge">${a.pendingRequests}</span>` : ''}</a>${SC_BASE ? `<a href="${SC_BASE}/admin#landing">${icon('star', 15)}Landing page</a>` : ''}` : '') + requestLink;
     if (a.isAdmin && a.pendingRequests) $('#btn-user').classList.add('has-badge');
 
     // Canvas switcher: shows whose canvas this is, and lets you jump to the others you can edit.

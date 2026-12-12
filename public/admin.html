@@ -23,6 +23,16 @@
     <h2>Streamers with a canvas</h2>
     <div class="list" id="approved"></div>
   </section>
+  <section class="card" id="landing" hidden>
+    <h2>Landing page</h2>
+    <p>What people see at <a id="lp-url" target="_blank" rel="noopener"></a>.</p>
+    <label class="lp-field"><span>Line under your name</span><input id="lp-tagline" maxlength="160"></label>
+    <label class="lp-field"><span>Twitch channel for the live badge</span><input id="lp-channel" maxlength="60" placeholder="your_channel" spellcheck="false"></label>
+    <p class="lp-note" id="lp-nokeys" hidden>The live badge needs the Twitch app keys, which this server doesn't have.</p>
+    <div class="lp-field"><span>Links</span></div>
+    <div id="lp-links"></div>
+    <div class="lp-actions"><button class="btn small" id="lp-add">Add link</button><span class="spacer"></span><span id="lp-msg" role="status"></span><button class="btn small primary" id="lp-save">Save</button></div>
+  </section>
   <section class="card">
     <h2>Declined</h2>
     <div class="list" id="denied"></div>
@@ -74,6 +84,49 @@
   });
   load();
   setInterval(load, 15000);
+
+  // ---- landing page settings
+  const lpRow = (l = {}) => {
+    const d = document.createElement('div');
+    d.className = 'lp-link';
+    d.innerHTML = `<input class="u" placeholder="https://…" aria-label="Address" maxlength="500" spellcheck="false"><input class="l" aria-label="Name (optional)" maxlength="30" placeholder="${esc(l.site || 'Name (optional)')}">
+      <button class="btn small" data-lp="up" title="Move up" aria-label="Move up">↑</button><button class="btn small danger" data-lp="rm" title="Remove" aria-label="Remove">×</button>`;
+    d.querySelector('.u').value = l.url || '';
+    d.querySelector('.l').value = l.label || '';
+    return d;
+  };
+  function showLanding(d) {
+    $('#landing').hidden = !d.enabled;
+    $('#lp-url').href = d.url;
+    $('#lp-url').textContent = d.url.replace(/^https?:\/\/|\/$/g, '');
+    $('#lp-tagline').value = d.tagline;
+    $('#lp-channel').value = d.channel;
+    $('#lp-nokeys').hidden = d.canCheck;
+    $('#lp-links').replaceChildren(...d.links.map(lpRow));
+    if (d.enabled && location.hash === '#landing') $('#landing').scrollIntoView();
+  }
+  fetch(SC_BASE + '/api/admin/landing').then((r) => (r.ok ? r.json().then(showLanding) : null)).catch(() => {});
+  $('#lp-add').addEventListener('click', () => { const r = lpRow(); $('#lp-links').append(r); r.querySelector('.u').focus(); });
+  $('#lp-links').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lp]');
+    if (!b) return;
+    const r = b.closest('.lp-link');
+    if (b.dataset.lp === 'rm') r.remove(); else if (r.previousElementSibling) r.previousElementSibling.before(r);
+  });
+  $('#lp-save').addEventListener('click', async () => {
+    const msg = $('#lp-msg');
+    msg.className = '';
+    msg.textContent = 'Saving…';
+    const links = [...document.querySelectorAll('.lp-link')].map((r) => ({ url: r.querySelector('.u').value, label: r.querySelector('.l').value }));
+    try {
+      const r = await fetch(SC_BASE + '/api/admin/landing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tagline: $('#lp-tagline').value, channel: $('#lp-channel').value, links }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'That did not work');
+      history.replaceState(null, '', location.pathname);
+      showLanding(j);
+      msg.textContent = 'Saved. The page is updated.';
+    } catch (e) { msg.className = 'bad'; msg.textContent = e.message; }
+  });
 })();
 </script>
 </body>

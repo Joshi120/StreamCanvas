@@ -37,6 +37,33 @@
     background: linear-gradient(180deg, #fff 30%, #cbb2ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .tag { margin: 6px 0 0; color: var(--muted); font-size: 16px; }
 
+  .socials { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 22px; }
+  .soc { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 15px; border-radius: 99px; text-decoration: none; color: #ececf1; font-weight: 600; font-size: 14px;
+    background: rgba(24,24,32,.82); border: 1px solid var(--line); transition: border-color .15s, background .15s; }
+  .soc:hover { border-color: rgba(169,112,255,.7); background: rgba(44,32,72,.9); }
+  .soc svg { width: 17px; height: 17px; flex: none; }
+  a:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 3px; }
+  .is-live .soc.tw { border-color: #ff4d5e; }
+  .is-live .soc.tw::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #ff4d5e; }
+
+  .live { display: grid; grid-template-columns: minmax(0, 300px) 1fr; gap: 20px; margin: 30px auto 0; max-width: 720px; padding: 14px; border-radius: 18px; text-decoration: none; color: inherit;
+    background: rgba(24,24,32,.88); border: 1px solid #ff4d5e; box-shadow: 0 0 50px rgba(255,77,94,.16); }
+  .live[hidden] { display: none; }
+  .live-pic { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #14111d; }
+  .live-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .live-pic img:not([src]) { display: none; }
+  .live-tag { position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 6px; background: #d92339; color: #fff; font-size: 12.5px; }
+  .live-tag i { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: blink 1.6s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .live-tag i { animation: none; } }
+  .live-txt { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 4px 0; }
+  .live-txt > b { font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .live-txt > span:not(.go) { color: #cbb2ff; }
+  .live-txt small { color: var(--muted); font-size: 13px; }
+  .go { margin-top: auto; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 9px; background: var(--accent); color: #fff; font-weight: 600; font-size: 14px; }
+  .live:hover .go { background: var(--accent-2); }
+  @media (max-width: 600px) { .live { grid-template-columns: 1fr; gap: 12px; } .live-txt .go { margin-top: 8px; } }
+
   h2 { margin: 64px 0 16px; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
   .projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
   .project { display: flex; flex-direction: column; gap: 12px; padding: 22px; border-radius: 16px; text-decoration: none; color: inherit;
@@ -62,8 +89,17 @@
   <section class="hero">
     <img class="hole" src="/img/logo.svg" alt="">
     <h1>Lykai</h1>
-    <p class="tag">Cute Novabeast streaming on Twitch and making silly things for beans!</p>
+    <p class="tag">{{TAGLINE}}</p>
   </section>
+
+  <a class="live" id="live" target="_blank" rel="noopener" hidden>
+    <span class="live-pic"><img id="live-img" alt=""><b class="live-tag"><i></i>LIVE</b></span>
+    <span class="live-txt"><b id="live-title"></b><span id="live-game"></span><small id="live-meta"></small><span class="go">Watch on Twitch <span aria-hidden="true">→</span></span></span>
+  </a>
+
+  <nav class="socials" aria-label="Find me on">
+    {{LINKS}}
+  </nav>
 
   <h2>Projects</h2>
   <div class="projects">
@@ -79,6 +115,29 @@
   </div>
 </main>
 <footer>© <span id="year"></span> Lykai</footer>
-<script>document.getElementById('year').textContent = new Date().getFullYear();</script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  $('year').textContent = new Date().getFullYear();
+  async function check() {
+    let d;
+    try { d = await (await fetch(SC_BASE + '/landing/live')).json(); } catch { return; }
+    document.body.classList.toggle('is-live', !!d.live);
+    document.title = d.live ? '🔴 Lykai is live' : 'Lykai';
+    $('live').hidden = !d.live;
+    if (!d.live) return;
+    const min = Math.max(0, Math.floor((Date.now() - Date.parse(d.startedAt)) / 60000));
+    $('live').href = 'https://www.twitch.tv/' + d.channel;
+    $('live-title').textContent = d.title || 'Live on Twitch';
+    $('live-game').textContent = d.game;
+    $('live-meta').textContent = `${d.viewers.toLocaleString()} watching` + (min ? ` · live for ${min >= 60 ? Math.floor(min / 60) + ' h ' : ''}${min % 60} min` : '');
+    if ($('live-img').src !== d.thumbnail) $('live-img').src = d.thumbnail;
+  }
+  $('live-img').addEventListener('error', () => $('live-img').removeAttribute('src'));
+  check();
+  setInterval(() => { if (!document.hidden) check(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+})();
+</script>
 </body>
 </html>

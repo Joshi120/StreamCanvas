@@ -21,6 +21,7 @@ const ScenePatch = require('./public/js/patch');
 const Scenes = require('./lib/scenes');
 const Backups = require('./lib/backups');
 const Zip = require('./lib/zip');
+const Landing = require('./lib/landing');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -1717,11 +1718,12 @@ async function readJsonBody(req, limit = 1024 * 1024) {
 }
 
 // Pages get the app's path prefix: links and scripts point under it, and scripts read window.SC_BASE.
-function serveHtml(req, res, file, headers) {
+function serveHtml(req, res, file, headers, fill = {}) {
   fs.readFile(file, 'utf8', (err, text) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); return; }
     if (basePath) text = text.replace(/((?:href|src|action)=")\/(?!\/)/g, `$1${basePath}/`);
     text = text.replace(/\{\{BASE\}\}/g, basePath)
+      .replace(/\{\{([A-Z]+)\}\}/g, (all, k) => (Object.hasOwn(fill, k) ? fill[k] : all))
       .replace('<head>', `<head>\n<script>window.SC_BASE = ${JSON.stringify(basePath)};</script>`);
     const body = Buffer.from(text, 'utf8');
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', 'Content-Length': body.length, ...headers });
@@ -1760,6 +1762,22 @@ function serveFile(req, res, file, { cache = 'no-cache', headers = {} } = {}) {
   });
 }
 
+// ---------------------------------------------------------------- landing page (the domain root, see lib/landing.js)
+const LANDING_FILE = path.join(DATA_DIR, 'landing.json');
+let landingData = null;
+const landing = () => landingData || (landingData = Landing.clean(readJson(LANDING_FILE, null), cfg.adminLogins[0] || '', false));
+// Is the channel live? Asked at most every 45 seconds, however many people look at the page.
+let liveCache = { channel: '', at: 0, value: null };
+function landingLive() {
+  const { channel } = landing();
+  if (!channel || !twitchEnabled) return Promise.resolve({ live: false });
+  if (liveCache.channel !== channel || Date.now() - liveCache.at > 45e3) {
+    liveCache = { channel, at: Date.now(), value: twitch.streamInfo(channel)
+      .then((i) => (i && i.live ? { live: true, channel, title: i.title || '', game: i.game || '', viewers: i.viewers || 0, startedAt: i.startedAt, thumbnail: i.thumbnail } : { live: false }))
+      .catch(() => ({ live: false })) };
+  }
+  return liveCache.value;
+}
 const isLoopback = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 
 function currentUser(req) {
@@ -1934,7 +1952,7 @@ async function handle(req, res) {
   if (basePath) {
     if (p === basePath) return redirect(res, '/' + url.search);
     if (p.startsWith(basePath + '/')) p = p.slice(basePath.length);
-    else if (p === '/') return serveFile(req, res, path.join(PUBLIC_DIR, 'landing.html'));
+    else if (p === '/') return serveHtml(req, res, path.join(PUBLIC_DIR, 'landing.html'), {}, Landing.html(landing()));
     else if (PAGE_ROUTES.includes(p) || p === '/auth/twitch' || /^\/overlay\/[A-Za-z0-9_-]+\/?$/.test(p)) return redirect(res, p + url.search);
   }
 
@@ -1945,6 +1963,7 @@ async function handle(req, res) {
 
   // ---- pages
   if (p === '/streamdeck/Horizyx.streamDeckPlugin') return sendDeckPlugin(res);
+  if (p === '/landing/live' && method === 'GET') return sendJson(res, 200, await landingLive());
   if (p === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok'); return; } // Render health check
   if (p === '/') return redirect(res, currentUser(req) ? '/editor' : '/login');
   if (p === '/login') return serveFile(req, res, path.join(PUBLIC_DIR, 'login.html'));
@@ -2124,6 +2143,14 @@ async function handle(req, res) {
         storageMB: Math.round(mediaUsage(u.id) / 1024 / 1024 * 10) / 10, mods: (u.mods || []).length,
       }));
       return sendJson(res, 200, { users: list, maxStorageMB: cfg.maxStorageMB });
+    }
+    if (p === '/api/admin/landing') {
+      if (method === 'POST') {
+        landingData = Landing.clean(await readJsonBody(req, 64 * 1024), '', true);
+        atomicWrite(LANDING_FILE, JSON.stringify(landingData, null, 1));
+      } else if (method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
+      const d = landing();
+      return sendJson(res, 200, { ...d, links: d.links.map((l) => ({ ...l, site: Landing.site(l.url).name })), enabled: !!basePath, url: new URL(cfg.baseUrl).origin + '/', canCheck: twitchEnabled });
     }
     m = /^\/api\/admin\/users\/([a-z0-9_]+)$/i.exec(p);
     if (m && method === 'POST') {
