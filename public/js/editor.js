@@ -2427,17 +2427,18 @@
     const sel = selItems(), it = sel[0];
     if (!it) return;
     for (const inp of $$('#props [data-key]')) {
-      if (!force && inp === document.activeElement) continue;
       const key = inp.dataset.key, kind = inp.dataset.kind;
       const src = sel.find((i) => i[key] !== undefined) || it; // e.g. volume comes from the first video
       const v = src[key];
       if (v === undefined) continue;
+      // The number next to a slider, also while you drag it. As many decimals as the slider's steps have.
+      const out = inp.type === 'range' && $(`#props output[data-out="${key}"]`);
+      if (out) out.textContent = (kind === 'pct' ? Math.round(v * 100) : Number(Number(v).toFixed((inp.step.split('.')[1] || '').length))) + (out.dataset.unit || '');
+      if (!force && inp === document.activeElement) continue; // never change what you are typing or dragging
       if (kind === 'check') inp.checked = !!v;
       else if (kind === 'pct') inp.value = Math.round(v * 100);
       else if (kind === 'num' && inp.type === 'number') inp.value = Math.round(v * 10) / 10;
       else inp.value = v;
-      const out = $(`#props output[data-out="${key}"]`);
-      if (out) out.textContent = (kind === 'pct' ? Math.round(v * 100) : Math.round(v * 10) / 10) + (out.dataset.unit || '');
     }
     for (const sg of $$('#props [data-seg]')) {
       const v = it[sg.dataset.seg];
