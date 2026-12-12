@@ -477,6 +477,11 @@
         for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'poll') this.drawVote(rec);
         return;
       }
+      if (msg.widget === 'music') {
+        this.song = msg.song;
+        for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'music') this.drawSong(rec);
+        return;
+      }
       for (const rec of this.els.values()) {
         if (rec.type !== 'widget') continue;
         const it = rec.w.it;
@@ -516,6 +521,29 @@
         if (card) card.classList.replace('sc-in', 'sc-out');
         rec.w.timer = setTimeout(() => this.nextCard(rec), 450);
       }, ms);
+    },
+    // Now playing: cover, title and artist. Long titles scroll.
+    drawSong(rec) {
+      const it = rec.w.it, el = rec.inner, s = this.song && (this.song.playing || !it.hidePaused) ? this.song : null;
+      const sig = JSON.stringify([s && [s.title, s.artist, s.cover.length, s.playing], it.showArt, it.showArtist, it.fontSize, it.fontFamily, it.w, it.h]);
+      if (rec.w.sig === sig) return;
+      rec.w.sig = sig;
+      clearTimeout(rec.w.timer);
+      if (!s) {
+        const card = el.querySelector('.sc-song'), empty = () => { el.innerHTML = this.mode === 'editor' ? '<div class="sc-ph">The song you are playing appears here</div>' : ''; };
+        if (card) { card.className = 'sc-song sc-out'; rec.w.timer = setTimeout(empty, 450); } else empty();
+        return;
+      }
+      const same = rec.w.song === s.title + s.artist && el.querySelector('.sc-song:not(.sc-out)');
+      rec.w.song = s.title + s.artist;
+      const row = (cls, text) => `<div class="${cls}"><span>${escHtml(text)}</span></div>`;
+      el.innerHTML = `<div class="sc-song${same ? '' : ' sc-in'}${s.playing ? '' : ' sc-paused'}">
+        ${it.showArt ? `<div class="sc-song-art">${s.cover ? `<img src="${escHtml(s.cover)}" alt="">` : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>'}</div>` : ''}
+        <div class="sc-song-body">${row('sc-song-title', s.title)}${it.showArtist && s.artist ? row('sc-song-artist', s.artist) : ''}</div></div>`;
+      for (const r of el.querySelectorAll('.sc-song-body > div')) {
+        const over = r.firstElementChild.offsetWidth - r.clientWidth;
+        if (over > 2) { r.classList.add('sc-long'); r.style.setProperty('--over', -over + 'px'); r.style.setProperty('--dur', Math.max(6, over / 30 + 4).toFixed(1) + 's'); }
+      }
     },
     // Polls and predictions. Rebuilt when something structural changes; votes only move the bars, so they slide.
     drawVote(rec) {
@@ -588,6 +616,7 @@
     },
     drawWidget(rec) {
       const it = rec.w.it, el = rec.inner, editor = this.mode === 'editor';
+      if (it.widget === 'music') { this.drawSong(rec); return; }
       if (it.widget === 'poll') { this.drawVote(rec); this.ensureTimerTick(); return; }
       const sig = JSON.stringify([{ ...it, x: 0, y: 0, w: 0, h: 0, rotation: 0, opacity: 1, glide: 0, visible: true, name: '' }, rec.w.showing, it.widget === 'chat' ? this.chat.length && this.chat[this.chat.length - 1].id + this.chat.length : 0]);
       if (rec.w.sig === sig) return;

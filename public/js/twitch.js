@@ -576,6 +576,7 @@
     shoutout: { icon: 'users', title: 'Shoutouts', text: 'A mod types “!so name”: their avatar, name and last game appear.' },
     goal: { icon: 'flag', title: 'Goal bar', text: 'Follower, sub or bits goal that fills up by itself, or count by hand.' },
     timer: { icon: 'clock', title: 'Timer', text: 'Countdown (“Starting in 5:00” or until a time), stopwatch, stream uptime or a subathon timer.' },
+    music: { icon: 'music', title: 'Now playing', text: 'The song you are listening to, with its cover. Needs the Stream Deck plugin, Windows only.' },
     poll: { icon: 'list', title: 'Polls and predictions', text: 'Shows your Twitch polls and predictions live, then the result.' },
   };
   function renderWidgets() {
@@ -693,6 +694,7 @@
       return;
     }
     if (msg.type === 'widget') {
+      if (msg.widget === 'music' && SC.songSource !== msg.source) { SC.songSource = msg.source; const el = document.activeElement; if (!el || !el.closest('#inspector')) SC.refreshProps(); }
       SC.renderer.feed(msg); // chat box / alerts / shoutouts preview on the canvas
       if (msg.widget === 'chat' && !msg.line.test) { live.chat.push(msg.line); if (live.chat.length > 150) live.chat.shift(); appendChatLine(msg.line); }
       if (msg.widget === 'clear') { live.chat = live.chat.filter((l) => !(msg.all || (msg.msgId && l.id === msg.msgId) || (msg.login && l.login === msg.login))); if (current === 'live') renderLive(); }

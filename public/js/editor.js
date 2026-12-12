@@ -1989,6 +1989,7 @@
     timer: { name: 'Timer', w: 560, h: 220, fontSize: 96, bgAlpha: 0.6, timerMode: 'countdown', label: 'Starting in', doneText: 'Starting now!',
       durationSec: 300, remainingSec: 300, running: false, endsAt: 0, startedAt: 0, elapsedSec: 0, untilTime: '20:00', hideWhenDone: false,
       addSub: 60, addGift: 60, addBits: 10, addFollow: 0, maxSec: 0 },
+    music: { name: 'Now playing', w: 640, h: 150, fontSize: 38, bgAlpha: 0.85, showArt: true, showArtist: true, hidePaused: true, browser: false },
     poll: { name: 'Polls', w: 640, h: 420, fontSize: 36, bgAlpha: 0.85, showPolls: true, showPredictions: true, showCounts: true, duration: 15, keepLocked: false },
   };
   // "1:30:00", "5:00", "90" (seconds) or "10m" → seconds
@@ -2040,7 +2041,7 @@
   }
   function widgetProps(it) {
     const tpl = (key, label, ph) => `<label class="row"><span>${label}</span><input type="text" data-key="${key}" data-kind="text" maxlength="200" placeholder="${ph || ''}" spellcheck="false"></label>`;
-    let h = `<div class="subhead">${{ chat: 'Chat box', alerts: 'Alerts', shoutout: 'Shoutouts', goal: 'Goal bar', timer: 'Timer', poll: 'Polls and predictions' }[it.widget]}</div>`;
+    let h = `<div class="subhead">${{ chat: 'Chat box', alerts: 'Alerts', shoutout: 'Shoutouts', goal: 'Goal bar', timer: 'Timer', poll: 'Polls and predictions', music: 'Now playing' }[it.widget]}</div>`;
     if (it.widget === 'chat') {
       h += rangeField('maxLines', 'Lines', 1, 60, 1, 'int', '')
         + rangeField('fadeAfter', 'Fade after', 0, 120, 1, 'int', 's')
@@ -2081,6 +2082,12 @@
           + `<label class="row"><span>Max</span><input type="text" id="timer-max" value="${it.maxSec ? fmtDur(it.maxSec) : ''}" placeholder="no limit" title="The timer never goes above this, for example 12:00:00" spellcheck="false"></label>`
           + `<p class="tip">Seconds added per sub, per gifted sub, per 100 bits and per follow while chat is read (follows need Connect in Triggers).</p>`;
       }
+    } else if (it.widget === 'music') {
+      const src = { none: 'Your Stream Deck plugin is not connected. It tells Horizyx what you are playing: open <b>Stream Deck</b> in your account menu.', old: 'Your Stream Deck plugin is too old for this. Download the new one under <b>Stream Deck</b> in your account menu.', system: 'This only works on Windows for now.' }[SC.songSource];
+      if (src) h += `<p class="note-chip warn">${icon('music', 13)}<span>${src}</span></p>`;
+      h += checkField('showArt', 'Show the cover') + checkField('showArtist', 'Show the artist') + checkField('hidePaused', 'Hide while paused')
+        + checkField('browser', 'Also show what plays in my web browser')
+        + `<p class="tip">Works with Spotify, Apple Music and most other players, no login needed. Think before you turn on the browser: the title of <b>any</b> video in any tab can then appear on stream.</p>`;
     } else if (it.widget === 'poll') {
       const ev = SC.twitchStatus && SC.twitchStatus() && SC.twitchStatus().events;
       h += checkField('showPolls', 'Show polls') + checkField('showPredictions', 'Show predictions') + checkField('showCounts', 'Show votes and points')
@@ -3058,6 +3065,7 @@
   // ------------------------------------------------------------------ shared with studio.js
   window.SC = {
     flush: () => flushSave(),
+    refreshProps: () => renderProps(),
     clearHistory: () => { S.history = []; S.future = []; updateUndoButtons(); },
     // Send a command after every edit made so far. False when offline.
     sendNow: (obj) => { if (!wsReady) return false; flushSave(); ws.send(JSON.stringify(obj)); return true; },

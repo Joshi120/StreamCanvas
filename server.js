@@ -294,6 +294,8 @@ function sanitizeItem(it, uid) {
         command: str(it.command, '!so', 30).trim().toLowerCase() || '!so', duration: num(it.duration, 12, 2, 120),
         soTitle: str(it.soTitle, 'Go follow {name}!', 200), soText: str(it.soText, 'Last seen playing {game}', 200),
       });
+    } else if (w === 'music') {
+      Object.assign(o, { showArt: bool(it.showArt, true), showArtist: bool(it.showArtist, true), hidePaused: bool(it.hidePaused, true), browser: bool(it.browser, false) });
     } else if (w === 'poll') {
       Object.assign(o, {
         showPolls: bool(it.showPolls, true), showPredictions: bool(it.showPredictions, true), showCounts: bool(it.showCounts, true),
@@ -480,7 +482,7 @@ function sanitizeScene(s, uid) {
 }
 const MAX_SCENES = 50;
 const FX_KINDS = ['none', 'dvd', 'spin', 'pulse', 'float', 'wiggle', 'rainbow', 'blink'];
-const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer', 'poll'];
+const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer', 'poll', 'music'];
 const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'];
 
 // Default "New media" zone: right of the stream with a gap, so new things never land on stream.
@@ -718,6 +720,7 @@ function joinRoom(ws, user, ownerId, role, cid, offair) {
     overlays: overlayCount(ownerId), overlaysOutdated: overlayOutdated(ownerId), overlayDetails: overlayDetails(ownerId), twitch: twitchStatus(ownerId),
   });
   ws.send(votesMsg(ownerId));
+  ws.send(musicMsg(ownerId));
   sendPeers(ownerId);
   syncChatSoon();
   ws.onmessage = (text) => {
@@ -876,7 +879,7 @@ function logActivity(ownerId, who, verb, target, itemId) {
 const KIND_NAMES = { image: 'image', video: 'video', text: 'text', shape: 'shape', web: 'browser source', draw: 'drawing' };
 function itemLabel(it) {
   if (!it) return 'an item';
-  let kind = it.type === 'widget' ? ({ chat: 'chat box', alerts: 'alerts', shoutout: 'shoutouts', goal: 'goal bar', timer: 'timer', poll: 'polls' }[it.widget] || 'widget')
+  let kind = it.type === 'widget' ? ({ chat: 'chat box', alerts: 'alerts', shoutout: 'shoutouts', goal: 'goal bar', timer: 'timer', poll: 'polls', music: 'now playing' }[it.widget] || 'widget')
     : it.type === 'image' && /\.(gif|apng)(\?|$)/i.test(it.src || '') ? 'GIF' : it.type === 'web' && /clips\.twitch\.tv/.test(it.url || '') ? 'Twitch clip' : KIND_NAMES[it.type] || it.type;
   return it.name && it.name.toLowerCase() !== kind.toLowerCase() ? `${kind} “${it.name}”` : kind;
 }
@@ -1347,6 +1350,27 @@ function deckState(uid) {
       .map((i) => ({ ...named(i, 'Timer'), mode: i.timerMode, running: i.running, endsAt: i.endsAt, remainingSec: i.remainingSec, startedAt: i.startedAt, elapsedSec: i.elapsedSec })),
   };
 }
+// Now playing: the owner's plugin reads the current song from Windows while the canvas has a widget for it.
+const songs = new Map(); // ownerId -> { title, artist, playing, cover, from: deck connection }
+function wantsSong(uid) {
+  const list = widgetsOf(getScene(uid), 'music');
+  return list.length ? { browser: list.some((w) => w.browser) } : null;
+}
+function musicMsg(uid) {
+  const s = songs.get(uid), mine = [...(deckSockets.get(uid) || [])].filter((c) => c.userId === uid);
+  const able = mine.filter((c) => { const [a, b] = c.version.split('.').map(Number); return a > 1 || (a === 1 && b >= 1); });
+  return { type: 'widget', widget: 'music', song: s && s.title ? { title: s.title, artist: s.artist, playing: s.playing, cover: s.cover } : null,
+    source: !mine.length ? 'none' : !able.length ? 'old' : able.every((c) => c.noSong) ? 'system' : 'ok' };
+}
+function setSong(uid, c, m) {
+  if (c.userId !== uid) return; // only the streamer's own music, never a moderator's
+  c.noSong = m.unsupported === true;
+  const text = (v) => str(v, '', 200).replace(/\s+/g, ' ').trim(), cover = str(m.cover, '', 250000);
+  const title = wantsSong(uid) ? text(m.title) : '';
+  if (title) songs.set(uid, { title, artist: text(m.artist), playing: m.playing === true, cover: /^[A-Za-z0-9+/]+=*$/.test(cover) ? 'data:image/jpeg;base64,' + cover : '', from: c });
+  else if (!songs.has(uid) || songs.get(uid).from === c || !title) songs.delete(uid);
+  toWidgets(uid, musicMsg(uid));
+}
 const deckTimers = new Map(); // ownerId -> { soon, end }
 function deckSoon(uid) {
   if (!deckSockets.get(uid)?.size) return;
@@ -1357,10 +1381,13 @@ function deckSoon(uid) {
 function deckPush(uid) {
   const set = deckSockets.get(uid);
   if (!set || !set.size) return;
-  const state = deckState(uid), text = JSON.stringify(state);
+  const state = deckState(uid), want = wantsSong(uid), texts = new Map();
   for (const c of set) {
     if (!deckAllowed(uid, c)) { deckDeny(c.ws); continue; }
-    if (c.last !== text) { c.last = text; c.ws.send({ ...state, now: Date.now() }); }
+    const song = c.userId === uid ? want : null;
+    if (!texts.has(song)) texts.set(song, JSON.stringify({ ...state, song }));
+    const text = texts.get(song);
+    if (c.last !== text) { c.last = text; c.ws.send({ ...state, song, now: Date.now() }); }
   }
   // Sounds end by themselves: look again when the next one does.
   const t = deckTimers.get(uid) || {};
@@ -1378,7 +1405,7 @@ function joinDeck(ws) {
   let c = null, uid = '';
   const late = setTimeout(() => { if (!c) ws.close(4001); }, 10e3);
   ws.onmessage = (text) => {
-    if (text.length > 4096) return ws.close(1009);
+    if (text.length > (c ? 300000 : 4096)) return ws.close(1009); // song covers are the only big messages
     let m;
     try { m = JSON.parse(text); } catch { return; }
     if (!m || typeof m !== 'object') return;
@@ -1392,18 +1419,25 @@ function joinDeck(ws) {
       if (!deckSockets.has(uid)) deckSockets.set(uid, new Set());
       deckSockets.get(uid).add(c);
       deckPush(uid);
+      if (c.userId === uid) toRoom(uid, musicMsg(uid));
       return;
     }
-    if (m.type !== 'do') return;
+    if (m.type !== 'do' && m.type !== 'song') return;
     const now = Date.now();
     c.hits = c.hits.filter((t) => now - t < 5000);
     if (!deckAllowed(uid, c)) return deckDeny(ws);
+    if (m.type === 'song') { if (c.hits.length < 40) { c.hits.push(now); setSong(uid, c, m); } return; }
     let error = c.hits.length >= 40 ? 'Too fast' : '';
     c.hits.push(now);
     if (!error) error = deckDo(uid, users[c.userId], m);
     ws.send({ type: 'done', id: num(m.id, 0), ok: !error, error });
   };
-  ws.onclose = () => { clearTimeout(late); if (c) deckSockets.get(uid)?.delete(c); };
+  ws.onclose = () => {
+    clearTimeout(late);
+    if (!c) return;
+    deckSockets.get(uid)?.delete(c);
+    if (c.userId === uid) { if (songs.get(uid)?.from === c) songs.delete(uid); toWidgets(uid, musicMsg(uid)); }
+  };
 }
 // One button press. Returns an error text, or '' when it worked.
 function deckDo(uid, user, m) {
@@ -2210,6 +2244,7 @@ async function handle(req, res) {
     res.write(sse({ type: 'sounds', states: soundSnapshot(owner.id) }));
     res.write(sse({ type: 'widget', widget: 'chat-history', lines: chatBuffers.get(owner.id) || [] }));
     res.write(sse(votesMsg(owner.id)));
+    res.write(sse(musicMsg(owner.id)));
     return;
   }
 
@@ -2453,6 +2488,9 @@ async function handle(req, res) {
         const enabledKinds = SAMPLE_ALERTS.filter((a) => w['a' + a.kind[0].toUpperCase() + a.kind.slice(1)]);
         const pick = (enabledKinds.length ? enabledKinds : SAMPLE_ALERTS)[Math.floor(Math.random() * (enabledKinds.length || SAMPLE_ALERTS.length))];
         toWidgets(ownerId, { type: 'widget', widget: 'alert', alert: { name: 'TestViewer', months: pick.amount, reward: pick.reward || '', message: pick.kind === 'sub' ? 'Love the stream!' : '', ...pick } });
+      } else if (w.widget === 'music') {
+        toWidgets(ownerId, { ...musicMsg(ownerId), song: { title: 'A rather long song title, to see how it scrolls', artist: 'Test Artist', playing: true, cover: '' } });
+        setTimeout(() => toWidgets(ownerId, musicMsg(ownerId)), 10e3);
       } else if (w.widget === 'poll') {
         const mine = votes.get(ownerId) || {};
         if ([mine.poll, mine.prediction].some((v) => v && VOTE_STEP[v.state] < 2 && Date.now() - v.startedAt < 86400e3)) return sendJson(res, 409, { error: 'A real poll or prediction is running right now' });
@@ -2572,6 +2610,7 @@ server.on('upgrade', (req, socket) => {
     ows.send({ type: 'sounds', states: soundSnapshot(owner.id) });
     ows.send({ type: 'widget', widget: 'chat-history', lines: chatBuffers.get(owner.id) || [] });
     ows.send(votesMsg(owner.id));
+    ows.send(musicMsg(owner.id));
     notifyOverlayCount(owner.id);
     // The overlay reports how it runs (size, inside OBS, blocked sound, broken media) for the Stream check.
     ows.onmessage = (text) => {

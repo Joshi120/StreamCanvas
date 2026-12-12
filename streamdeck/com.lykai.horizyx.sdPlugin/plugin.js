@@ -5,6 +5,7 @@
  *  - to Horizyx (button commands out, live state in: current scene, playing sounds, what shows, timers)
  * The connection link with the private key is kept in the plugin's global settings.
  */
+const { spawn } = require('node:child_process');
 const VERSION = require('./manifest.json').Version;
 const TRUSTED = ['lykai.dev', 'localhost', '127.0.0.1']; // servers a "Connect" button on a web page may point to
 const GLYPHS = {
@@ -29,8 +30,8 @@ sd.addEventListener('open', () => {
   tell({ event: args.registerEvent, uuid: args.pluginUUID });
   tell({ event: 'getGlobalSettings', context: args.pluginUUID });
 });
-sd.addEventListener('close', () => process.exit(0));
-sd.addEventListener('error', () => process.exit(1));
+sd.addEventListener('close', () => { listen(null); process.exit(0); });
+sd.addEventListener('error', () => { listen(null); process.exit(1); });
 sd.addEventListener('message', (e) => {
   let m;
   try { m = JSON.parse(e.data); } catch { return; }
@@ -90,6 +91,7 @@ function setLink(l, save) {
 }
 function drop() {
   clearTimeout(again);
+  listen(null);
   const old = hz;
   hz = null;
   if (old) try { old.close(); } catch { /* already closed */ }
@@ -110,7 +112,7 @@ function connect() {
     heard = Date.now();
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
-    if (m.type === 'state') { skew = m.now - Date.now(); state = m; retry = 1000; setStatus('online'); }
+    if (m.type === 'state') { skew = m.now - Date.now(); state = m; retry = 1000; setStatus('online'); listen(m.song || null); }
     else if (m.type === 'denied') { drop(); state = null; setStatus('denied'); }
     else if (m.type === 'done' && waiting.has(m.id)) {
       const context = waiting.get(m.id);
@@ -130,6 +132,34 @@ function connect() {
 }
 // The server says something at least every 25 seconds. Silence means the line is dead (sleep, Wi-Fi gone).
 setInterval(() => { if (hz && Date.now() - heard > 60e3) connect(); }, 10e3);
+
+// ---------------------------------------------------------------- now playing
+// Only while your canvas has a Now playing widget: ask Windows which song is on (nowplaying.ps1) and pass it along.
+// want: null (stop), or { browser: true to include web browsers }.
+let reader = null, readerFor = '', restart = null;
+function listen(want) {
+  const key = want ? (want.browser ? 'browser' : 'players') : '';
+  if (key === readerFor) return;
+  readerFor = key;
+  clearTimeout(restart);
+  if (reader) { const old = reader; reader = null; old.kill(); }
+  if (!key) { if (hz && hz.readyState === 1) hz.send(JSON.stringify({ type: 'song', title: '' })); return; }
+  if (process.platform !== 'win32') { hz.send(JSON.stringify({ type: 'song', unsupported: true })); return; }
+  const p = reader = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', require('node:path').join(__dirname, 'nowplaying.ps1'), '-ParentId', String(process.pid), '-Browser', key === 'browser' ? '1' : '0'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  let buf = '';
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', (d) => {
+    buf += d;
+    for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+      const text = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      try { const s = JSON.parse(text); if (p === reader && hz && hz.readyState === 1) hz.send(JSON.stringify({ type: 'song', title: s.title, artist: s.artist, playing: !!s.playing, cover: s.cover || '' })); } catch { /* not ours */ }
+    }
+  });
+  const ended = () => { if (p !== reader) return; reader = null; readerFor = ''; log('The song reader stopped'); restart = setTimeout(() => listen(state && state.song), 15e3); };
+  p.on('error', ended);
+  p.on('exit', ended);
+}
 
 function press(context, kind, s) {
   if (status !== 'online' || !hz || !s.target) { tell({ event: 'showAlert', context }); return; }
