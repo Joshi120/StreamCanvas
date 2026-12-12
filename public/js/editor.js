@@ -1343,20 +1343,23 @@
       ${z.locked ? `<p class="note-chip warn">${icon('lock', 13)}<span>Locked: can't be moved or resized.</span><button class="btn" data-zcmd="lock">${icon('unlock', 13)}<span>Unlock</span></button></p>` : ''}
       <label class="row"><span>Name</span><input type="text" data-zkey="name" maxlength="60"></label>
       <label class="row"><span>Colour</span><input type="color" data-zkey="color"></label>
+      <div class="subhead" data-sec="place">Position and size</div>
       <div class="grid2">${['x', 'y', 'w', 'h'].map((k) => `<label class="num"><b>${k.toUpperCase()}</b><input type="number" data-zkey="${k}" ${z.locked ? 'disabled' : ''}></label>`).join('')}</div>
+      <div class="subhead" data-sec="zone">What it does</div>
       <label class="row check"><input type="checkbox" data-zkey="inbox"> <span><b>New media zone</b>: everything imported or created goes here</span></label>
       ${z.inbox ? '<label class="row check"><input type="checkbox" data-zkey="catchDrops"> Also catch files dropped anywhere on the canvas</label>' : ''}
       <label class="row check"><input type="checkbox" data-zkey="carry"> Moving the zone moves what's inside it</label>
+      <p class="tip">Zones are only visible here in the editor, never on stream. Drag the name tag to move a zone.</p>
       ${(() => { const vids = videosInZone(z); return vids.length ? `<div class="subhead">Media in this zone</div>
         <p class="tip" style="margin-top:2px">${vids.length} video${vids.length > 1 ? 's' : ''}. Mute changes the sound on stream.</p>
         <div class="btnrow zone-media-row">${zoneMediaButtons(z, false)}</div>` : ''; })()}
-      <p class="tip">Zones are only visible here in the editor, never on stream. Drag the name tag to move a zone.</p>
-      <div class="btnrow" style="margin-top:10px">
-        <button class="btn" data-zcmd="show">${icon('fit', 15)}<span>Zoom to zone</span></button>
+      <div class="btnrow pp-foot">
+        <button class="btn" data-zcmd="show">${icon('fit', 15)}<span>Zoom to it</span></button>
         <button class="btn" data-zcmd="lock" title="Lock / unlock (L)">${icon(z.locked ? 'unlock' : 'lock', 15)}<span>${z.locked ? 'Unlock' : 'Lock'}</span></button>
         <span class="spacer"></span>
-        <button class="btn danger" data-zcmd="delete">${icon('trash', 15)}<span>Delete zone</span></button>
+        <button class="btn danger" data-zcmd="delete" title="Delete this zone (what is in it stays)">${icon('trash', 15)}<span>Delete</span></button>
       </div>`;
+    foldSections(el);
     updateZoneValues();
     return true;
   }
@@ -2057,6 +2060,7 @@
   function widgetProps(it) {
     const tpl = (key, label, ph) => `<label class="row"><span>${label}</span><input type="text" data-key="${key}" data-kind="text" maxlength="200" placeholder="${ph || ''}" spellcheck="false"></label>`;
     let h = `<div class="subhead">${{ chat: 'Chat box', alerts: 'Alerts', shoutout: 'Shoutouts', goal: 'Goal bar', timer: 'Timer', poll: 'Polls and predictions', music: 'Now playing' }[it.widget]}</div>`;
+    if (it.widget !== 'goal' && it.widget !== 'timer') h += `<div class="btnrow pp-main">${it.widget === 'alerts' ? btn('alertLooks', 'star', 'Texts, pictures, sounds and special alerts for big moments', 'Set up alerts…') : ''}${btn('wtest', 'play', 'Show sample content here and on stream', 'Test')}</div>`;
     if (it.widget === 'chat') {
       h += rangeField('maxLines', 'Lines', 1, 60, 1, 'int', '')
         + rangeField('fadeAfter', 'Fade after', 0, 120, 1, 'int', 's')
@@ -2065,15 +2069,12 @@
         + `<label class="row"><span>Hide</span><input type="text" data-key="hideUsers" data-kind="text" maxlength="500" placeholder="bots, comma separated" spellcheck="false"></label>`
         + `<p class="tip">Fade after 0 = lines stay. Deleted messages and timed-out viewers disappear automatically.</p>`;
     } else if (it.widget === 'alerts') {
-      h += `<div class="btnrow">${btn('alertLooks', 'star', 'Pictures, sounds and special alerts for big moments', 'Pictures and sounds…')}</div>`;
       h += rangeField('duration', 'Show for', 1, 30, 0.5, 'num', 's')
         + `<label class="row"><span>Entrance</span><select data-key="anim" data-kind="text">${[['pop', 'Pop in'], ['slide', 'Slide in'], ['bounce', 'Drop and bounce'], ['fade', 'Fade in']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`
-        + `<label class="row"><span>Picture</span>${seg('picPos', [['above', 'Above text'], ['left', 'Left of text']])}</label>`
-        + rangeField('picSize', 'Pic. size', 40, 800, 10, 'int', 'px');
-      for (const [k, l] of [['Follow', 'Follows'], ['Sub', 'Subs'], ['Gift', 'Gift subs'], ['Raid', 'Raids'], ['Cheer', 'Cheers'], ['Redeem', 'Channel points']]) {
-        h += `<div class="wrow">${checkField('a' + k, l)}${tpl('t' + k, 'Text')}</div>`;
-      }
-      h += `<p class="tip">{name}, {amount} (bits, gifts, raid viewers, sub months) and {reward} are filled in. Follows and channel points need Connect in Studio → Triggers.</p>`;
+        + `<label class="row"><span>Picture is</span>${seg('picPos', [['above', 'Above text'], ['left', 'Left of text']])}</label>`
+        + rangeField('picSize', 'Picture size', 40, 800, 10, 'int', 'px');
+      const on = [['Follow', 'Follows'], ['Sub', 'Subs'], ['Gift', 'Gift subs'], ['Raid', 'Raids'], ['Cheer', 'Cheers'], ['Redeem', 'Channel points']].filter(([k]) => it['a' + k]).map(([, l]) => l);
+      h += `<p class="pp-sum">Shows: <b>${on.length === 6 ? 'everything' : on.join(', ') || 'nothing yet'}</b></p><p class="tip">Choose which alerts show, with their texts, pictures and sounds, under Set up alerts. Follows and channel points need Connect in Studio → Triggers.</p>`;
     } else if (it.widget === 'shoutout') {
       h += `<label class="row"><span>Command</span><input type="text" data-key="command" data-kind="text" maxlength="30" spellcheck="false"></label>`
         + rangeField('duration', 'Show for', 2, 60, 1, 'int', 's')
@@ -2102,7 +2103,7 @@
       if (src) h += `<p class="note-chip warn">${icon('music', 13)}<span>${src}</span></p>`;
       h += checkField('showArt', 'Show the cover') + checkField('showArtist', 'Show the artist') + checkField('hidePaused', 'Hide while paused')
         + checkField('browser', 'Also show what plays in my web browser')
-        + `<p class="tip">Works with Spotify, Apple Music and most other players, no login needed. Think before you turn on the browser: the title of <b>any</b> video in any tab can then appear on stream.</p>`;
+        + `<p class="tip">Works with Spotify, Apple Music and most other players, no login needed.</p><p class="tip keep">Think before you turn on the browser: the title of <b>any</b> video in any tab can then appear on stream.</p>`;
     } else if (it.widget === 'poll') {
       const ev = SC.twitchStatus && SC.twitchStatus() && SC.twitchStatus().events;
       h += checkField('showPolls', 'Show polls') + checkField('showPredictions', 'Show predictions') + checkField('showCounts', 'Show votes and points')
@@ -2116,13 +2117,12 @@
         + `<div class="btnrow">${btn('goalMinus', 'minus', 'One less')}${btn('goalPlus', 'plus', 'One more')}${btn('goalReset', 'reload', 'Back to 0', 'Reset')}</div>`
         + `<p class="tip">Follows, subs (gift subs count too) and bits add up automatically while chat is read.</p>`;
     }
-    h += `<div class="subhead">Look</div>
+    h += `<div class="subhead" data-sec="look">Look</div>
       <label class="row"><span>Font</span><input type="text" data-key="fontFamily" data-kind="text" list="font-list" spellcheck="false"></label>
       ${rangeField('fontSize', 'Size', 10, 120, 1, 'int', 'px')}
       ${colorField('color', 'Text')}${colorField('accent', 'Accent')}
       <label class="row"><span>Background</span><input type="color" data-key="bgColor" data-kind="text"><input type="range" data-key="bgAlpha" data-kind="pct" min="0" max="100" step="1"><output data-out="bgAlpha" data-unit="%"></output></label>
       ${rangeField('radius', 'Corners', 0, 100, 1, 'int', 'px')}`;
-    if (it.widget !== 'goal' && it.widget !== 'timer') h += `<div class="btnrow">${btn('wtest', 'play', 'Show sample content here and on stream', 'Test')}</div>`;
     return h;
   }
 
@@ -2177,6 +2177,7 @@
     if ($('.modal-back')) return;
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
     let handled = true;
+    if ((e.code === 'Space' || e.key === 'Enter') && e.target.closest && e.target.closest('button, summary')) return; // presses that button
     if (e.code === 'Space') { if (!S.space) { S.space = true; viewport.classList.add('space'); } }
     else if (mod && k === 'z' && !e.shiftKey) undo();
     else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) redo();
@@ -2231,6 +2232,45 @@
       <button type="button" class="btn icon small snd-btn ${muted ? '' : 'on'}" data-cmd="mute" title="${muted ? 'Muted on stream: click to unmute' : 'Click to mute on stream'}">${icon(muted ? 'mute' : 'volume', 15)}</button>
       <input type="range" data-key="volume" data-kind="pct" min="0" max="100" step="1"><output data-out="volume" data-unit="%"></output></label>`;
 
+  // The panel is written as one list with a .subhead per topic. This folds it up: name and notes on top, then a
+  // section per topic (what the item is about first), and the buttons for the whole item at the bottom.
+  // Which sections are open is remembered, across items.
+  const FOLDS = 'sc-props-open';
+  function foldSections(el) {
+    const open = readJsonLS(FOLDS, {}), top = [], secs = [], foot = $('.pp-foot', el);
+    let cur = null;
+    for (const n of [...el.childNodes]) {
+      if (n === foot) continue;
+      if (n.nodeType === 1 && n.classList.contains('subhead')) { cur = { id: n.dataset.sec || n.textContent.toLowerCase().replace(/[^a-z]+/g, '-').replace(/-$/, ''), title: n.textContent, hint: n.dataset.hint || '', nodes: [] }; secs.push(cur); } else (cur ? cur.nodes : top).push(n);
+    }
+    const rank = { place: 8, effect: 9 };
+    secs.sort((a, b) => (rank[a.id] || 0) - (rank[b.id] || 0));
+    el.replaceChildren(...top, ...secs.map((x, n) => {
+      const d = document.createElement('details');
+      d.className = 'pp';
+      d.dataset.sec = x.id;
+      d.open = open[x.id] ?? (n === 0 || x.id === 'place');
+      d.innerHTML = `<summary>${icon('chevronDown', 14)}<span>${esc(x.title)}</span>${x.hint ? `<em>${esc(x.hint)}</em>` : ''}</summary><div class="pp-in"></div>`;
+      d.lastElementChild.append(...x.nodes);
+      return d;
+    }), ...(foot ? [foot] : []));
+  }
+  $('#props').addEventListener('click', (e) => {
+    const d = e.target.closest('summary') && e.target.closest('details.pp');
+    if (d) localStorage.setItem(FOLDS, JSON.stringify({ ...readJsonLS(FOLDS, {}), [d.dataset.sec]: !d.open }));
+  });
+  // Explanations are off until you want them.
+  function showTips(on) {
+    $('#inspector').classList.toggle('tips', on);
+    $('#inspector-tips').classList.toggle('on', on);
+    $('#inspector-tips').setAttribute('aria-pressed', String(on));
+  }
+  showTips(localStorage.getItem('sc-props-tips') === '1');
+  $('#inspector-tips').addEventListener('click', () => {
+    const on = !$('#inspector').classList.contains('tips');
+    localStorage.setItem('sc-props-tips', on ? '1' : '0');
+    showTips(on);
+  });
   function renderProps() {
     const el = $('#props');
     const sel = selItems();
@@ -2259,11 +2299,14 @@
     }
     if (!multi) {
       h += `<label class="row"><span>Name</span><input type="text" data-key="name" data-kind="text" maxlength="120"></label>`;
+    }
+    h += `<div class="subhead" data-sec="place">Position and size</div>`;
+    if (!multi) {
       h += `<div class="grid2">${numField('x', 'X')}${numField('y', 'Y')}${numField('w', 'W')}${numField('h', 'H')}${numField('rotation', '°', 'num', 1)}
         <button class="btn small ${S.keepAspect ? 'on' : ''}" data-cmd="aspect" title="Keep aspect ratio when typing W / H">${icon('link', 14)} Ratio</button></div>`;
     }
     h += rangeField('opacity', 'Opacity', 0, 100, 1, 'pct', '%');
-    h += `<div class="subhead">Arrange</div><div class="btnrow">
+    h += `<div class="btnrow">
       ${btn('alignL', 'alignL', multi ? 'Align left edges' : 'Stick to left edge of stream')}
       ${btn('alignC', 'alignC', multi ? 'Align horizontal centers' : 'Center horizontally on stream')}
       ${btn('alignR', 'alignR', multi ? 'Align right edges' : 'Stick to right edge of stream')}
@@ -2287,7 +2330,7 @@
         h += `<div class="btnrow">${btn('vplay', 'play', 'Play from the start (also on stream)', 'Play')}${btn('vstop', 'stop', 'Stop and rewind (also on stream)', 'Stop')}<span class="muted" style="align-self:center;font-size:12px">${stopped ? 'Stopped' : 'Playing'}</span></div>`;
         h += checkField('loop', 'Loop');
         h += soundRow(it.muted);
-        h += `<p class="tip">Sound plays in the OBS overlay. Switch on “Editor audio” in the top bar to hear it here too. In OBS, tick “Control audio via OBS” to mix it.</p>`;
+        h += `<p class="tip">Sound plays in the OBS overlay. Press the headphones in Studio → Sounds to hear it here too. In OBS, tick “Control audio via OBS” to mix it.</p>`;
       }
       if (/^https?:/.test(it.src)) h += `<p class="tip">Linked from the web: if that site removes the file it disappears.</p>`;
     }
@@ -2295,6 +2338,7 @@
       h += `<div class="subhead">Text</div>
         <label class="row"><textarea data-key="text" data-kind="text" rows="3" spellcheck="false"></textarea></label>
         <label class="row"><span>Font</span><input type="text" data-key="fontFamily" data-kind="text" list="font-list" spellcheck="false"></label>
+        <p class="tip">Any Google Font name works (e.g. “Bangers”), installed fonts too.</p>
         <div class="grid2">${numField('fontSize', 'Px')}
           <select data-key="fontWeight" data-kind="text" class="num" style="padding:0 6px">
             ${[['300', 'Light'], ['400', 'Regular'], ['600', 'Semibold'], ['700', 'Bold'], ['800', 'Extra bold'], ['900', 'Black']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
@@ -2303,17 +2347,17 @@
         <label class="row"><span>Align</span>${seg('align', [['left', 'Left'], ['center', 'Center'], ['right', 'Right']])}</label>
         <label class="row"><span>Vertical</span>${seg('valign', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']])}</label>
         ${checkField('italic', 'Italic')}
-        ${rangeField('lineHeight', 'Line h.', 0.6, 3, 0.05, 'num', '')}
+        ${rangeField('lineHeight', 'Line height', 0.6, 3, 0.05, 'num', '')}
         ${rangeField('letterSpacing', 'Spacing', -10, 40, 0.5, 'num', 'px')}
-        <div class="subhead">Outline & shadow</div>
+        <div class="subhead" data-sec="outline">Outline and shadow</div>
         <label class="row"><span>Outline</span><input type="color" data-key="strokeColor" data-kind="text"><input type="range" data-key="strokeWidth" data-kind="num" min="0" max="30" step="0.5"><output data-out="strokeWidth" data-unit="px"></output></label>
         ${checkField('shadow', 'Drop shadow')}
         <label class="row"><span>Shadow</span><input type="color" data-key="shadowColor" data-kind="text"><input type="range" data-key="shadowBlur" data-kind="num" min="0" max="80" step="1"><output data-out="shadowBlur" data-unit="px"></output></label>
-        <div class="subhead">Background</div>
+        <div class="subhead" data-sec="back">Background</div>
         <label class="row"><span>Fill</span><input type="color" data-key="bgColor" data-kind="text"><input type="range" data-key="bgAlpha" data-kind="pct" min="0" max="100" step="1"><output data-out="bgAlpha" data-unit="%"></output></label>
         ${rangeField('padding', 'Padding', 0, 200, 1, 'int', 'px')}
         ${rangeField('radius', 'Corners', 0, 200, 1, 'int', 'px')}
-        <p class="tip">Any Google Font name works (e.g. “Bangers”), installed fonts too.</p>`;
+`;
     }
     if (!multi && it.type === 'shape') {
       h += `<div class="subhead">Shape</div>
@@ -2337,8 +2381,9 @@
     }
     {
       const fxv = it.fx || 'none';
-      h += `<div class="subhead">Effect</div>
-        <label class="row"><span>Motion</span><select data-key="fx" data-kind="text">${[['none', 'None'], ['dvd', 'DVD bounce'], ['spin', 'Spin'], ['pulse', 'Pulse'], ['float', 'Float'], ['wiggle', 'Wiggle'], ['rainbow', 'Rainbow'], ['blink', 'Blink']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
+      const FX = { none: 'None', dvd: 'DVD bounce', spin: 'Spin', pulse: 'Pulse', float: 'Float', wiggle: 'Wiggle', rainbow: 'Rainbow', blink: 'Blink' };
+      h += `<div class="subhead" data-sec="effect" data-hint="${FX[fxv]}">Effect</div>
+        <label class="row"><span>Motion</span><select data-key="fx" data-kind="text">${Object.entries(FX).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
       if (fxv !== 'none') {
         h += rangeField('fxSpeed', 'Speed', 0.25, 4, 0.05, 'num', '×');
         if (fxv === 'dvd') h += checkField('fxHue', 'New colour on every bounce');
@@ -2354,12 +2399,13 @@
         + `<span class="muted" style="align-self:center;font-size:12px">${allStopped ? 'Stopped' : vids.some((v) => v.playing === false) ? 'Some stopped' : 'Playing'}</span></div>`
         + soundRow(vids.every((v) => v.muted));
     }
-    h += `<div class="btnrow" style="margin-top:12px">
+    h += `<div class="btnrow pp-foot">
       ${btn('duplicate', 'copy', 'Duplicate (Ctrl+D)', 'Duplicate')}
       ${btn('lock', it.locked ? 'unlock' : 'lock', 'Lock / unlock (L)', it.locked ? 'Unlock' : 'Lock')}
       <span class="spacer"></span>
       <button class="btn danger" data-cmd="delete" title="Delete (Del)">${icon('trash', 15)}<span>Delete</span></button></div>`;
     el.innerHTML = h;
+    foldSections(el);
     if (aired.length) { // what would change the stream is switched off (the server refuses it as well)
       const ok = ['name', 'locked', ...SCENE_FIELDS], cmds = ['hide', 'lock', 'delete', 'duplicate', 'sceneCopy', 'aspect', 'center', 'fit', 'fill', 'natural', 'flipX', 'flipY', 'group', 'ungroup', 'leaveGroup'];
       for (const f of el.querySelectorAll('input, select, textarea')) if (f.id !== 'group-name' && !ok.includes(f.dataset.key)) f.disabled = true;
