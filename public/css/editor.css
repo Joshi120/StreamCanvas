@@ -864,6 +864,22 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .sb-add { width: 28px; padding: 0; justify-content: center; }
 .sb-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-2); }
 
+/* ---------- Stream Deck window */
+.sdk { width: min(500px, 80vw); }
+.sdk section { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.sdk section h4 { margin: 0 0 2px; font-size: 13.5px; }
+.sdk section .note { margin: 0 0 8px; }
+.sdk-n { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: #e6d9ff; font-size: 12px; }
+.sdk-state { display: flex; align-items: center; gap: 8px; padding: 10px 0; font-weight: 600; }
+.sdk-state i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.sdk-state.on i { background: var(--ok); }
+.sdk-state.old i { background: var(--warn); }
+.modal .btn.small.primary { background: var(--accent); border-color: var(--accent); }
+.modal .btn.small.primary:hover { background: var(--accent-2); }
+.sdk a.btn { text-decoration: none; }
+.sdk details { border-top: 1px solid var(--line); padding-top: 10px; }
+.sdk summary { cursor: pointer; color: var(--muted); }
+
 /* ---------- backups window */
 .bk { min-width: min(500px, 80vw); }
 .bk-save { display: flex; gap: 8px; margin: 10px 0; }

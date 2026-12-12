@@ -1,0 +1,117 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "Name": "Horizyx",
+  "Author": "Lykai",
+  "UUID": "com.lykai.horizyx",
+  "Version": "1.0.0.0",
+  "Description": "Control your Horizyx stream overlay: scenes, sounds, triggers, items and timers.",
+  "URL": "https://lykai.dev/horizyx/",
+  "Category": "Horizyx",
+  "CategoryIcon": "img/category",
+  "Icon": "img/plugin",
+  "CodePath": "plugin.js",
+  "Nodejs": {
+    "Version": "24"
+  },
+  "SDKVersion": 3,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    },
+    {
+      "Platform": "mac",
+      "MinimumVersion": "13"
+    }
+  ],
+  "Actions": [
+    {
+      "Name": "Scene",
+      "UUID": "com.lykai.horizyx.scene",
+      "Icon": "img/scene",
+      "Tooltip": "Switch the stream to one of your scenes. Lights up while that scene is live.",
+      "PropertyInspectorPath": "inspector.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "img/scene-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    },
+    {
+      "Name": "Sound",
+      "UUID": "com.lykai.horizyx.sound",
+      "Icon": "img/sound",
+      "Tooltip": "Play or stop a Studio sound on stream. Lights up while it plays.",
+      "PropertyInspectorPath": "inspector.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "img/sound-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    },
+    {
+      "Name": "Trigger",
+      "UUID": "com.lykai.horizyx.trigger",
+      "Icon": "img/trigger",
+      "Tooltip": "Run one of your triggers, as if it happened in chat.",
+      "PropertyInspectorPath": "inspector.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "img/trigger-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    },
+    {
+      "Name": "Show / hide",
+      "UUID": "com.lykai.horizyx.show",
+      "Icon": "img/show",
+      "Tooltip": "Show or hide an item or group on stream. Lights up while it shows.",
+      "PropertyInspectorPath": "inspector.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "img/show-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    },
+    {
+      "Name": "Timer",
+      "UUID": "com.lykai.horizyx.timer",
+      "Icon": "img/timer",
+      "Tooltip": "Start, pause, reset or add time to a timer. Shows the time on the key.",
+      "PropertyInspectorPath": "inspector.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "img/timer-key",
+          "TitleAlignment": "bottom",
+          "FontSize": 11
+        }
+      ]
+    }
+  ]
+}

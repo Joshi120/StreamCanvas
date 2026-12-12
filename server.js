@@ -464,6 +464,7 @@ function getScene(uid) {
 }
 function setScene(uid, scene) {
   scenes.set(uid, scene);
+  deckSoon(uid);
   writeSoon(sceneFile(uid), () => JSON.stringify(scenes.get(uid), null, 1));
 }
 
@@ -630,6 +631,7 @@ const overlayDetails = (uid) => [
 ];
 function notifyOverlayCount(uid) {
   toRoom(uid, { type: 'overlays', count: overlayCount(uid), outdated: overlayOutdated(uid), details: overlayDetails(uid) });
+  deckSoon(uid);
   syncChatSoon();
 }
 
@@ -901,6 +903,7 @@ function setSoundState(uid, id, playing, time, origin) {
   const msg = { type: 'sound', id, playing, time, origin };
   toRoom(uid, msg);
   toOverlays(uid, msg);
+  deckSoon(uid);
 }
 function showTarget(uid, target, seconds) {
   if (!target) return;
@@ -1180,6 +1183,183 @@ async function importCanvas(req, uid, by) {
     for (const part of parts) fs.rmSync(part, { force: true });
     fs.rmSync(tmp, { force: true });
   }
+}
+// ---------------------------------------------------------------- Stream Deck
+// The plugin (streamdeck/) connects to /ws/deck with a private key. A key belongs to one person on one canvas and
+// can only press buttons: switch scenes, play sounds, run triggers, show/hide things and work timers.
+const deckSockets = new Map(); // ownerId -> Set of { ws, userId, key, version, last, hits }
+const DECK_DIR = path.join(ROOT, 'streamdeck', 'com.lykai.horizyx.sdPlugin');
+const DECK_VERSION = (readJson(path.join(DECK_DIR, 'manifest.json'), {}) || {}).Version || '';
+const DECK_TIMERS = ['countdown', 'countup', 'subathon'];
+function deckKey(ownerId, userId, fresh) {
+  const owner = users[ownerId];
+  owner.deckKeys = owner.deckKeys || {};
+  if (fresh || !owner.deckKeys[userId]) { owner.deckKeys[userId] = newKey(24); saveUsers(); }
+  return owner.deckKeys[userId];
+}
+function findDeckKey(key) {
+  if (typeof key !== 'string' || key.length < 20 || key.length > 100) return null;
+  let found = null;
+  for (const owner of Object.values(users)) for (const [userId, k] of Object.entries(owner.deckKeys || {})) if (safeEqual(k, key)) found = { ownerId: owner.id, userId };
+  return found && roleOn(users[found.userId], found.ownerId) ? found : null;
+}
+const deckAllowed = (ownerId, c) => users[ownerId] && (users[ownerId].deckKeys || {})[c.userId] === c.key && roleOn(users[c.userId], ownerId);
+function deckState(uid) {
+  const sc = getScene(uid), owner = users[uid], snd = soundSnapshot(uid);
+  const named = (x, d) => ({ id: x.id, name: x.name || d });
+  return {
+    type: 'state', canvas: owner.displayName || owner.login || 'Canvas', overlay: overlayCount(uid) > 0, latest: DECK_VERSION,
+    scenes: sc.scenes.map((x) => named(x, 'Scene')), active: sc.activeScene,
+    sounds: sc.sounds.map((x) => ({ ...named(x, 'Sound'), playing: !!(snd[x.id] && snd[x.id].playing) })),
+    triggers: sc.triggers.map((x) => named(x, 'Trigger')),
+    groups: sc.groups.map((g) => ({ ...named(g, 'Group'), visible: sc.items.some((i) => i.groupId === g.id && i.visible) })),
+    items: sc.items.map((i) => ({ ...named(i, i.type), visible: i.visible })),
+    timers: sc.items.filter((i) => i.type === 'widget' && i.widget === 'timer' && DECK_TIMERS.includes(i.timerMode))
+      .map((i) => ({ ...named(i, 'Timer'), mode: i.timerMode, running: i.running, endsAt: i.endsAt, remainingSec: i.remainingSec, startedAt: i.startedAt, elapsedSec: i.elapsedSec })),
+  };
+}
+const deckTimers = new Map(); // ownerId -> { soon, end }
+function deckSoon(uid) {
+  if (!deckSockets.get(uid)?.size) return;
+  const t = deckTimers.get(uid) || {};
+  deckTimers.set(uid, t);
+  if (!t.soon) t.soon = setTimeout(() => { t.soon = null; deckPush(uid); }, 80);
+}
+function deckPush(uid) {
+  const set = deckSockets.get(uid);
+  if (!set || !set.size) return;
+  const state = deckState(uid), text = JSON.stringify(state);
+  for (const c of set) {
+    if (!deckAllowed(uid, c)) { deckDeny(c.ws); continue; }
+    if (c.last !== text) { c.last = text; c.ws.send({ ...state, now: Date.now() }); }
+  }
+  // Sounds end by themselves: look again when the next one does.
+  const t = deckTimers.get(uid) || {};
+  deckTimers.set(uid, t);
+  clearTimeout(t.end);
+  const snd = soundSnapshot(uid);
+  const left = getScene(uid).sounds.filter((x) => snd[x.id] && snd[x.id].playing && !x.loop && x.duration).map((x) => x.duration - snd[x.id].time);
+  if (left.length) t.end = setTimeout(() => deckPush(uid), Math.min(...left, 86400) * 1000 + 60);
+}
+function deckDeny(ws) { ws.send({ type: 'denied' }); ws.close(4003); }
+setInterval(() => { // keeps the line open and notices people who lost access
+  for (const [uid, set] of deckSockets) for (const c of set) if (deckAllowed(uid, c)) c.ws.send({ type: 'hb' }); else deckDeny(c.ws);
+}, 25e3).unref();
+function joinDeck(ws) {
+  let c = null, uid = '';
+  const late = setTimeout(() => { if (!c) ws.close(4001); }, 10e3);
+  ws.onmessage = (text) => {
+    if (text.length > 4096) return ws.close(1009);
+    let m;
+    try { m = JSON.parse(text); } catch { return; }
+    if (!m || typeof m !== 'object') return;
+    if (!c) {
+      if (m.type !== 'auth') return;
+      const hit = findDeckKey(m.key);
+      if (!hit) return deckDeny(ws);
+      clearTimeout(late);
+      uid = hit.ownerId;
+      c = { ws, userId: hit.userId, key: m.key, version: str(m.version, '', 20), last: '', hits: [] };
+      if (!deckSockets.has(uid)) deckSockets.set(uid, new Set());
+      deckSockets.get(uid).add(c);
+      deckPush(uid);
+      return;
+    }
+    if (m.type !== 'do') return;
+    const now = Date.now();
+    c.hits = c.hits.filter((t) => now - t < 5000);
+    if (!deckAllowed(uid, c)) return deckDeny(ws);
+    let error = c.hits.length >= 40 ? 'Too fast' : '';
+    c.hits.push(now);
+    if (!error) error = deckDo(uid, users[c.userId], m);
+    ws.send({ type: 'done', id: num(m.id, 0), ok: !error, error });
+  };
+  ws.onclose = () => { clearTimeout(late); if (c) deckSockets.get(uid)?.delete(c); };
+}
+// One button press. Returns an error text, or '' when it worked.
+function deckDo(uid, user, m) {
+  const sc = getScene(uid), who = whoUser(uid, user), target = String(m.target || ''), op = String(m.op || '');
+  if (m.cmd === 'scene') {
+    const x = sc.scenes.find((y) => y.id === target);
+    if (!x) return 'That scene is gone';
+    if (switchScene(uid, x.id)) logActivity(uid, who, 'switched to', `scene “${x.name}”`, '');
+    return '';
+  }
+  if (m.cmd === 'sound') {
+    if (target === 'all') {
+      for (const so of sc.sounds) setSoundState(uid, so.id, false, 0, 'deck');
+      logActivity(uid, who, 'stopped', 'all sounds');
+      return '';
+    }
+    const so = sc.sounds.find((y) => y.id === target);
+    if (!so) return 'That sound is gone';
+    const on = !!(soundSnapshot(uid)[so.id] || {}).playing;
+    const play = op === 'play' || (op !== 'stop' && !on);
+    if (play && !overlayCount(uid)) return 'The OBS overlay is not open';
+    setSoundState(uid, so.id, play, 0, 'deck');
+    logActivity(uid, who, play ? 'played' : 'stopped', `sound “${so.name}”`);
+    return '';
+  }
+  if (m.cmd === 'trigger') {
+    const t = sc.triggers.find((y) => y.id === target);
+    if (!t) return 'That trigger is gone';
+    fireTrigger(uid, t);
+    logActivity(uid, who, 'ran', `trigger “${t.name}”`);
+    return '';
+  }
+  if (m.cmd === 'show') {
+    const [kind, id] = target.split(':');
+    const items = sc.items.filter((it) => (kind === 'group' ? it.groupId === id : it.id === id));
+    if (!items.length) return 'That is gone from the canvas';
+    const show = op === 'show' || (op !== 'hide' && !items.some((it) => it.visible));
+    if (show) showTarget(uid, target, 0);
+    else {
+      clearTimeout(hideTimers.get(uid + '|' + target));
+      hideTimers.delete(uid + '|' + target);
+      const ids = new Set(items.map((it) => it.id));
+      serverChange(uid, (s2) => { for (const it of s2.items) if (ids.has(it.id)) it.visible = false; });
+    }
+    const g = kind === 'group' && sc.groups.find((y) => y.id === id);
+    logActivity(uid, who, show ? 'showed' : 'hid', g ? `group “${g.name}”` : itemLabel(items[0]), kind === 'group' ? '' : id);
+    return '';
+  }
+  if (m.cmd === 'timer') {
+    const it = sc.items.find((y) => y.id === target && y.widget === 'timer' && DECK_TIMERS.includes(y.timerMode));
+    if (!it) return 'That timer is gone';
+    serverChange(uid, (s2) => timerCommand(s2.items.find((y) => y.id === it.id), op, num(m.sec, 60, -86400, 86400)));
+    logActivity(uid, who, { reset: 'reset', add: 'changed' }[op] || (it.running ? 'paused' : 'started'), itemLabel(it), it.id);
+    return '';
+  }
+  return 'Unknown button';
+}
+// Same as the timer buttons in the editor (timerCmd in editor.js).
+function timerCommand(it, op, sec) {
+  const now = Date.now(), count = it.timerMode === 'countup';
+  if (op === 'reset') Object.assign(it, { running: false, remainingSec: it.durationSec, elapsedSec: 0, endsAt: 0, startedAt: 0 });
+  else if (op === 'add') {
+    if (count) { if (it.running) it.startedAt -= sec * 1000; else it.elapsedSec = Math.max(0, it.elapsedSec + sec); }
+    else if (it.running) it.endsAt = Math.max(now, it.endsAt + sec * 1000);
+    else it.remainingSec = Math.max(0, it.remainingSec + sec);
+  } else if (it.running) {
+    if (count) it.elapsedSec += Math.max(0, (now - it.startedAt) / 1000); else it.remainingSec = Math.max(0, (it.endsAt - now) / 1000);
+    it.running = false;
+  } else {
+    if (count) it.startedAt = now; else { if (it.remainingSec <= 0) it.remainingSec = it.durationSec; it.endsAt = now + it.remainingSec * 1000; }
+    it.running = true;
+  }
+}
+// The plugin as Stream Deck installs it: a zip with the plugin folder inside, made from streamdeck/ when asked for.
+function sendDeckPlugin(res) {
+  const root = path.dirname(DECK_DIR), files = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) walk(f); else files.push({ name: path.relative(root, f).split(path.sep).join('/'), data: fs.readFileSync(f) });
+    }
+  })(DECK_DIR);
+  const zip = Zip.create(files);
+  res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': zip.size, 'Content-Disposition': 'attachment; filename="Horizyx.streamDeckPlugin"', 'Cache-Control': 'no-store' });
+  pipeline(zip.stream, res).catch(() => {});
 }
 // Scene buttons in an editor: { cmd: 'switch' | 'add' | 'edit' | 'order' | 'delete', … }
 function sceneCommand(uid, conn, m) {
@@ -1715,6 +1895,7 @@ async function handle(req, res) {
   }
 
   // ---- pages
+  if (p === '/streamdeck/Horizyx.streamDeckPlugin') return sendDeckPlugin(res);
   if (p === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok'); return; } // Render health check
   if (p === '/') return redirect(res, currentUser(req) ? '/editor' : '/login');
   if (p === '/login') return serveFile(req, res, path.join(PUBLIC_DIR, 'login.html'));
@@ -2083,6 +2264,13 @@ async function handle(req, res) {
       fireTrigger(ownerId, t);
       return sendJson(res, 200, { ok: true });
     }
+    // Stream Deck: everyone who can edit has their own key for this canvas.
+    if (sub === '/deck' && method === 'GET' || sub === '/deck/reset' && method === 'POST') {
+      const key = deckKey(ownerId, user.id, sub === '/deck/reset');
+      deckPush(ownerId); // disconnects anything still using an old key
+      const mine = [...(deckSockets.get(ownerId) || [])].filter((c) => c.key === key);
+      return sendJson(res, 200, { link: `${cfg.baseUrl}/deck/${key}`, connected: mine.length, outdated: mine.some((c) => c.version !== DECK_VERSION), version: DECK_VERSION });
+    }
     if (sub === '/emotes/test' && method === 'POST') {
       const b = await readJsonBody(req, 64 * 1024);
       const list = (Array.isArray(b.list) ? b.list : []).map(httpUrl).filter(Boolean).slice(0, 30);
@@ -2171,6 +2359,10 @@ server.on('upgrade', (req, socket) => {
     };
     ows.onclose = () => { overlaySockets.get(owner.id)?.delete(ows); notifyOverlayCount(owner.id); };
     return;
+  }
+  if (url.pathname === '/ws/deck') { // no login cookie here: the first message has to carry a valid key
+    const dws = acceptUpgrade(req, socket);
+    return dws ? joinDeck(dws) : rejectUpgrade(socket, 400, 'Bad Request');
   }
   if (url.pathname !== '/ws') return rejectUpgrade(socket, 404, 'Not Found');
   if (!sameOrigin(req)) return rejectUpgrade(socket, 403, 'Forbidden');

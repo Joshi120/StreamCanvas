@@ -1,5 +1,14 @@
 [
   {
+    "id": "streamdeck",
+    "title": "Stream Deck plugin",
+    "items": [
+      "Stream Deck (account menu): put scenes, sounds, triggers, items and timers on real buttons. Download the plugin, install it and press Connect.",
+      "Keys show what is going on: the live scene and playing sounds light up, and timer keys show the time.",
+      "Works while you play, with the editor closed. Moderators can connect their own Stream Deck."
+    ]
+  },
+  {
     "id": "backups",
     "title": "Backups",
     "items": [

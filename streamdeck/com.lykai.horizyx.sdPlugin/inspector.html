@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Horizyx</title>
+<style>
+  body { margin: 0; padding: 8px 12px 14px; background: #2d2d2d; color: #d8d8d8; font: 12px/1.45 "Segoe UI", system-ui, sans-serif; }
+  [hidden] { display: none !important; }
+  label { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  label > span { width: 84px; flex: none; text-align: right; color: #a8a8a8; }
+  select, input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid #4a4a4a; border-radius: 4px; background: #1f1f1f; color: #eee; font: inherit; box-sizing: border-box; }
+  select:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid #a970ff; outline-offset: -1px; }
+  button { height: 28px; padding: 0 12px; border: 0; border-radius: 4px; background: #9146ff; color: #fff; font: 600 12px "Segoe UI", system-ui, sans-serif; cursor: pointer; }
+  button.plain { background: #454545; }
+  p { margin: 8px 0 8px 94px; color: #a8a8a8; }
+  #status { display: flex; align-items: center; gap: 8px; margin: 4px 0 4px 94px; }
+  #status i { width: 8px; height: 8px; border-radius: 50%; background: #ffb547; flex: none; }
+  #status.online i { background: #3ddc97; } #status.denied i, #status.offline i { background: #ff5c6c; }
+  .row { display: flex; gap: 8px; margin: 8px 0 8px 94px; }
+</style>
+</head>
+<body>
+<div id="status"><i></i><b></b></div>
+<div id="connect" hidden>
+  <p>In Horizyx, open the account menu, choose <b>Stream Deck</b> and press <b>Connect</b>. Or copy the link there and paste it here.</p>
+  <label><span>Link</span><input id="link" type="password" autocomplete="off" spellcheck="false" placeholder="https://lykai.dev/horizyx/deck/…"></label>
+  <div class="row"><button id="save">Connect</button><button id="open" class="plain">Open Horizyx</button></div>
+</div>
+<div id="fields" hidden>
+  <label><span id="what"></span><select id="target"></select></label>
+  <label id="op-row" hidden><span>When pressed</span><select id="op"></select></label>
+  <label id="min-row" hidden><span>Minutes</span><input id="minutes" type="number" min="1" max="600" step="1"></label>
+  <p id="note"></p>
+</div>
+<div class="row"><button id="change" class="plain" hidden>Change connection</button></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const KINDS = {
+  scene: { label: 'Scene', list: 'scenes', none: 'No scenes yet. Add one above the canvas in Horizyx.' },
+  sound: { label: 'Sound', list: 'sounds', none: 'No sounds in your Studio yet.', ops: [['', 'Play, or stop if it plays'], ['play', 'Always play from the start'], ['stop', 'Stop']], note: 'Sounds play through your OBS overlay.' },
+  trigger: { label: 'Trigger', list: 'triggers', none: 'No triggers yet.', note: 'Runs its steps right away, also when the trigger is switched off.' },
+  show: { label: 'Item', none: 'Your canvas is empty.', ops: [['', 'Show or hide'], ['show', 'Always show'], ['hide', 'Always hide']], note: 'Showing a video starts it from the beginning.' },
+  timer: { label: 'Timer', list: 'timers', none: 'No timer yet. Add one under Widgets in Horizyx.', ops: [['', 'Start or pause'], ['add', 'Add time'], ['sub', 'Take time off'], ['reset', 'Reset']], note: 'Works with countdown, stopwatch and subathon timers.' },
+};
+let ws, uuid, action, context, kind, settings = {}, info = { status: 'connecting', state: null }, editing = false, lastList = '';
+
+const send = (m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+const ask = (payload) => send({ event: 'sendToPlugin', action, context: uuid, payload });
+function save() { send({ event: 'setSettings', action, context: uuid, payload: settings }); }
+function options() {
+  const s = info.state;
+  if (!s) return [];
+  if (kind === 'show') return [['Groups', s.groups.map((g) => ['group:' + g.id, g.name])], ['Items', s.items.map((i) => ['item:' + i.id, i.name])]];
+  const list = s[KINDS[kind].list].map((x) => [x.id, x.name]);
+  if (kind === 'sound' && list.length) list.push(['all', 'Stop all sounds']);
+  return [['', list]];
+}
+const opt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; return o; };
+function render() {
+  const k = KINDS[kind], st = info.status, online = st === 'online';
+  $('status').className = st;
+  $('status').querySelector('b').textContent = { online: 'Connected to ' + (info.state ? info.state.canvas : ''), connecting: 'Connecting…', offline: 'No connection. Trying again…', denied: 'This link no longer works', setup: 'Not connected yet' }[st] + (online && info.outdated ? ' · update available in Horizyx' : '');
+  const setup = editing || st === 'setup' || st === 'denied';
+  $('connect').hidden = !setup;
+  $('change').hidden = setup;
+  $('fields').hidden = setup || !info.state;
+  if ($('fields').hidden) return;
+  const groups = options(), empty = groups.every(([, l]) => !l.length), sig = JSON.stringify([groups, settings.target]);
+  if (sig !== lastList && document.activeElement !== $('target') || !lastList) {
+    lastList = sig;
+    const sel = $('target');
+    sel.replaceChildren(opt('', empty ? 'Nothing to choose' : 'Choose…'));
+    for (const [title, list] of groups) {
+      let into = sel;
+      if (title && list.length) { into = document.createElement('optgroup'); into.label = title; sel.append(into); }
+      for (const [v, t] of list) into.append(opt(v, t));
+    }
+    if (settings.target && ![...sel.options].some((o) => o.value === settings.target)) sel.append(opt(settings.target, (settings.name || 'Something') + ' (deleted)'));
+    sel.value = settings.target || '';
+  }
+  $('what').textContent = k.label;
+  $('op-row').hidden = !k.ops || settings.target === 'all';
+  $('min-row').hidden = !(kind === 'timer' && ['add', 'sub'].includes(settings.op));
+  $('op').value = settings.op || '';
+  if (document.activeElement !== $('minutes')) $('minutes').value = settings.minutes || 1;
+  $('note').textContent = empty ? k.none : k.note || '';
+}
+$('target').addEventListener('change', (e) => {
+  settings.target = e.target.value;
+  settings.name = e.target.value ? e.target.selectedOptions[0].textContent : '';
+  save(); render();
+});
+$('op').addEventListener('change', (e) => { settings.op = e.target.value; save(); render(); });
+$('minutes').addEventListener('change', (e) => { settings.minutes = Math.min(600, Math.max(1, Math.round(Number(e.target.value) || 1))); e.target.value = settings.minutes; save(); });
+function connect() {
+  const link = $('link').value.trim();
+  if (!/^https?:\/\/.+\/deck\/[A-Za-z0-9_-]{20,}\/?$/.test(link)) { $('link').focus(); $('link').value = ''; $('link').placeholder = 'Paste the whole link from Horizyx'; return; }
+  editing = false;
+  $('link').value = '';
+  ask({ link });
+}
+$('save').addEventListener('click', connect);
+$('link').addEventListener('keydown', (e) => { if (e.key === 'Enter') connect(); });
+$('open').addEventListener('click', () => send({ event: 'openUrl', payload: { url: info.home || 'https://lykai.dev/horizyx/' } }));
+$('change').addEventListener('click', () => { editing = true; render(); $('link').focus(); });
+
+window.connectElgatoStreamDeckSocket = (port, id, registerEvent, appInfo, actionInfo) => {
+  const a = JSON.parse(actionInfo);
+  uuid = id; action = a.action; context = a.context; kind = action.split('.').pop(); settings = (a.payload && a.payload.settings) || {};
+  if (KINDS[kind].ops) $('op').replaceChildren(...KINDS[kind].ops.map(([v, t]) => opt(v, t)));
+  ws = new WebSocket('ws://127.0.0.1:' + port);
+  ws.addEventListener('open', () => { send({ event: registerEvent, uuid }); ask({ hello: true }); });
+  ws.addEventListener('message', (e) => {
+    const m = JSON.parse(e.data);
+    if (m.event === 'sendToPropertyInspector') { if (m.payload.status === 'online' && info.status !== 'online') editing = false; info = m.payload; render(); }
+    if (m.event === 'didReceiveSettings') { settings = m.payload.settings || {}; lastList = ''; render(); }
+  });
+  render();
+};
+</script>
+</body>
+</html>
