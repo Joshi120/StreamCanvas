@@ -17,6 +17,7 @@ const { acceptUpgrade, rejectUpgrade } = require('./lib/ws');
 const { createTwitch } = require('./lib/twitch');
 const ScenePatch = require('./public/js/patch');
 const Scenes = require('./lib/scenes');
+const Backups = require('./lib/backups');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -696,6 +697,7 @@ function applyEditorPatch(ownerId, conn, patch) {
   const clean = sanitizeScene(wanted, ownerId);
   const change = ScenePatch.diff(current, clean);
   if (!change) return;
+  autoBackup(ownerId, whoOf(conn).name);
   setScene(ownerId, clean);
   toRoom(ownerId, { type: 'patch', patch: change, by: conn.cid }, conn);
   for (const a of describeChange(current, clean, change)) logActivity(ownerId, whoOf(conn), a.verb, a.target, a.itemId);
@@ -979,30 +981,32 @@ function getLayouts(uid) {
 const saveLayouts = (uid) => writeSoon(sceneLayoutFile(uid), () => JSON.stringify(sceneLayouts.get(uid)));
 // Triggers show and move things for a few seconds. End those now, so they never end up in a saved scene.
 function settleTriggers(uid) {
-  const mine = (key) => key.startsWith(uid + '|');
+  const t = temporary(uid);
+  for (const [key, timer] of hideTimers) if (key.startsWith(uid + '|')) { clearTimeout(timer); hideTimers.delete(key); }
+  for (const [key, st] of moved) if (key.startsWith(uid + '|')) { clearTimeout(st.timer); moved.delete(key); }
+  if (t) serverChange(uid, t);
+}
+// What triggers are showing or have moved right now: returns a function that puts it back, or null.
+function temporary(uid) {
   const hide = new Set(), home = new Map(), stop = new Set();
   const items = getScene(uid).items;
-  for (const [key, timer] of hideTimers) {
-    if (!mine(key)) continue;
-    clearTimeout(timer);
-    hideTimers.delete(key);
+  for (const key of hideTimers.keys()) {
+    if (!key.startsWith(uid + '|')) continue;
     const [kind, id] = key.slice(uid.length + 1).split(':');
     for (const it of items) if (kind === 'group' ? it.groupId === id : it.id === id) hide.add(it.id);
   }
   for (const [key, st] of moved) {
-    if (!mine(key)) continue;
-    clearTimeout(st.timer);
-    moved.delete(key);
+    if (!key.startsWith(uid + '|')) continue;
     for (const [id, h] of st.home) { home.set(id, h); if (st.play) stop.add(id); }
   }
-  if (!hide.size && !home.size) return;
-  serverChange(uid, (sc) => {
+  if (!hide.size && !home.size) return null;
+  return (sc) => {
     for (const it of sc.items) {
       if (hide.has(it.id)) it.visible = false;
       if (home.has(it.id)) { Object.assign(it, home.get(it.id)); it.glide = 0; }
       if (it.type === 'video' && (hide.has(it.id) || stop.has(it.id))) it.playing = false;
     }
-  });
+  };
 }
 // Store the canvas as it is now under the scene everyone is in.
 function keepActiveScene(uid) {
@@ -1027,10 +1031,55 @@ function switchScene(uid, id) {
   glideTimers.set(uid, setTimeout(() => { glideTimers.delete(uid); serverChange(uid, (sc) => { for (const it of sc.items) it.glide = 0; }); }, SCENE_SLIDE + 100));
   return to;
 }
+// ---------------------------------------------------------------- backups
+const backupDir = (uid) => path.join(userDir(uid), 'backups');
+const lastAuto = new Map(); // ownerId -> time of the last automatic backup
+function backup(uid, kind, by, name) {
+  const scene = ScenePatch.clone(getScene(uid));
+  const back = temporary(uid);
+  if (back) back(scene);
+  for (const it of scene.items) it.glide = 0;
+  return Backups.add(backupDir(uid), { kind, by, name, scene, layouts: getLayouts(uid) });
+}
+// Called right before someone's edit: at most every 15 minutes the canvas is kept as it was before it.
+function autoBackup(uid, by) {
+  const now = Date.now();
+  if (!lastAuto.has(uid)) lastAuto.set(uid, (Backups.list(backupDir(uid)).find((e) => e.kind === 'auto') || { at: 0 }).at);
+  if (now - lastAuto.get(uid) < Backups.AUTO_EVERY) return;
+  lastAuto.set(uid, now);
+  const sc = getScene(uid);
+  if (!sc.items.length && !sc.triggers.length && !sc.sounds.length) return; // nothing worth keeping yet
+  try { backup(uid, 'auto', by, ''); } catch (e) { console.error('Backup failed:', e.message); }
+}
+function restoreBackup(uid, id, by) {
+  const b = Backups.read(backupDir(uid), id);
+  if (!b || !b.scene) return null;
+  settleTriggers(uid);
+  backup(uid, 'restore', by, ''); // so a restore can be taken back
+  const clean = sanitizeScene(b.scene, uid);
+  // Files deleted from the Library since can't come back: leave those items out instead of showing broken media.
+  const gone = new Set();
+  const there = (x) => {
+    if (!x.src || !x.src.startsWith(`/media/${uid}/`)) return true;
+    const file = x.src.split('/').pop();
+    if (fs.existsSync(path.join(mediaDir(uid), file))) return true;
+    gone.add(file);
+    return false;
+  };
+  clean.items = clean.items.filter(there);
+  clean.sounds = clean.sounds.filter(there);
+  sceneLayouts.set(uid, b.layouts && typeof b.layouts === 'object' ? b.layouts : {});
+  saveLayouts(uid);
+  // The stream preview and the chat channel are settings, not part of the design: they stay.
+  serverChange(uid, (sc) => Object.assign(sc, clean, { preview: sc.preview, chat: sc.chat }));
+  syncChatSoon();
+  return { missing: gone.size };
+}
 // Scene buttons in an editor: { cmd: 'switch' | 'add' | 'edit' | 'order' | 'delete', … }
 function sceneCommand(uid, conn, m) {
   const sc = getScene(uid);
   const cur = sc.scenes.find((x) => x.id === m.id);
+  if (m.cmd !== 'switch') autoBackup(uid, whoOf(conn).name);
   const log = (verb, name) => logActivity(uid, whoOf(conn), verb, `scene “${name}”`, '');
   if (m.cmd === 'switch') {
     const to = switchScene(uid, m.id);
@@ -1794,6 +1843,7 @@ async function handle(req, res) {
         const uses = libraryUses(ownerId).get(file) || 0;
         if (uses && url.searchParams.get('force') !== '1') return sendJson(res, 409, { error: 'Still in use', uses });
         const src = `/media/${ownerId}/${file}`;
+        if (uses) autoBackup(ownerId, whoUser(ownerId, user).name);
         if (uses) serverChange(ownerId, (sc) => { sc.items = sc.items.filter((i) => i.src !== src); sc.sounds = sc.sounds.filter((x) => x.src !== src); });
         delete lib.files[file];
         saveLibrary(ownerId);
@@ -1831,6 +1881,29 @@ async function handle(req, res) {
     }
     if (sub === '/twitch' && method === 'GET') return sendJson(res, 200, twitchStatus(ownerId));
     if (sub === '/activity' && method === 'GET') return sendJson(res, 200, { entries: getActivity(ownerId).slice(-150) });
+    // Backups: everyone who can edit may save one; only the owner restores and deletes.
+    if (sub === '/backups' && method === 'GET') return sendJson(res, 200, { entries: Backups.list(backupDir(ownerId)).map(({ hash, ...e }) => e), canRestore: role === 'owner' });
+    if (sub === '/backups' && method === 'POST') {
+      const b = await readJsonBody(req, 16 * 1024);
+      if (Backups.list(backupDir(ownerId)).filter((e) => e.kind === 'manual').length >= Backups.MAX_MANUAL) return sendJson(res, 409, { error: `You can keep ${Backups.MAX_MANUAL} backups of your own. Delete one first.` });
+      const who = whoUser(ownerId, user);
+      const entry = backup(ownerId, 'manual', who.name, str(b.name, '', 60).trim());
+      logActivity(ownerId, who, 'saved', entry.name ? `backup “${entry.name}”` : 'a backup');
+      return sendJson(res, 200, { ok: true });
+    }
+    const bm = /^\/backups\/([a-f0-9]{16})(\/restore)?$/.exec(sub);
+    if (bm) {
+      if (role !== 'owner') return sendJson(res, 403, { error: 'Only the owner of this canvas can do that' });
+      if (bm[2] && method === 'POST') {
+        const who = whoUser(ownerId, user);
+        const r = restoreBackup(ownerId, bm[1], who.name);
+        if (!r) return sendJson(res, 404, { error: 'That backup is gone' });
+        logActivity(ownerId, who, 'restored', 'a backup');
+        toRoom(ownerId, { type: 'restored', by: who.name });
+        return sendJson(res, 200, r);
+      }
+      if (!bm[2] && method === 'DELETE') return Backups.remove(backupDir(ownerId), bm[1]) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'That backup is gone' });
+    }
     if (sub === '/check' && method === 'GET') {
       return sendJson(res, 200, { storage: { usedMB: Math.round(mediaUsage(ownerId) / 1024 / 1024 * 10) / 10, maxMB: cfg.maxStorageMB }, overlays: overlayDetails(ownerId) });
     }

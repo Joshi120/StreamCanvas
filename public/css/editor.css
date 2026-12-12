@@ -864,6 +864,18 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .sb-add { width: 28px; padding: 0; justify-content: center; }
 .sb-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-2); }
 
+/* ---------- backups window */
+.bk { min-width: min(500px, 80vw); }
+.bk-save { display: flex; gap: 8px; margin: 10px 0; }
+.bk-save input { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--bg); }
+.bk-list { max-height: 46vh; overflow-y: auto; }
+.bk-list h4 { margin: 12px 0 4px; font-size: 12px; color: var(--muted); }
+.bk-row { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-top: 1px solid var(--line); }
+.bk-ic { color: var(--muted); }
+.bk-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bk-txt b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk-txt small { color: var(--muted); font-size: 11.5px; }
+
 /* ---------- layers (optional panel, top-left of the canvas) */
 #btn-layers.on { background: var(--accent-soft); border-color: rgba(145,70,255,.6); }
 #layers { position: absolute; top: 10px; left: 10px; z-index: 15; width: 270px; max-height: calc(100% - var(--hk-h, 40px) - 120px); display: flex; flex-direction: column;

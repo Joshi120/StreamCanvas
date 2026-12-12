@@ -1,5 +1,14 @@
 [
   {
+    "id": "backups",
+    "title": "Backups",
+    "items": [
+      "Backups (account menu): Horizyx keeps earlier versions of your canvas by itself, up to 30 days back. If something got wrecked, pick a version and press Restore.",
+      "Save your own named backup before a big redesign. It stays until you delete it.",
+      "Restoring is safe to try: what you have now is saved first. Only the canvas owner can restore."
+    ]
+  },
+  {
     "id": "scenes",
     "title": "Scenes and a roomier toolbar",
     "items": [

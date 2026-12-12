@@ -2981,6 +2981,8 @@
 
   // ------------------------------------------------------------------ shared with studio.js
   window.SC = {
+    flush: () => flushSave(),
+    clearHistory: () => { S.history = []; S.future = []; updateUndoButtons(); },
     // Send a command after every edit made so far. False when offline.
     sendNow: (obj) => { if (!wsReady) return false; flushSave(); ws.send(JSON.stringify(obj)); return true; },
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,

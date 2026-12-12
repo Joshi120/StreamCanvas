@@ -39,7 +39,7 @@
     ['sliders', 'Changing things', 'Click to select, drag to move, pull the handles to resize or rotate. The panel on the right shows every setting of the selection, including effects like DVD bounce. Right-click for more. <b>Layers</b> in the toolbar lists everything if you prefer a list.'],
     ['music', 'Studio (right side)', '<b>Sounds</b> is your soundboard (Preview just for you, Play on overlay for stream). <b>Widgets</b> adds chat, alerts, shoutouts, goals and timers. <b>Triggers</b> lets chat commands, channel points, subs and raids play sounds or show things. <b>Live</b> shows your stream and chat. <b>Emotes</b> makes chat emotes fly across the stream.'],
     ['obs', 'Into OBS', '<b>OBS setup</b> walks you through it: drag the button into OBS and you are done. <b>Stream check</b> shows a number when something needs a look, like an overlay that is not connected.'],
-    ['users', 'Together', 'Moderators you add in Settings edit the same canvas live: you see their cursors, and the Activity box shows who changed what. Ctrl+Z only undoes your own changes.'],
+    ['users', 'Together', 'Moderators you add in Settings edit the same canvas live: you see their cursors, and the Activity box shows who changed what. Ctrl+Z only undoes your own changes. If something went really wrong, <b>Backups</b> in the account menu brings back an earlier version.'],
   ];
   function showHelp() {
     const body = `<div class="help-tour">${STEPS.map(([ic, t, x], n) => `<section class="ht-step"><span class="ht-ic">${I(ic, 18)}</span><div><h4>${n + 1}. ${t}</h4><p>${x}</p></div></section>`).join('')}
