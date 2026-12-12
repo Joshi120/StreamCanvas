@@ -6,7 +6,8 @@
       "New widget: Now playing. Shows the song you are listening to, with its cover. Works with Spotify and most other players, no login needed (Windows only).",
       "It needs the new version of the Stream Deck plugin: download it under Stream Deck in the account menu and open it. Your keys stay as they are.",
       "Music in your web browser is left out unless you turn it on in the widget's settings.",
-      "Choose what each moderator may do under Settings: everything, everything except deleting, or only running the show (scenes, sounds, triggers, show and hide, timers)."
+      "Choose what each moderator may do under Settings: everything, everything except deleting, or only running the show (scenes, sounds, triggers, show and hide, timers).",
+      "Settings are sorted into pages now: OBS overlay, Moderators, Stream size and Shortcuts. The overlay link stays hidden until you press Show."
     ]
   },
   {

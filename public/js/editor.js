@@ -2911,14 +2911,21 @@
 
   const PRESETS = [[1920, 1080, '1080p (1920 × 1080)'], [2560, 1440, '1440p (2560 × 1440)'], [3840, 2160, '4K (3840 × 2160)'],
     [1280, 720, '720p (1280 × 720)'], [1080, 1920, 'Vertical (1080 × 1920)'], [1080, 1080, 'Square (1080 × 1080)']];
+  const MOD_LEVELS = {
+    all: ['Everything', 'Can change and delete anything on the canvas.'],
+    nodelete: ['Everything except deleting', 'Can change anything, but only delete what they added themselves.'],
+    run: ['Run the show', 'Scenes, sounds, triggers, show and hide, and timers. Can\'t change the design.'],
+  };
   // Owner only: add / remove moderators by Twitch name.
   function setupModerators(root) {
     const list = $('#mod-list', root), input = $('#mod-input', root);
-    const LEVELS = [['all', 'Everything'], ['nodelete', 'Everything except deleting'], ['run', 'Run the show']];
     const show = (mods, perms = {}) => {
       list.innerHTML = mods.length
-        ? mods.map((m) => `<div class="mod-row"><b>${esc(m)}</b><select data-perm="${esc(m)}" aria-label="What ${esc(m)} may do">${LEVELS.map(([v, l]) => `<option value="${v}" ${(perms[m] || 'all') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn small icon danger" data-remove="${esc(m)}" title="Remove ${esc(m)}" aria-label="Remove ${esc(m)}">${icon('trash', 14)}</button></div>`).join('')
-        : '<span class="note">No moderators yet.</span>';
+        ? mods.map((m) => {
+          const level = MOD_LEVELS[perms[m]] ? perms[m] : 'all';
+          return `<div class="mod-row"><div><b>${esc(m)}</b><small>${MOD_LEVELS[level][1]}</small></div><select data-perm="${esc(m)}" aria-label="What ${esc(m)} may do">${Object.entries(MOD_LEVELS).map(([v, [l]]) => `<option value="${v}" ${level === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn icon danger" data-remove="${esc(m)}" title="Remove ${esc(m)}" aria-label="Remove ${esc(m)}">${icon('trash', 15)}</button></div>`;
+        }).join('')
+        : '<p class="st-empty">No moderators yet. Add someone by their Twitch name.</p>';
     };
     const call = async (method, path, body) => {
       const r = await fetch(apiBase() + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -2937,93 +2944,146 @@
       }
     };
     $('#mod-add', root).addEventListener('click', add);
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); add(); } });
     list.addEventListener('change', (e) => {
       const s = e.target.closest('[data-perm]');
       if (s) call('POST', `/mods/${encodeURIComponent(s.dataset.perm)}/perm`, { level: s.value }).then((j) => { if (j) toast(`Saved for ${s.dataset.perm}`, 'info', 1800); });
     });
-    list.addEventListener('click', (e) => {
+    list.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-remove]');
-      if (b) call('DELETE', '/mods/' + encodeURIComponent(b.dataset.remove));
+      if (!b) return;
+      const ok = await modal({ title: `Remove ${b.dataset.remove}?`, body: '<p>They lose access to this canvas right away. What they made stays, and you can add them again any time.</p>', buttons: [{ label: 'Cancel' }, { label: 'Remove', primary: true, value: () => true }] });
+      if (ok) call('DELETE', '/mods/' + encodeURIComponent(b.dataset.remove));
     });
   }
 
-  async function openSettings() {
-    const W = stageW(), H = stageH();
-    const presetOpts = PRESETS.map(([w, h, l]) => `<option value="${w}x${h}" ${w === W && h === H ? 'selected' : ''}>${l}</option>`).join('');
-    const custom = !PRESETS.some(([w, h]) => w === W && h === H);
+  async function openSettings(page) {
+    const W = stageW(), H = stageH(), owner = isOwner(), host = esc(S.canvas.displayName || 'the streamer');
+    const K = (...k) => k.map((x) => `<kbd>${x}</kbd>`).join('');
+    const keys = [
+      ['Looking around', [[K('Wheel'), 'Zoom in and out'], [`${K('Space')} + drag, or right drag`, 'Move the view'], [K('F'), 'Back to the stream'], [K('Shift', 'F'), 'Show everything'], [K('1'), 'Zoom to 100%'], [K('H'), 'Show or hide the stream preview']]],
+      ['Moving and sizing', [[K('↑', '↓', '←', '→'), 'Nudge by 1 px'], [`${K('Shift')} + arrows`, 'Nudge by 10 px'], [`${K('Shift')} while resizing`, 'Keep or free the shape'], [`${K('Shift')} while rotating`, 'Steps of 15°'], [`${K('Ctrl')} while moving`, 'No snapping']]],
+      ['Editing', [[K('Ctrl', 'Z'), 'Undo'], [K('Ctrl', 'Y'), 'Redo'], [K('Ctrl', 'C'), 'Copy'], [K('Ctrl', 'V'), 'Paste, also images'], [K('Ctrl', 'D'), 'Duplicate'], [`${K('Alt')} + drag`, 'Drag a copy'], [K('Del'), 'Delete'], [K('L'), 'Lock or unlock']]],
+      ['Groups, layers, scenes', [[K('Ctrl', 'G'), 'Group'], [K('Ctrl', 'Shift', 'G'), 'Ungroup'], ['Double-click', 'Edit one item in a group'], [`${K(']')} ${K('[')}`, 'Forward, backward'], [`${K('Ctrl', ']')} ${K('Ctrl', '[')}`, 'To the front, to the back'], [`${K('Alt')} + ${K('1')} to ${K('9')}`, 'Switch scene']]],
+    ];
+    const pages = [
+      owner && ['obs', 'obs', 'OBS overlay', `
+        <h3>OBS overlay</h3>
+        <p class="st-lead">This link is what OBS shows on stream. Add it in OBS as a browser source, ${W} × ${H}.</p>
+        <label class="st-label" for="set-url">Overlay link</label>
+        <div class="st-line"><input type="password" id="set-url" readonly value="${esc(overlayUrl())}" autocomplete="off"><button class="btn" id="set-see" aria-pressed="false">Show</button><button class="btn primary" id="set-copy">${icon('copy', 14)}<span>Copy</span></button></div>
+        <div class="st-line st-gap"><button class="btn" id="set-guide">${icon('help', 14)}<span>Set up OBS step by step</span></button><a class="btn" href="${esc(overlayUrl())}" target="_blank" rel="noopener" id="set-open">${icon('web', 14)}<span>Open in a new tab</span></a></div>
+        <div class="st-box"><div><b>Did someone else get the link?</b><p>Anyone who has it can see your overlay. With a new link the old one stops working, so you paste the new one into OBS.</p></div><button class="btn danger" id="set-regen">Make a new link</button></div>`],
+      owner && ['mods', 'users', 'Moderators', `
+        <h3>Moderators</h3>
+        <p class="st-lead">They log in with Twitch and work on this canvas with you, live. They never see your OBS link.</p>
+        <label class="st-label" for="mod-input">Add someone</label>
+        <div class="st-line"><input type="text" id="mod-input" placeholder="Twitch name" maxlength="60" spellcheck="false" autocomplete="off"><button class="btn primary" id="mod-add">Add</button></div>
+        <div id="mod-list" class="mod-list"></div>`],
+      !owner && ['access', 'users', 'Your access', `
+        <h3>Your access</h3>
+        <p class="st-lead">You are a moderator on ${host}'s canvas.</p>
+        <div class="st-box"><div><b>${MOD_LEVELS[S.perm || 'all'][0]}</b><p>${MOD_LEVELS[S.perm || 'all'][1]}</p></div></div>
+        <p class="st-lead">Only ${host} can change this, see the OBS link or add moderators.</p>`],
+      S.perm !== 'run' && ['size', 'monitor', 'Stream size', `
+        <h3>Stream size</h3>
+        <p class="st-lead">Use the same size as in OBS: Settings → Video → Base (Canvas) Resolution.</p>
+        <label class="st-label" for="set-preset">Size</label>
+        <select id="set-preset">${PRESETS.map(([w, h, l]) => `<option value="${w}x${h}">${l}</option>`).join('')}<option value="custom">Custom size…</option></select>
+        <div id="set-custom"><div class="st-line st-gap"><label>Width <input type="number" id="set-w" min="16" max="8192"></label><label>Height <input type="number" id="set-h" min="16" max="8192"></label></div></div>
+        <label class="st-check"><input type="checkbox" id="set-scale" checked><span><b>Scale everything to match</b><small>Keeps your layout. Without it, things stay where they are.</small></span></label>
+        <div class="st-line"><button class="btn primary" id="set-apply">Change size</button><span class="st-hint" id="set-state"></span></div>`],
+      ['keys', 'list', 'Shortcuts', `
+        <h3>Shortcuts</h3>
+        <div class="st-keys">${keys.map(([t, l]) => `<section><h4>${t}</h4><dl>${l.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></section>`).join('')}</div>`],
+    ].filter(Boolean);
     const p = modal({
       title: 'Settings',
-      body: `
-        ${isOwner() ? `
-        <h4>OBS overlay</h4>
-        <label class="row"><input type="text" id="set-url" readonly value="${esc(overlayUrl())}"><button class="btn small" id="set-copy">Copy</button><a class="btn small" href="${esc(overlayUrl())}" target="_blank" rel="noopener" id="set-open">Open</a></label>
-        <p class="note">In OBS: <b>Sources → + → Browser</b>, paste this URL, set width <b>${W}</b> and height <b>${H}</b>, and put it above your game/camera sources.
-          Changes you make here appear in OBS instantly. Tick <b>Control audio via OBS</b> if your videos play sound.</p>
-        <p class="note">Anyone with this link can see your overlay. <button class="btn small danger" id="set-regen">Make a new link</button> to invalidate the old one.</p>
-
-        <h4>Moderators</h4>
-        <p class="note">Moderators log in with Twitch and can open and edit this canvas and its Studio, live alongside you. They can't see this OBS link or change who's a moderator.</p>
-        <p class="note"><b>Run the show</b> means: switch scenes, play sounds, run triggers, show and hide things, and use timers, without changing the design. With <b>Everything except deleting</b> they can still delete what they added themselves.</p>
-        <div id="mod-list" class="mod-list"></div>
-        <label class="row"><input type="text" id="mod-input" placeholder="Twitch name, e.g. coolmod123" spellcheck="false"><button class="btn small" id="mod-add">Add moderator</button></label>
-        ` : `<p class="note">You're a moderator of this canvas. The OBS link and moderators are managed by ${esc(S.canvas.displayName)}.</p>`}
-
-        <h4>Stream resolution</h4>
-        <label class="row"><span>Preset</span><select id="set-preset">${presetOpts}<option value="custom" ${custom ? 'selected' : ''}>Custom…</option></select></label>
-        <label class="row"><span>Size</span><input type="number" id="set-w" value="${W}" min="16" max="8192"> × <input type="number" id="set-h" value="${H}" min="16" max="8192"></label>
-        <label class="row check"><input type="checkbox" id="set-scale" checked> Scale everything to match the new size</label>
-        <p class="note">Use your OBS <b>Base (Canvas) Resolution</b> (Settings → Video).</p>
-
-        <h4>Shortcuts</h4>
-        <div class="keys">
-          <span><kbd>Wheel</kbd></span><span>Zoom at cursor (as far out as you like)</span>
-          <span><kbd>Right/Middle drag</kbd> · <kbd>Space</kbd>+drag</span><span>Pan the canvas</span>
-          <span><kbd>F</kbd> · <kbd>Shift</kbd>+<kbd>F</kbd> · <kbd>1</kbd></span><span>Zoom to stream · to everything · 100%</span>
-          <span><kbd>H</kbd></span><span>Show / hide stream preview</span>
-          <span><kbd>Shift</kbd> while resizing</span><span>Toggle keep-aspect</span>
-          <span><kbd>Shift</kbd> while rotating</span><span>Snap to 15°</span>
-          <span><kbd>Ctrl</kbd> while moving</span><span>No snapping</span>
-          <span><kbd>Alt</kbd>+drag</span><span>Drag a copy</span>
-          <span><kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>9</kbd></span><span>Switch scene</span>
-          <span><kbd>Ctrl</kbd>+<kbd>G</kbd> · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></span><span>Group · ungroup</span>
-          <span><kbd>Double-click</kbd> a grouped item</span><span>Edit it on its own</span>
-          <span><kbd>Arrows</kbd> (+<kbd>Shift</kbd>)</span><span>Nudge 1 px (10 px)</span>
-          <span><kbd>[</kbd> <kbd>]</kbd> (+<kbd>Ctrl</kbd>)</span><span>Backward / forward (to back / front)</span>
-          <span><kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd>/<kbd>D</kbd>/<kbd>Z</kbd>/<kbd>Y</kbd></span><span>Copy · paste (also images) · duplicate · undo · redo</span>
-        </div>`,
-      buttons: [{ label: 'Close' }, {
-        label: 'Apply resolution', primary: true,
-        value: (root) => ({ w: Number($('#set-w', root).value), h: Number($('#set-h', root).value), scale: $('#set-scale', root).checked }),
-      }],
+      body: `<nav class="st-nav" aria-label="Settings">${pages.map(([id, ic, name]) => `<button data-page="${id}">${icon(ic, 16)}<span>${name}</span></button>`).join('')}
+          <hr><button data-go="menu-deck">${icon('deck', 16)}<span>Stream Deck</span></button><button data-go="menu-backups">${icon('clock', 16)}<span>Backups</span></button></nav>
+        <div class="st-pages">${pages.map(([id, , , html]) => `<section data-panel="${id}" hidden>${html}</section>`).join('')}</div>`,
+      buttons: [{ label: 'Done' }],
     });
-    const root = $('#modal-root .modal-back:last-child');
-    $('#set-preset', root).addEventListener('change', (e) => {
-      if (e.target.value === 'custom') return;
-      const [w, h] = e.target.value.split('x');
-      $('#set-w', root).value = w; $('#set-h', root).value = h;
+    const root = $('#modal-root .modal-back:last-child'), q = (s) => $(s, root);
+    root.firstElementChild.classList.add('st-modal');
+    const go = (id) => {
+      if (!pages.some((x) => x[0] === id)) id = pages[0][0];
+      localStorage.setItem('sc-settings-page', id);
+      for (const b of root.querySelectorAll('[data-page]')) { b.classList.toggle('on', b.dataset.page === id); if (b.dataset.page === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+      for (const s of root.querySelectorAll('[data-panel]')) s.hidden = s.dataset.panel !== id;
+      q('.st-pages').scrollTop = 0;
+    };
+    go(typeof page === 'string' ? page : localStorage.getItem('sc-settings-page'));
+    q('.st-nav').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.page) go(b.dataset.page); else { root._close(null); $('#' + b.dataset.go).click(); }
     });
-    if (isOwner()) {
-      $('#set-copy', root).addEventListener('click', () => {
-        navigator.clipboard.writeText(overlayUrl()).then(() => toast('Overlay URL copied', 'ok', 2000), () => { $('#set-url', root).select(); });
+    // Enter in a field does that field's button, it never closes the window.
+    root.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.target.id === 'mod-input') q('#mod-add').click();
+      if (e.target.id === 'set-w' || e.target.id === 'set-h') { sizeState(); if (!q('#set-apply').disabled) q('#set-apply').click(); }
+    }, true);
+
+    if (q('#set-preset')) {
+      const set = (w, h) => {
+        q('#set-w').value = w; q('#set-h').value = h;
+        q('#set-preset').value = PRESETS.some((x) => x[0] === w && x[1] === h) ? `${w}x${h}` : 'custom';
+        q('#set-custom').hidden = q('#set-preset').value !== 'custom';
+        sizeState();
+      };
+      q('#set-preset').addEventListener('change', (e) => {
+        if (e.target.value !== 'custom') { set(...e.target.value.split('x').map(Number)); return; }
+        q('#set-custom').hidden = false;
+        q('#set-w').focus();
       });
-      $('#set-regen', root).addEventListener('click', async () => {
-        if (!confirm('Make a new overlay link? The old link stops working, so you will need to update OBS.')) return;
+      for (const id of ['#set-w', '#set-h']) q(id).addEventListener('input', sizeState);
+      q('#set-apply').addEventListener('click', () => {
+        const w = Math.round(Number(q('#set-w').value)), h = Math.round(Number(q('#set-h').value));
+        setStageSize(w, h, q('#set-scale').checked);
+        sizeState();
+      });
+      set(W, H);
+    }
+    function sizeState() {
+      const w = Math.round(Number(q('#set-w').value)), h = Math.round(Number(q('#set-h').value)), ok = w >= 16 && h >= 16 && w <= 8192 && h <= 8192, same = w === stageW() && h === stageH();
+      q('#set-apply').disabled = !ok || same;
+      q('#set-state').textContent = !ok ? 'Between 16 and 8192 pixels' : same ? 'This is your size now' : `Now: ${stageW()} × ${stageH()}`;
+    }
+    if (owner) {
+      const url = q('#set-url');
+      q('#set-see').addEventListener('click', (e) => {
+        const show = url.type === 'password';
+        url.type = show ? 'text' : 'password';
+        e.currentTarget.textContent = show ? 'Hide' : 'Show';
+        e.currentTarget.setAttribute('aria-pressed', String(show));
+      });
+      q('#set-copy').addEventListener('click', () => {
+        navigator.clipboard.writeText(overlayUrl()).then(() => toast('Overlay link copied', 'ok', 2000), () => { url.type = 'text'; url.select(); });
+      });
+      q('#set-guide').addEventListener('click', () => { root._close(null); SC.openObsSetup(); });
+      q('#set-regen').addEventListener('click', async () => {
+        const sure = await modal({ title: 'Make a new overlay link?', body: '<p>The old link stops working right away. If OBS is open, your overlay disappears there until you paste the new link.</p>', buttons: [{ label: 'Cancel' }, { label: 'Make new link', primary: true, value: () => true }] });
+        if (!sure) return;
         const r = await fetch(apiBase() + '/overlay-key', { method: 'POST' });
         const j = await r.json();
+        if (!r.ok) { toast(j.error || 'That did not work', 'error'); return; }
         S.canvas.overlayKey = j.overlayKey;
-        $('#set-url', root).value = overlayUrl();
-        $('#set-open', root).href = overlayUrl();
-        toast('New overlay link created. Update the URL in OBS.', 'warn', 6000);
+        url.value = overlayUrl();
+        q('#set-open').href = overlayUrl();
+        toast('New overlay link made. Copy it and paste it into OBS.', 'warn', 6000);
       });
       setupModerators(root);
     }
-    const res = await p;
-    if (!res) return;
-    const nw = Math.round(clamp(res.w || W, 16, 8192)), nh = Math.round(clamp(res.h || H, 16, 8192));
+    await p;
+  }
+  function setStageSize(nw, nh, scale) {
+    const W = stageW(), H = stageH();
     if (nw === W && nh === H) return;
     mutate(() => {
-      if (res.scale) {
+      if (scale) {
         const sx = nw / W, sy = nh / H, sm = Math.min(sx, sy);
         for (const it of S.scene.items) {
           it.x = Math.round(it.x * sx); it.y = Math.round(it.y * sy);
