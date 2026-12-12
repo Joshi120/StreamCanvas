@@ -442,10 +442,13 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 .save-state.offline { color: var(--warn); }
 .save-state.offline::before { background: var(--warn); }
 
-.mod-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
-.mod-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line-2); font-size: 12.5px; }
-.mod-chip button { width: 20px; height: 20px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; }
-.mod-chip button:hover { background: rgba(255,92,108,.2); color: #ffc2c8; }
+.mod-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.mod-row { display: flex; align-items: center; gap: 8px; }
+.mod-row b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.mod-row select { height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--bg); }
+/* moderators who may only run the show: no tools for changing the design */
+[data-perm="run"] #toolbar .tools, [data-perm="run"] #toolbar .group:has(#btn-undo), [data-perm="run"] .sb-pen, [data-perm="run"] .sb-add, [data-perm="run"] #scenebar [data-add], [data-perm="run"] .seltools button:not([data-cmd="hide"], [data-cmd="vplay"], [data-cmd="vstop"]), [data-perm="run"] .seltools .sep, [data-perm="run"] #scene-menu [data-m]:not([data-m="switch"]),
+[data-perm="run"] #scene-menu hr, [data-perm="nodelete"] #scene-menu [data-m="delete"], [data-perm="run"] .wg-add, [data-perm="run"] #panel-triggers [data-act="add"], [data-perm="run"] #studio-add { display: none; }
 
 /* ---------- zones (editor only, never on stream) */
 #zones { position: absolute; left: 0; top: 0; }

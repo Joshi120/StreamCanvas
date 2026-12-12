@@ -102,6 +102,8 @@
     new ResizeObserver(() => $('#canvas-wrap').style.setProperty('--hk-h', hotkeyBarHeight() + 'px')).observe($('#hotkeys'));
   }
   const isOwner = () => S.canvas.role === 'owner';
+  // Can't be moved right now: locked, or you may only run the show on this canvas.
+  const held = (x) => x.locked || S.perm === 'run';
   const apiBase = () => `${SC_BASE}/api/c/${encodeURIComponent(S.canvas.id)}`;
 
   // Your own mouse pointer: an arrow in your assigned colour with your name next to it (what others see of you).
@@ -340,7 +342,7 @@
     const sel = selItems();
     for (const it of sel) {
       html += `<div class="frame ${sel.length > 1 ? 'multi' : ''} ${it.locked ? 'locked' : ''}" style="${box(it)}">`;
-      if (sel.length === 1 && !it.locked && !(S.drag && S.drag.kind === 'move')) {
+      if (sel.length === 1 && !held(it) && !(S.drag && S.drag.kind === 'move')) {
         for (const [h, [lx, ly]] of Object.entries(HANDLES)) {
           const ang = ((((HANDLE_ANGLE[h] + it.rotation) % 180) + 180) % 180);
           const cur = CURSORS[Math.round(ang / 45) % 4];
@@ -355,7 +357,7 @@
       const { l, t, r, b } = bounds(sel);
       const g = selectedGroup();
       html += `<div class="frame group ${g ? 'is-group' : ''}" style="left:${l * z + px}px;top:${t * z + py}px;width:${(r - l) * z}px;height:${(b - t) * z}px">`;
-      if (!(S.drag && S.drag.kind === 'move') && sel.some((i) => !i.locked)) {
+      if (!(S.drag && S.drag.kind === 'move') && sel.some((i) => !held(i))) {
         for (const [h, [lx, ly]] of Object.entries(HANDLES)) {
           html += `<div class="handle" data-h="${h}" style="left:${lx}%;top:${ly}%;cursor:${CURSORS[(HANDLE_ANGLE[h] % 180) / 45]}"></div>`;
         }
@@ -549,6 +551,7 @@
         // Changes made off air only fit that scene: if it went live or was deleted while you were away, they are not carried over.
         const pending = synced && (sameView || !S.offair) ? ScenePatch.diff(synced, S.scene) : null;
         if (synced && !sameView) toast('Your stream changed scenes while you were disconnected. You are back on the scene on stream.', 'warn', 6000);
+        S.perm = document.body.dataset.perm = m.perm || 'all';
         S.offair = m.offair || null;
         S.onAir = new Set(m.onAir || []);
         synced = ScenePatch.clone(m.scene);
@@ -591,6 +594,10 @@
       }
       case 'onair': S.onAir = new Set(m.ids); if (!inspector.contains(document.activeElement)) renderProps(); break;
       case 'offair-blocked': offairBlocked(m); break;
+      case 'perm': setPerm(m.level); toast({ all: 'You may do everything on this canvas now.', nodelete: 'You may change everything on this canvas, but only delete what you added yourself.', run: 'You can run the show on this canvas now: scenes, sounds, triggers, show and hide, and timers.' }[m.level], 'info', 6000); break;
+      case 'denied':
+        if (Date.now() - deniedAt > 2500) { deniedAt = Date.now(); toast(m.level === 'run' ? "On this canvas you can run the show, but not change the design." : "On this canvas you can only delete what you added yourself.", 'warn', 4500); }
+        break;
       case 'pong': S.latency = Math.round(performance.now() - m.t); setSaveState($('#status-save').className.includes('pending') ? 'pending' : 'saved'); break;
       case 'peers': setPeers(m.peers); break;
       case 'cursor': peerCursor(m); break;
@@ -604,7 +611,15 @@
     }
   }
   // The server kept something back because it would have changed the stream. Say so, once per moment.
-  let blockedAt = 0;
+  let blockedAt = 0, deniedAt = 0;
+  // What the streamer lets you do here: 'all', 'nodelete' or 'run' (the server enforces it; this keeps the editor in line).
+  function setPerm(level) {
+    S.perm = level || 'all';
+    document.body.dataset.perm = S.perm;
+    if (S.perm === 'run' && S.drawMode) setDrawMode(false);
+    renderUI();
+    renderProps();
+  }
   function offairBlocked(m) {
     if (Date.now() - blockedAt < 2500) return;
     blockedAt = Date.now();
@@ -813,7 +828,7 @@
     if (handle && S.sel.length === 1) { startTransform(handle.dataset.h, selItems()[0], w, e); return; }
     if (handle && S.sel.length > 1) { startGroupTransform(handle.dataset.h, w, e); return; }
 
-    if (!e.shiftKey && selItems().some((it) => !it.locked && pointInItem(it, w))) { startMove(w, e); return; }
+    if (!e.shiftKey && selItems().some((it) => !held(it) && pointInItem(it, w))) { startMove(w, e); return; }
 
     const hit = hitTest(e.clientX, e.clientY);
     if (hit) {
@@ -835,8 +850,8 @@
 
   function startMove(w, e) {
     const before = snap();
-    if (e.altKey) duplicateSelection(0, false); // Alt-drag = drag a copy
-    const items = selItems().filter((i) => !i.locked);
+    if (e.altKey && S.perm !== 'run') duplicateSelection(0, false); // Alt-drag = drag a copy
+    const items = selItems().filter((i) => !held(i));
     if (!items.length) return;
     S.drag = { kind: 'move', start: w, before, orig: items.map((i) => ({ id: i.id, x: i.x, y: i.y })), moved: false };
     viewport.setPointerCapture(e.pointerId);
@@ -861,7 +876,7 @@
 
   // Resize / rotate several items (a group or multi-selection) around their shared bounding box.
   function startGroupTransform(h, w, e) {
-    const items = selItems().filter((i) => !i.locked);
+    const items = selItems().filter((i) => !held(i));
     if (!items.length) return;
     const b = bounds(items);
     const orig = items.map((i) => JSON.parse(JSON.stringify(i)));
@@ -1140,7 +1155,7 @@
         ${z.inbox ? '<em>new items</em>' : ''}${danger ? '<b>overlaps stream</b>' : ''}${videosInZone(z).length ? `<span class="zone-media">${zoneMediaButtons(z, true)}</span>` : ''}</div>`;
       if (S.zoneSel === z.id && !(S.drag && S.drag.kind === 'zmove')) {
         // A locked zone gets a plain frame: no handles to resize it.
-        html += `<div class="zone-frame ${z.locked ? 'locked' : ''}" style="left:${sx}px;top:${sy}px;width:${sw}px;height:${sh}px">` + (z.locked ? '' :
+        html += `<div class="zone-frame ${z.locked ? 'locked' : ''}" style="left:${sx}px;top:${sy}px;width:${sw}px;height:${sh}px">` + (held(z) ? '' :
           Object.entries(HANDLES).map(([h, [lx, ly]]) => `<div class="handle" data-zh="${h}" style="left:${lx}%;top:${ly}%;cursor:${CURSORS[(HANDLE_ANGLE[h] % 180) / 45]}"></div>`).join('')) + '</div>';
       }
     }
@@ -1174,9 +1189,9 @@
     if (!z) return true;
     const wasSelected = S.zoneSel === z.id;
     if (!wasSelected) selectZone(z.id);
-    if (z.locked) {
+    if (held(z)) {
       // Locked: clicking selects it (to unlock in its settings), but it never moves or resizes.
-      if (wasSelected) toast('This zone is locked. Unlock it in its settings or press L.', 'info', 2500);
+      if (wasSelected && z.locked) toast('This zone is locked. Unlock it in its settings or press L.', 'info', 2500);
       return true;
     }
     const before = snap();
@@ -1488,7 +1503,7 @@
   }
   // Align selection: to the stage when one item is selected, to the selection bounds otherwise.
   function align(how) {
-    const sel = selItems().filter((i) => !i.locked);
+    const sel = selItems().filter((i) => !held(i));
     if (!sel.length) return;
     let L = 0, T = 0, R = stageW(), B = stageH();
     if (sel.length > 1) {
@@ -1546,7 +1561,7 @@
     mutate(() => sel.forEach((it) => { it[key] = val; }));
   }
   function nudge(dx, dy) {
-    const sel = selItems().filter((i) => !i.locked);
+    const sel = selItems().filter((i) => !held(i));
     if (!sel.length) return;
     mutate(() => sel.forEach((it) => { it.x += dx; it.y += dy; }));
   }
@@ -2350,6 +2365,11 @@
       for (const f of el.querySelectorAll('input, select, textarea')) if (f.id !== 'group-name' && !ok.includes(f.dataset.key)) f.disabled = true;
       for (const b of el.querySelectorAll('[data-set], [data-cmd]')) if (b.dataset.set || !(cmds.includes(b.dataset.cmd) || /^align/.test(b.dataset.cmd))) b.disabled = true;
     }
+    if (S.perm === 'run') { // the design is off limits, running it is not
+      const cmds = /^(hide|vplay|vstop|timer\w+|goal\w+)$/;
+      for (const f of el.querySelectorAll('input, select, textarea')) f.disabled = true;
+      for (const b of el.querySelectorAll('[data-set], [data-cmd]')) if (b.dataset.set || !cmds.test(b.dataset.cmd)) b.disabled = true;
+    }
     updatePropValues(true);
   }
 
@@ -2894,16 +2914,17 @@
   // Owner only: add / remove moderators by Twitch name.
   function setupModerators(root) {
     const list = $('#mod-list', root), input = $('#mod-input', root);
-    const show = (mods) => {
+    const LEVELS = [['all', 'Everything'], ['nodelete', 'Everything except deleting'], ['run', 'Run the show']];
+    const show = (mods, perms = {}) => {
       list.innerHTML = mods.length
-        ? mods.map((m) => `<span class="mod-chip">${esc(m)}<button data-remove="${esc(m)}" title="Remove ${esc(m)}">×</button></span>`).join('')
+        ? mods.map((m) => `<div class="mod-row"><b>${esc(m)}</b><select data-perm="${esc(m)}" aria-label="What ${esc(m)} may do">${LEVELS.map(([v, l]) => `<option value="${v}" ${(perms[m] || 'all') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn small icon danger" data-remove="${esc(m)}" title="Remove ${esc(m)}" aria-label="Remove ${esc(m)}">${icon('trash', 14)}</button></div>`).join('')
         : '<span class="note">No moderators yet.</span>';
     };
     const call = async (method, path, body) => {
       const r = await fetch(apiBase() + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
       const j = await r.json();
       if (!r.ok) { toast(j.error || 'Something went wrong', 'error'); return; }
-      show(j.mods);
+      show(j.mods, j.perms);
       return j;
     };
     call('GET', '/mods');
@@ -2917,6 +2938,10 @@
     };
     $('#mod-add', root).addEventListener('click', add);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); add(); } });
+    list.addEventListener('change', (e) => {
+      const s = e.target.closest('[data-perm]');
+      if (s) call('POST', `/mods/${encodeURIComponent(s.dataset.perm)}/perm`, { level: s.value }).then((j) => { if (j) toast(`Saved for ${s.dataset.perm}`, 'info', 1800); });
+    });
     list.addEventListener('click', (e) => {
       const b = e.target.closest('[data-remove]');
       if (b) call('DELETE', '/mods/' + encodeURIComponent(b.dataset.remove));
@@ -2939,6 +2964,7 @@
 
         <h4>Moderators</h4>
         <p class="note">Moderators log in with Twitch and can open and edit this canvas and its Studio, live alongside you. They can't see this OBS link or change who's a moderator.</p>
+        <p class="note"><b>Run the show</b> means: switch scenes, play sounds, run triggers, show and hide things, and use timers, without changing the design. With <b>Everything except deleting</b> they can still delete what they added themselves.</p>
         <div id="mod-list" class="mod-list"></div>
         <label class="row"><input type="text" id="mod-input" placeholder="Twitch name, e.g. coolmod123" spellcheck="false"><button class="btn small" id="mod-add">Add moderator</button></label>
         ` : `<p class="note">You're a moderator of this canvas. The OBS link and moderators are managed by ${esc(S.canvas.displayName)}.</p>`}

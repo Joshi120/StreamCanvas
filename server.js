@@ -21,6 +21,7 @@ const ScenePatch = require('./public/js/patch');
 const Scenes = require('./lib/scenes');
 const Backups = require('./lib/backups');
 const Zip = require('./lib/zip');
+const Perms = require('./lib/perms');
 const Landing = require('./lib/landing');
 
 const ROOT = __dirname;
@@ -596,6 +597,28 @@ function roleOn(u, ownerId) {
   if (u.provider === 'twitch' && (owner.mods || []).includes(loginOf(u))) return 'mod';
   return null;
 }
+// How much a moderator may do here (lib/perms.js). Owners: everything.
+function permOf(u, ownerId) {
+  const owner = users[ownerId];
+  if (!u || !owner || u.id === owner.id) return 'all';
+  const p = (owner.modPerms || {})[loginOf(u)];
+  return Perms.LEVELS.includes(p) ? p : 'all';
+}
+// What someone added themselves (since the server started): they may always delete it again, so undo works.
+const madeBy = new Map(); // ownerId|userId -> Set of ids
+function madeSet(ownerId, userId) {
+  const key = ownerId + '|' + userId;
+  if (!madeBy.has(key)) madeBy.set(key, new Set());
+  return madeBy.get(key);
+}
+function limitEdit(ownerId, conn, base, edited) {
+  const level = permOf(conn.user, ownerId);
+  if (level === 'all') return edited;
+  const mine = madeSet(ownerId, conn.user.id), out = sanitizeScene(Perms.limit(level, base, edited, mine), ownerId);
+  for (const k of ['items', 'sounds', 'triggers', 'zones']) { const old = new Set(base[k].map((x) => x.id)); for (const x of out[k]) if (!old.has(x.id)) mine.add(x.id); }
+  if (ScenePatch.diff(edited, out)) conn.ws.send({ type: 'denied', level });
+  return out;
+}
 function canvasesFor(u) {
   const out = [];
   const entry = (owner, role) => ({
@@ -714,9 +737,9 @@ function joinRoom(ws, user, ownerId, role, cid, offair) {
   const conn = { ws, user, role, cid, color };
   rooms.get(ownerId).add(conn);
   // Reconnected while editing a scene off air: carry on there.
-  if (offair && offair !== getScene(ownerId).activeScene && getScene(ownerId).scenes.some((x) => x.id === offair)) { conn.offair = offair; conn.view = viewOf(ownerId, offair); conn.air = onAirIds(ownerId); }
+  if (offair && permOf(user, ownerId) !== 'run' && offair !== getScene(ownerId).activeScene && getScene(ownerId).scenes.some((x) => x.id === offair)) { conn.offair = offair; conn.view = viewOf(ownerId, offair); conn.air = onAirIds(ownerId); }
   ws.send({
-    type: 'hello', you: { cid, color: conn.color }, scene: conn.view || getScene(ownerId), offair: conn.offair || null, onAir: conn.air ? JSON.parse(conn.air) : [], sounds: soundSnapshot(ownerId),
+    type: 'hello', perm: permOf(user, ownerId), you: { cid, color: conn.color }, scene: conn.view || getScene(ownerId), offair: conn.offair || null, onAir: conn.air ? JSON.parse(conn.air) : [], sounds: soundSnapshot(ownerId),
     overlays: overlayCount(ownerId), overlaysOutdated: overlayOutdated(ownerId), overlayDetails: overlayDetails(ownerId), twitch: twitchStatus(ownerId),
   });
   ws.send(votesMsg(ownerId));
@@ -758,9 +781,9 @@ function applyEditorPatch(ownerId, conn, patch) {
   delete patch.scenes; delete patch.activeScene; // scenes change through scene commands only
   const current = getScene(ownerId);
   const wanted = ScenePatch.apply(ScenePatch.clone(current), patch);
-  const clean = sanitizeScene(wanted, ownerId);
+  const clean = limitEdit(ownerId, conn, current, sanitizeScene(wanted, ownerId));
   const change = ScenePatch.diff(current, clean);
-  if (!change) return;
+  if (!change) { const fix = ScenePatch.diff(wanted, clean); if (fix) conn.ws.send({ type: 'patch', patch: fix, by: 'server' }); return; }
   autoBackup(ownerId, whoOf(conn).name);
   setScene(ownerId, clean);
   toLive(ownerId, { type: 'patch', patch: change, by: conn.cid }, conn);
@@ -815,7 +838,7 @@ function applyOffairPatch(uid, conn, patch) {
   delete patch.scenes; delete patch.activeScene;
   const live = getScene(uid), id = conn.offair, layouts = getLayouts(uid);
   const wanted = ScenePatch.apply(ScenePatch.clone(conn.view), patch);
-  const edited = sanitizeScene(wanted, uid);
+  const edited = limitEdit(uid, conn, conn.view, sanitizeScene(wanted, uid));
   const change = ScenePatch.diff(conn.view, edited);
   if (!change) { const fix = ScenePatch.diff(wanted, conn.view); if (fix) conn.ws.send({ type: 'patch', patch: fix, by: 'server' }); return; }
   autoBackup(uid, whoOf(conn).name);
@@ -1526,6 +1549,12 @@ function sendDeckPlugin(res) {
 }
 // Scene buttons in an editor: { cmd: 'switch' | 'add' | 'edit' | 'order' | 'delete', … }
 function sceneCommand(uid, conn, m) {
+  const level = permOf(conn.user, uid);
+  if ((level === 'run' && m.cmd !== 'switch' && !(m.cmd === 'offair' && !m.id)) || (level === 'nodelete' && m.cmd === 'delete')) {
+    conn.ws.send({ type: 'denied', level });
+    if (m.cmd === 'offair' || m.cmd === 'add') leaveOffair(uid, conn, ''); // their editor is waiting for an answer
+    return;
+  }
   const sc = getScene(uid);
   const cur = sc.scenes.find((x) => x.id === m.id);
   if (m.cmd === 'offair') { if (m.id && sc.scenes.some((x) => x.id === m.id)) enterOffair(uid, conn, m.id); else if (conn.offair) leaveOffair(uid, conn, ''); return; }
@@ -2352,6 +2381,8 @@ async function handle(req, res) {
     const role = roleOn(user, ownerId);
     if (!owner || !role) return sendJson(res, 403, { error: 'You have no access to this canvas' });
 
+    if (!Perms.mayRequest(permOf(user, ownerId), method, sub)) { req.resume(); return sendJson(res, 403, { error: "The streamer hasn't allowed you to do this on their canvas" }); }
+
     if (sub === '/scene' && method === 'GET') return sendJson(res, 200, { scene: getScene(ownerId), role });
     if (sub === '/media' && method === 'POST') return handleUpload(req, res, owner);
     // Library: everything uploaded to this canvas, used or not.
@@ -2544,7 +2575,7 @@ async function handle(req, res) {
 
     // Owner-only: moderators and the overlay link.
     if (role !== 'owner') return sendJson(res, 403, { error: 'Only the canvas owner can do this' });
-    if (sub === '/mods' && method === 'GET') return sendJson(res, 200, { mods: owner.mods || [] });
+    if (sub === '/mods' && method === 'GET') return sendJson(res, 200, { mods: owner.mods || [], perms: owner.modPerms || {} });
     if (sub === '/mods' && method === 'POST') {
       const body = await readJsonBody(req, 16 * 1024);
       const login = String(body.login || '').trim().replace(/^@/, '').replace(/^.*twitch\.tv\//i, '').toLowerCase();
@@ -2554,15 +2585,29 @@ async function handle(req, res) {
       if (owner.mods.length >= 50) return sendJson(res, 400, { error: 'You can have up to 50 moderators' });
       if (!owner.mods.includes(login)) owner.mods.push(login);
       saveUsers();
-      return sendJson(res, 200, { mods: owner.mods });
+      return sendJson(res, 200, { mods: owner.mods, perms: owner.modPerms || {} });
+    }
+    const mp = /^\/mods\/([a-z0-9_]{1,25})\/perm$/i.exec(sub);
+    if (mp && method === 'POST') {
+      const login = mp[1].toLowerCase(), level = (await readJsonBody(req, 4096)).level;
+      if (!(owner.mods || []).includes(login) || !Perms.LEVELS.includes(level)) return sendJson(res, 400, { error: 'That did not work' });
+      owner.modPerms = { ...(owner.modPerms || {}), [login]: level };
+      saveUsers();
+      for (const c of [...(rooms.get(ownerId) || [])]) {
+        if (c.role !== 'mod' || loginOf(c.user) !== login) continue;
+        c.ws.send({ type: 'perm', level });
+        if (level === 'run' && c.offair) leaveOffair(ownerId, c, '');
+      }
+      return sendJson(res, 200, { mods: owner.mods, perms: owner.modPerms });
     }
     const mm = /^\/mods\/([a-z0-9_]{1,25})$/i.exec(sub);
     if (mm && method === 'DELETE') {
       const login = mm[1].toLowerCase();
       owner.mods = (owner.mods || []).filter((x) => x !== login);
+      if (owner.modPerms) delete owner.modPerms[login];
       saveUsers();
       kickFromRoom(ownerId, (c) => c.role === 'mod' && loginOf(c.user) === login, 'You are no longer a moderator of this canvas.');
-      return sendJson(res, 200, { mods: owner.mods });
+      return sendJson(res, 200, { mods: owner.mods, perms: owner.modPerms || {} });
     }
     if (sub === '/eventsub' && method === 'DELETE') {
       if (owner.provider === 'twitch' && twitchEnabled) await twitch.unsubscribeEvents(owner.id.replace(/^tw_/, '')).catch((e) => console.error('EventSub unsubscribe failed:', e.message));
