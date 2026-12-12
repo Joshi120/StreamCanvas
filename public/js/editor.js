@@ -306,7 +306,7 @@
     const z = S.zoom, px = S.panX, py = S.panY;
     const box = (it) => `left:${it.x * z + px}px;top:${it.y * z + py}px;width:${it.w * z}px;height:${it.h * z}px;transform:rotate(${it.rotation}deg)`;
     let html = `<div class="stage-outline" style="left:${px}px;top:${py}px;width:${stageW() * z}px;height:${stageH() * z}px">` +
-      `<span class="stage-label">${stageW()} × ${stageH()} · stream</span></div>`;
+      `<span class="stage-label">${stageW()} × ${stageH()} · ${S.offair ? 'not on stream' : 'stream'}</span></div>`;
 
     // Every group gets a faint dashed outline, so grouped items are easy to spot (no name plates: too cluttered).
     const selGroup = selectedGroup();
@@ -407,7 +407,7 @@
   // so it never throws away what someone else did on the shared canvas in the meantime.
   const snap = () => JSON.stringify({ items: S.scene.items, stage: S.scene.stage, groups: S.scene.groups, zones: S.scene.zones });
   function pushHistory(before) {
-    S.history.push({ before, after: snap(), scene: S.scene.activeScene });
+    S.history.push({ before, after: snap(), scene: shownScene() });
     if (S.history.length > 200) S.history.shift();
     S.future = [];
     updateUndoButtons();
@@ -419,6 +419,8 @@
     if (snap() !== before) { pushHistory(before); save(); }
     renderAll();
   }
+  // The scene on your canvas: the one on stream, or the one you are editing off air.
+  const shownScene = () => S.offair || S.scene.activeScene;
   // What each scene keeps for itself (same list as lib/scenes.js).
   const SCENE_FIELDS = ['visible', 'x', 'y', 'w', 'h', 'rotation', 'opacity', 'flipX', 'flipY',
     'fontSize', 'strokeWidth', 'padding', 'radius', 'shadowBlur', 'letterSpacing', 'borderWidth', 'natW', 'natH'];
@@ -426,7 +428,7 @@
     const had = snap();
     const from = JSON.parse(fromStr), to = JSON.parse(toStr);
     const change = ScenePatch.diff(from, to);
-    if (change && inScene && inScene !== S.scene.activeScene) {
+    if (change && inScene && inScene !== shownScene()) {
       // The step was made in another scene: don't drag that scene's layout into this one.
       for (const it of change.upsert || []) {
         const cur = byId(it.id);
@@ -464,7 +466,7 @@
   }
   // A step that only moved things around in another scene has nothing to do here: keep it for when you are back.
   function elsewhere(e) {
-    const sc = e.scene !== S.scene.activeScene && (S.scene.scenes || []).find((x) => x.id === e.scene);
+    const sc = e.scene !== shownScene() && (S.scene.scenes || []).find((x) => x.id === e.scene);
     if (sc) toast(`Your last step was in the scene “${sc.name}”. Switch there to undo or redo it.`, 'info', 4500);
     return !!sc;
   }
@@ -488,7 +490,7 @@
   // ------------------------------------------------------------------ live connection (WebSocket)
   // Edits go out as small patches; other people's edits, cursors and selections come in.
   let ws = null, wsReady = false, synced = null, kicked = false, retryMs = 1000;
-  let sendTimer = null, lastSend = 0;
+  let sendTimer = null, lastSend = 0, changingView = false;
   function setSaveState(state) {
     const el = $('#status-save');
     el.className = 'save-state ' + state;
@@ -507,10 +509,11 @@
   function flushSave() {
     clearTimeout(sendTimer);
     if (!wsReady || !synced) { setSaveState('offline'); return; }
+    if (changingView) return; // waiting for another scene: what is on screen is about to be replaced
     lastSend = performance.now();
     const change = ScenePatch.diff(synced, S.scene);
     if (change) {
-      ws.send(JSON.stringify({ type: 'patch', patch: change }));
+      ws.send(JSON.stringify({ type: 'patch', patch: change, offair: S.offair || undefined }));
       ScenePatch.apply(synced, change);
     }
     setSaveState('saved');
@@ -523,7 +526,7 @@
   setInterval(() => wsSend({ type: 'ping', t: performance.now() }), 5000);
   function connectLive() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}${SC_BASE}/ws?c=${encodeURIComponent(S.canvas.id)}&client=${CLIENT_ID}`);
+    ws = new WebSocket(`${proto}://${location.host}${SC_BASE}/ws?c=${encodeURIComponent(S.canvas.id)}&client=${CLIENT_ID}${S.offair ? '&offair=' + encodeURIComponent(S.offair) : ''}`);
     ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onLive(m); };
     ws.onclose = () => {
       wsReady = false;
@@ -541,7 +544,13 @@
     switch (m.type) {
       case 'hello': {
         // (Re)connected: take the server's canvas, then put back anything we changed while offline.
-        const pending = synced ? ScenePatch.diff(synced, S.scene) : null;
+        changingView = false;
+        const sameView = (m.offair || null) === (S.offair || null);
+        // Changes made off air only fit that scene: if it went live or was deleted while you were away, they are not carried over.
+        const pending = synced && (sameView || !S.offair) ? ScenePatch.diff(synced, S.scene) : null;
+        if (synced && !sameView) toast('Your stream changed scenes while you were disconnected. You are back on the scene on stream.', 'warn', 6000);
+        S.offair = m.offair || null;
+        S.onAir = new Set(m.onAir || []);
         synced = ScenePatch.clone(m.scene);
         S.scene = ScenePatch.clone(m.scene);
         if (pending) ScenePatch.apply(S.scene, pending);
@@ -564,6 +573,24 @@
         break;
       }
       case 'patch': applyRemote(m.patch); break;
+      case 'offair': { // a different scene on this canvas (or back to the one on stream)
+        changingView = false;
+        S.offair = m.id;
+        S.onAir = new Set(m.onAir || []);
+        S.drag = null;
+        synced = ScenePatch.clone(m.scene);
+        S.scene = ScenePatch.clone(m.scene);
+        S.propBefore = null;
+        normalizeGroups();
+        S.sel = S.sel.filter((id) => byId(id));
+        renderAll();
+        setSaveState('saved');
+        if (m.reason === 'live') toast('This scene is on stream now. From here on your changes show right away.', 'warn', 5000);
+        if (m.reason === 'deleted') toast('Someone deleted the scene you were editing. You are back on the scene on stream.', 'warn', 5000);
+        break;
+      }
+      case 'onair': S.onAir = new Set(m.ids); if (!inspector.contains(document.activeElement)) renderProps(); break;
+      case 'offair-blocked': offairBlocked(m); break;
       case 'pong': S.latency = Math.round(performance.now() - m.t); setSaveState($('#status-save').className.includes('pending') ? 'pending' : 'saved'); break;
       case 'peers': setPeers(m.peers); break;
       case 'cursor': peerCursor(m); break;
@@ -575,6 +602,33 @@
         break;
       default: if (SC.onEvent) SC.onEvent(m); // Studio: sound, overlays
     }
+  }
+  // The server kept something back because it would have changed the stream. Say so, once per moment.
+  let blockedAt = 0;
+  function offairBlocked(m) {
+    if (Date.now() - blockedAt < 2500) return;
+    blockedAt = Date.now();
+    const list = (a) => a.slice(0, 2).map((n) => `“${n}”`).join(' and ') + (a.length > 2 ? ' and more' : '');
+    if (m.kept.length) toast(`${list(m.kept.map((k) => k.name))} ${m.kept.length === 1 ? 'is' : 'are'} also used in ${m.kept[0].where === 'live' ? 'the scene on stream' : `“${m.kept[0].where}”`}, so it is only hidden in this scene.`, 'info', 5000);
+    else if (m.shared.length) toast(`${list(m.shared)} ${m.shared.length === 1 ? 'is' : 'are'} on stream right now. Off air you can only move, resize or hide it. Make a copy for this scene to change the rest.`, 'warn', 6000);
+    else if (m.order) toast('That would change what covers what on stream, so the layer order stays as it is.', 'warn', 5000);
+  }
+  // A copy of an on-stream item that only this scene shows, in the same place and layer.
+  function copyForScene() {
+    const sel = selItems().filter((i) => S.onAir.has(i.id));
+    if (!sel.length) return;
+    const ids = [];
+    mutate(() => {
+      for (const it of sel) {
+        const copy = { ...structuredClone(it), id: rid() };
+        delete copy.groupId;
+        S.scene.items.splice(S.scene.items.indexOf(it) + 1, 0, copy);
+        it.visible = false;
+        ids.push(copy.id);
+      }
+    });
+    setSel(ids);
+    toast(`This scene now has its own ${ids.length === 1 ? 'copy' : 'copies'}. Change ${ids.length === 1 ? 'it' : 'them'} as you like.`, 'info', 3500);
   }
   // Someone else changed the canvas. Items you're changing right now keep your version.
   function applyRemote(change) {
@@ -618,6 +672,7 @@
     renderOnline();
     renderCursors();
     renderUI();
+    if (SC.onPeers) SC.onPeers();
   }
   function peerCursor(m) {
     const p = S.peers.get(m.cid);
@@ -2166,8 +2221,10 @@
     $('#props-title').textContent = grp ? grp.name : multi ? `${sel.length} items selected` : it.name;
     let h = '';
     const stored = sel.every(offStage), hidden = sel.every((i) => !i.visible);
-    if (hidden) h += `<p class="note-chip warn">${icon('eyeoff', 13)}<span>Hidden: not shown on stream.</span>${btn('hide', 'eye', 'Show on stream', 'Show')}</p>`;
+    if (hidden) h += `<p class="note-chip warn">${icon('eyeoff', 13)}<span>${S.offair ? 'Hidden in this scene.' : 'Hidden: not shown on stream.'}</span>${btn('hide', 'eye', S.offair ? 'Show in this scene' : 'Show on stream', 'Show')}</p>`;
     else if (stored) h += `<p class="note-chip">${icon('folder', 13)}<span>In storage (outside the stream frame): not on stream.</span></p>`;
+    const aired = S.offair ? sel.filter((i) => S.onAir.has(i.id)) : [];
+    if (aired.length) h += `<p class="note-chip warn stack">${icon('live', 13)}<span>Also on stream right now, so here you can only move, resize and hide it.</span>${btn('sceneCopy', 'copy', 'Make a copy that only this scene shows', 'Copy for this scene')}</p>`;
     if (sel.some((i) => i.locked)) h += `<p class="note-chip warn">${icon('lock', 13)}<span>Locked: can't be moved.</span>${btn('lock', 'unlock', 'Unlock (L)', 'Unlock')}</p>`;
     if (grp) {
       h += `<label class="row"><span>Group</span><input type="text" id="group-name" value="${esc(grp.name)}" maxlength="120"></label>
@@ -2281,6 +2338,11 @@
       <span class="spacer"></span>
       <button class="btn danger" data-cmd="delete" title="Delete (Del)">${icon('trash', 15)}<span>Delete</span></button></div>`;
     el.innerHTML = h;
+    if (aired.length) { // what would change the stream is switched off (the server refuses it as well)
+      const ok = ['name', 'locked', ...SCENE_FIELDS], cmds = ['hide', 'lock', 'delete', 'duplicate', 'sceneCopy', 'aspect', 'center', 'fit', 'fill', 'natural', 'flipX', 'flipY', 'group', 'ungroup', 'leaveGroup'];
+      for (const f of el.querySelectorAll('input, select, textarea')) if (f.id !== 'group-name' && !ok.includes(f.dataset.key)) f.disabled = true;
+      for (const b of el.querySelectorAll('[data-set], [data-cmd]')) if (b.dataset.set || !(cmds.includes(b.dataset.cmd) || /^align/.test(b.dataset.cmd))) b.disabled = true;
+    }
     updatePropValues(true);
   }
 
@@ -2440,6 +2502,7 @@
         mutate(() => vids.forEach((v) => { v.muted = mute; if (!mute && !v.volume) v.volume = 1; }));
       },
       reload: () => mutate(() => selItems().forEach((it) => { if (it.type === 'web') it.nonce = Date.now(); })),
+      sceneCopy: copyForScene,
       alertLooks: () => { const it = selItems()[0]; if (it && it.widget === 'alerts' && SC.openAlerts) SC.openAlerts(it.id); },
       wtest: () => {
         const it = selItems()[0];
@@ -2998,6 +3061,7 @@
     clearHistory: () => { S.history = []; S.future = []; updateUndoButtons(); },
     // Send a command after every edit made so far. False when offline.
     sendNow: (obj) => { if (!wsReady) return false; flushSave(); ws.send(JSON.stringify(obj)); return true; },
+    waitForView: () => { changingView = true; setTimeout(() => { changingView = false; }, 3000); },
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
     placeMedia, addClip, setSel, offStage, groupById, pickFromCanvas,
     setHover: (id) => { if (S.hover !== id) { S.hover = id; renderUI(); } },

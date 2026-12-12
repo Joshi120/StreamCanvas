@@ -507,6 +507,7 @@ function getScene(uid) {
 function setScene(uid, scene) {
   scenes.set(uid, scene);
   deckSoon(uid);
+  pushViews(uid);
   writeSoon(sceneFile(uid), () => JSON.stringify(scenes.get(uid), null, 1));
 }
 
@@ -683,10 +684,15 @@ function notifyOverlayCount(uid) {
 const rooms = new Map(); // ownerId -> Set<conn>
 const PEER_COLORS = ['#ff4fa3', '#4fa3ff', '#3ddc97', '#ffb547', '#a970ff', '#ff7a45', '#2dd4bf', '#f472b6', '#facc15', '#60a5fa'];
 const colorFor = (uid) => PEER_COLORS[[...String(uid)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % PEER_COLORS.length];
-const peerInfo = (c) => ({ cid: c.cid, uid: c.user.id, name: c.user.displayName || c.user.login || 'Streamer', avatar: c.user.avatar || '', color: c.color, role: c.role, cursor: c.cursor || null });
+const peerInfo = (c) => ({ cid: c.cid, uid: c.user.id, name: c.user.displayName || c.user.login || 'Streamer', avatar: c.user.avatar || '', color: c.color, role: c.role, cursor: c.cursor || null, offair: c.offair || null });
 function toRoom(uid, obj, except) {
   const msg = JSON.stringify(obj);
   for (const c of rooms.get(uid) || []) if (c !== except) c.ws.send(msg);
+}
+// Changes to the canvas as it is on stream. Off-air editors get their own version of them (pushViews).
+function toLive(uid, obj, except) {
+  const msg = JSON.stringify(obj);
+  for (const c of rooms.get(uid) || []) if (c !== except && !c.offair) c.ws.send(msg);
 }
 const sendPeers = (uid) => toRoom(uid, { type: 'peers', peers: [...(rooms.get(uid) || [])].map(peerInfo) });
 // Kick people who lost access (moderator removed, canvas revoked).
@@ -696,7 +702,7 @@ function kickFromRoom(uid, predicate, reason) {
   }
 }
 
-function joinRoom(ws, user, ownerId, role, cid) {
+function joinRoom(ws, user, ownerId, role, cid, offair) {
   if (!rooms.has(ownerId)) rooms.set(ownerId, new Set());
   // Everyone in a room gets a different colour (the same person keeps theirs across tabs).
   const others = [...rooms.get(ownerId)];
@@ -705,8 +711,10 @@ function joinRoom(ws, user, ownerId, role, cid) {
   const color = mine ? mine.color : !taken.has(colorFor(user.id)) ? colorFor(user.id) : PEER_COLORS.find((c) => !taken.has(c)) || colorFor(user.id);
   const conn = { ws, user, role, cid, color };
   rooms.get(ownerId).add(conn);
+  // Reconnected while editing a scene off air: carry on there.
+  if (offair && offair !== getScene(ownerId).activeScene && getScene(ownerId).scenes.some((x) => x.id === offair)) { conn.offair = offair; conn.view = viewOf(ownerId, offair); conn.air = onAirIds(ownerId); }
   ws.send({
-    type: 'hello', you: { cid, color: conn.color }, scene: getScene(ownerId), sounds: soundSnapshot(ownerId),
+    type: 'hello', you: { cid, color: conn.color }, scene: conn.view || getScene(ownerId), offair: conn.offair || null, onAir: conn.air ? JSON.parse(conn.air) : [], sounds: soundSnapshot(ownerId),
     overlays: overlayCount(ownerId), overlaysOutdated: overlayOutdated(ownerId), overlayDetails: overlayDetails(ownerId), twitch: twitchStatus(ownerId),
   });
   ws.send(votesMsg(ownerId));
@@ -717,7 +725,11 @@ function joinRoom(ws, user, ownerId, role, cid) {
     try { m = JSON.parse(text); } catch { return; }
     if (!m || typeof m !== 'object') return;
     if (roleOn(users[user.id], ownerId) === null) { ws.send({ type: 'kicked', reason: 'Your access to this canvas ended.' }); ws.close(4003); return; }
-    if (m.type === 'patch' && m.patch && typeof m.patch === 'object') applyEditorPatch(ownerId, conn, m.patch);
+    if (m.type === 'patch' && m.patch && typeof m.patch === 'object') {
+      const made = typeof m.offair === 'string' && m.offair ? m.offair : null; // which scene the editor was showing
+      if (conn.offair) { if (made === conn.offair) applyOffairPatch(ownerId, conn, m.patch); }
+      else if (!made || made === getScene(ownerId).activeScene) applyEditorPatch(ownerId, conn, m.patch);
+    }
     else if (m.type === 'scene-cmd') sceneCommand(ownerId, conn, m);
     else if (m.type === 'ping') ws.send({ type: 'pong', t: m.t });
     else if (m.type === 'cursor') {
@@ -748,13 +760,83 @@ function applyEditorPatch(ownerId, conn, patch) {
   if (!change) return;
   autoBackup(ownerId, whoOf(conn).name);
   setScene(ownerId, clean);
-  toRoom(ownerId, { type: 'patch', patch: change, by: conn.cid }, conn);
+  toLive(ownerId, { type: 'patch', patch: change, by: conn.cid }, conn);
   for (const a of describeChange(current, clean, change)) logActivity(ownerId, whoOf(conn), a.verb, a.target, a.itemId);
   // If the server had to correct something (invalid values), tell the sender too.
   const correction = ScenePatch.diff(wanted, clean);
   if (correction) conn.ws.send({ type: 'patch', patch: correction, by: 'server' });
   toOverlays(ownerId, { type: 'scene', scene: clean });
   if (change.triggers || change.emoteFx || change.chat) { syncChatSoon(); if (change.chat) toRoom(ownerId, { type: 'twitch-status', ...twitchStatus(ownerId) }); }
+}
+// ---------------------------------------------------------------- off-air editing
+// conn.offair: the scene this editor works on while another one is on stream. conn.view: the canvas as they see it.
+function viewOf(uid, id) {
+  const sc = ScenePatch.clone(getScene(uid));
+  const back = temporary(uid); // what a trigger shows for a moment is not part of any scene
+  if (back) back(sc);
+  for (const it of sc.items) it.glide = 0;
+  const layout = getLayouts(uid)[id];
+  if (layout) Scenes.apply(sc, layout, { still: true });
+  return sanitizeScene(sc, uid);
+}
+const onAirIds = (uid) => { const sc = getScene(uid); return JSON.stringify(sc.items.filter((i) => i.visible && Scenes.onStage(i, sc.stage)).map((i) => i.id)); };
+function pushViews(uid) {
+  const off = [...(rooms.get(uid) || [])].filter((c) => c.offair);
+  if (!off.length) return;
+  const sc = getScene(uid), views = new Map(), air = onAirIds(uid);
+  for (const c of off) {
+    if (c.offair === sc.activeScene) continue; // just went live: switchScene tells them
+    if (!sc.scenes.some((x) => x.id === c.offair)) { leaveOffair(uid, c, 'deleted'); continue; }
+    if (!views.has(c.offair)) views.set(c.offair, viewOf(uid, c.offair));
+    const view = views.get(c.offair), change = ScenePatch.diff(c.view, view);
+    c.view = view;
+    if (change) c.ws.send({ type: 'patch', patch: change, by: 'server' });
+    if (c.air !== air) { c.air = air; c.ws.send({ type: 'onair', ids: JSON.parse(air) }); }
+  }
+}
+function enterOffair(uid, conn, id) {
+  const sc = getScene(uid);
+  if (id === sc.activeScene || !sc.scenes.some((x) => x.id === id)) { leaveOffair(uid, conn, ''); return; }
+  conn.offair = id;
+  conn.view = viewOf(uid, id);
+  conn.air = onAirIds(uid);
+  conn.ws.send({ type: 'offair', id, scene: conn.view, onAir: JSON.parse(conn.air) });
+  sendPeers(uid);
+}
+function leaveOffair(uid, conn, reason) {
+  conn.offair = conn.view = conn.air = null;
+  conn.ws.send({ type: 'offair', id: null, scene: getScene(uid), onAir: [], reason });
+  sendPeers(uid);
+}
+function applyOffairPatch(uid, conn, patch) {
+  delete patch.scenes; delete patch.activeScene;
+  const live = getScene(uid), id = conn.offair, layouts = getLayouts(uid);
+  const wanted = ScenePatch.apply(ScenePatch.clone(conn.view), patch);
+  const edited = sanitizeScene(wanted, uid);
+  const change = ScenePatch.diff(conn.view, edited);
+  if (!change) { const fix = ScenePatch.diff(wanted, conn.view); if (fix) conn.ws.send({ type: 'patch', patch: fix, by: 'server' }); return; }
+  autoBackup(uid, whoOf(conn).name);
+  const usedIn = (item) => (live.scenes.find((s) => {
+    const l = s.id !== id && s.id !== live.activeScene && layouts[s.id] && layouts[s.id][item];
+    return l && l.visible && Scenes.onStage(l, live.stage);
+  }) || { name: '' }).name;
+  const r = Scenes.splitEdit(conn.view, edited, live, usedIn);
+  for (const k of ScenePatch.KEYS) if (change[k] !== undefined) r.live[k] = ScenePatch.clone(edited[k]); // groups, zones, triggers, sounds…
+  const before = conn.view;
+  layouts[id] = r.layout;
+  saveLayouts(uid);
+  conn.view = wanted; // what they have on screen now; pushViews sends whatever has to be put right
+  const clean = sanitizeScene(r.live, uid), liveChange = ScenePatch.diff(live, clean);
+  if (liveChange) {
+    setScene(uid, clean);
+    toLive(uid, { type: 'patch', patch: liveChange, by: conn.cid });
+    toOverlays(uid, { type: 'scene', scene: clean });
+    if (liveChange.triggers || liveChange.emoteFx || liveChange.chat) syncChatSoon();
+  } else pushViews(uid);
+  const b = r.blocked;
+  if (b.shared.length || b.kept.length || b.order) conn.ws.send({ type: 'offair-blocked', shared: b.shared.slice(0, 5), kept: b.kept.slice(0, 5), order: b.order });
+  const name = (live.scenes.find((s) => s.id === id) || {}).name;
+  for (const a of describeChange(before, edited, change)) logActivity(uid, whoOf(conn), a.verb, `${a.target} (off air, in “${name}”)`, a.itemId);
 }
 // ---------------------------------------------------------------- activity log
 // Who changed what on the canvas, in plain words ("Mia moved image “Logo”"). Quick repeats of the same
@@ -860,7 +942,7 @@ function serverChange(uid, mutate) {
   const change = ScenePatch.diff(current, clean);
   if (!change) return;
   setScene(uid, clean);
-  toRoom(uid, { type: 'patch', patch: change, by: 'server' });
+  toLive(uid, { type: 'patch', patch: change, by: 'server' });
   toOverlays(uid, { type: 'scene', scene: clean });
 }
 
@@ -1078,6 +1160,7 @@ function switchScene(uid, id) {
     sc.activeScene = id;
     if (layout) Scenes.apply(sc, layout, { slide: to.slide ? SCENE_SLIDE : 0 });
   });
+  for (const c of [...(rooms.get(uid) || [])]) if (c.offair === id) leaveOffair(uid, c, 'live');
   clearTimeout(glideTimers.get(uid));
   glideTimers.set(uid, setTimeout(() => { glideTimers.delete(uid); serverChange(uid, (sc) => { for (const it of sc.items) it.glide = 0; }); }, SCENE_SLIDE + 100));
   return to;
@@ -1411,6 +1494,7 @@ function sendDeckPlugin(res) {
 function sceneCommand(uid, conn, m) {
   const sc = getScene(uid);
   const cur = sc.scenes.find((x) => x.id === m.id);
+  if (m.cmd === 'offair') { if (m.id && sc.scenes.some((x) => x.id === m.id)) enterOffair(uid, conn, m.id); else if (conn.offair) leaveOffair(uid, conn, ''); return; }
   if (m.cmd !== 'switch') autoBackup(uid, whoOf(conn).name);
   const log = (verb, name) => logActivity(uid, whoOf(conn), verb, `scene “${name}”`, '');
   if (m.cmd === 'switch') {
@@ -1420,6 +1504,17 @@ function sceneCommand(uid, conn, m) {
     if (sc.scenes.length >= MAX_SCENES) return;
     const name = str(m.name, '', 40).trim() || `Scene ${sc.scenes.length + 1}`;
     const id = newKey(8);
+    if (m.offair && sc.scenes.length) { // prepared in private: starts as a copy of what this editor sees
+      const base = ScenePatch.clone(conn.view || snapshot(uid).scene);
+      if (m.empty) for (const it of base.items) if (Scenes.onStage(it, base.stage)) it.visible = false;
+      getLayouts(uid)[id] = Scenes.capture(base);
+      saveLayouts(uid);
+      serverChange(uid, (s2) => { s2.scenes.push({ id, name, slide: true }); });
+      log('added', name);
+      enterOffair(uid, conn, id);
+      return;
+    }
+    if (conn.offair) leaveOffair(uid, conn, '');
     keepActiveScene(uid);
     serverChange(uid, (s2) => {
       s2.scenes.push({ id, name, slide: true });
@@ -2505,7 +2600,7 @@ server.on('upgrade', (req, socket) => {
   const cid = /^[a-z0-9]{6,40}$/i.test(url.searchParams.get('client') || '') ? url.searchParams.get('client') : newKey(9);
   const ws = acceptUpgrade(req, socket);
   if (!ws) return rejectUpgrade(socket, 400, 'Bad Request');
-  joinRoom(ws, user, ownerId, role, cid);
+  joinRoom(ws, user, ownerId, role, cid, url.searchParams.get('offair') || '');
 });
 
 fs.mkdirSync(USERS_DIR, { recursive: true });

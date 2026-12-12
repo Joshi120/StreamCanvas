@@ -859,7 +859,21 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .sb-tab, .sb-add { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 600; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
 .sb-tab span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .sb-tab:hover, .sb-add:hover { background: var(--panel-2); color: var(--text); }
-.sb-tab.on { background: var(--accent-soft); color: #e6d9ff; }
+.sb-item { flex: none; display: inline-flex; align-items: center; border-radius: 7px; }
+.sb-item.on { background: var(--accent-soft); } .sb-item.on .sb-tab { color: #e6d9ff; }
+.sb-item.mine { background: rgba(255,181,71,.16); } .sb-item.mine .sb-tab { color: #ffd59a; }
+.sb-pen { width: 22px; height: 28px; margin-left: -7px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: var(--muted); opacity: .6; cursor: pointer; }
+.sb-pen:hover, .sb-pen:focus-visible { opacity: 1; color: #ffd59a; background: var(--panel-2); }
+.sb-who { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.sb-off { flex: none; display: flex; align-items: center; gap: 7px; margin-left: 5px; padding-left: 12px; border-left: 1px solid rgba(255,181,71,.4); white-space: nowrap; }
+.sb-off b { color: #ffd59a; font-size: 12.5px; }
+.sb-off .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.offair #scenebar { border-color: rgba(255,181,71,.6); }
+.offair #inspector { margin-top: 42px; max-height: calc(100% - var(--hk-h, 40px) - 70px); }
+.note-chip.stack { flex-wrap: wrap; } .note-chip.stack > span { flex: 1 1 180px; }
+.offair .stage-outline { outline-color: var(--warn); outline-style: dashed; }
+.offair .stage-label { background: var(--warn); color: #241600; }
+#props :disabled { opacity: .4; cursor: not-allowed; }
 .sb-tab:focus-visible, .sb-add:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
 .sb-add { width: 28px; padding: 0; justify-content: center; }
 .sb-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-2); }

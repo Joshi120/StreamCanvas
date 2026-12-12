@@ -1,5 +1,15 @@
 [
   {
+    "id": "offair",
+    "title": "Edit scenes off air",
+    "items": [
+      "Press the pencil on a scene to edit it without showing it on stream. Viewers keep seeing the scene you are on.",
+      "Put on stream switches when you are ready. Stop editing takes you back, and your changes are kept.",
+      "New scenes can be prepared off air too.",
+      "Need different text or colours for something that is on stream right now? Copy for this scene gives the scene its own copy."
+    ]
+  },
+  {
     "id": "alerts",
     "title": "Alerts with pictures and sounds",
     "items": [
