@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const { acceptUpgrade, rejectUpgrade } = require('./lib/ws');
 const { createTwitch } = require('./lib/twitch');
 const ScenePatch = require('./public/js/patch');
+const Scenes = require('./lib/scenes');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -399,7 +400,7 @@ function sanitizeScene(s, uid) {
         // Move an item or a whole group into a zone (centred), and back after the seconds (0 = stays).
         actions.push({ type: 'move', target: a.target, zone: idOk(a.zone) ? a.zone : '', seconds: num(a.seconds, 10, 0, 3600), slide: Math.round(num(a.slide, 600, 0, 5000)),
           play: bool(a.play, true) }); // start its videos (and Twitch clips) when it arrives, stop them when it goes back
-      }
+      } else if (a.type === 'scene' && (idOk(a.scene) || a.scene === '')) actions.push({ type: 'scene', scene: a.scene });
     }
     out.triggers.push({
       id: t.id, name: str(t.name, 'Trigger', 80), enabled: bool(t.enabled, true),
@@ -420,8 +421,18 @@ function sanitizeScene(s, uid) {
   // Which Twitch chat to read. Twitch accounts always use their own channel; this is for local accounts.
   const ch = s.chat && typeof s.chat === 'object' ? s.chat : {};
   out.chat = { channel: str(ch.channel, '', 25).toLowerCase().replace(/[^a-z0-9_]/g, '') };
+  // Scenes: only the list lives here. The layouts are in scenes.json (see lib/scenes.js).
+  out.scenes = [];
+  const scseen = new Set();
+  for (const x of Array.isArray(s.scenes) ? s.scenes.slice(0, MAX_SCENES) : []) {
+    if (!x || !idOk(x.id) || scseen.has(x.id)) continue;
+    scseen.add(x.id);
+    out.scenes.push({ id: x.id, name: str(x.name, 'Scene', 40).trim() || 'Scene', slide: bool(x.slide, true) });
+  }
+  out.activeScene = scseen.has(s.activeScene) ? s.activeScene : out.scenes.length ? out.scenes[0].id : '';
   return out;
 }
+const MAX_SCENES = 50;
 const FX_KINDS = ['none', 'dvd', 'spin', 'pulse', 'float', 'wiggle', 'rainbow', 'blink'];
 const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer'];
 const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'];
@@ -657,6 +668,7 @@ function joinRoom(ws, user, ownerId, role, cid) {
     if (!m || typeof m !== 'object') return;
     if (roleOn(users[user.id], ownerId) === null) { ws.send({ type: 'kicked', reason: 'Your access to this canvas ended.' }); ws.close(4003); return; }
     if (m.type === 'patch' && m.patch && typeof m.patch === 'object') applyEditorPatch(ownerId, conn, m.patch);
+    else if (m.type === 'scene-cmd') sceneCommand(ownerId, conn, m);
     else if (m.type === 'ping') ws.send({ type: 'pong', t: m.t });
     else if (m.type === 'cursor') {
       // "gone" = their pointer left the canvas: keep the last spot, shown as idle.
@@ -678,6 +690,7 @@ function joinRoom(ws, user, ownerId, role, cid) {
 
 // One editor changed something: apply it, keep the result valid, pass the real change on.
 function applyEditorPatch(ownerId, conn, patch) {
+  delete patch.scenes; delete patch.activeScene; // scenes change through scene commands only
   const current = getScene(ownerId);
   const wanted = ScenePatch.apply(ScenePatch.clone(current), patch);
   const clean = sanitizeScene(wanted, ownerId);
@@ -914,7 +927,7 @@ function moveTarget(uid, target, zoneId, seconds, slide, play) {
   if (!zone || !items.length) return;
   const key = uid + '|' + target;
   let st = moved.get(key);
-  if (!st) { st = { home: new Map(items.map((it) => [it.id, { x: it.x, y: it.y }])) }; moved.set(key, st); }
+  if (!st) { st = { home: new Map(items.map((it) => [it.id, { x: it.x, y: it.y }])), play }; moved.set(key, st); }
   clearTimeout(st.timer);
   // Centre the whole group (as it was at home) in the zone, keeping its shape.
   const homes = items.map((it) => ({ it, h: st.home.get(it.id) || { x: it.x, y: it.y } }));
@@ -951,7 +964,109 @@ function moveTarget(uid, target, zoneId, seconds, slide, play) {
     setTimeout(() => serverChange(uid, (s2) => { for (const it of s2.items) if (ids.has(it.id)) it.glide = 0; }), slide + 100);
   }
 }
+// ---------------------------------------------------------------- scenes
+const sceneLayoutFile = (uid) => path.join(userDir(uid), 'scenes.json');
+const sceneLayouts = new Map(); // ownerId -> { sceneId: { itemId: layout } }
+function getLayouts(uid) {
+  let l = sceneLayouts.get(uid);
+  if (!l) {
+    l = readJson(sceneLayoutFile(uid), {});
+    if (!l || typeof l !== 'object' || Array.isArray(l)) l = {};
+    sceneLayouts.set(uid, l);
+  }
+  return l;
+}
+const saveLayouts = (uid) => writeSoon(sceneLayoutFile(uid), () => JSON.stringify(sceneLayouts.get(uid)));
+// Triggers show and move things for a few seconds. End those now, so they never end up in a saved scene.
+function settleTriggers(uid) {
+  const mine = (key) => key.startsWith(uid + '|');
+  const hide = new Set(), home = new Map(), stop = new Set();
+  const items = getScene(uid).items;
+  for (const [key, timer] of hideTimers) {
+    if (!mine(key)) continue;
+    clearTimeout(timer);
+    hideTimers.delete(key);
+    const [kind, id] = key.slice(uid.length + 1).split(':');
+    for (const it of items) if (kind === 'group' ? it.groupId === id : it.id === id) hide.add(it.id);
+  }
+  for (const [key, st] of moved) {
+    if (!mine(key)) continue;
+    clearTimeout(st.timer);
+    moved.delete(key);
+    for (const [id, h] of st.home) { home.set(id, h); if (st.play) stop.add(id); }
+  }
+  if (!hide.size && !home.size) return;
+  serverChange(uid, (sc) => {
+    for (const it of sc.items) {
+      if (hide.has(it.id)) it.visible = false;
+      if (home.has(it.id)) { Object.assign(it, home.get(it.id)); it.glide = 0; }
+      if (it.type === 'video' && (hide.has(it.id) || stop.has(it.id))) it.playing = false;
+    }
+  });
+}
+// Store the canvas as it is now under the scene everyone is in.
+function keepActiveScene(uid) {
+  settleTriggers(uid);
+  const sc = getScene(uid);
+  if (!sc.activeScene) return;
+  getLayouts(uid)[sc.activeScene] = Scenes.capture(sc);
+  saveLayouts(uid);
+}
+const SCENE_SLIDE = 600;
+const glideTimers = new Map();
+function switchScene(uid, id) {
+  const to = getScene(uid).scenes.find((x) => x.id === id);
+  if (!to || getScene(uid).activeScene === id) return null;
+  keepActiveScene(uid);
+  const layout = getLayouts(uid)[id];
+  serverChange(uid, (sc) => {
+    sc.activeScene = id;
+    if (layout) Scenes.apply(sc, layout, { slide: to.slide ? SCENE_SLIDE : 0 });
+  });
+  clearTimeout(glideTimers.get(uid));
+  glideTimers.set(uid, setTimeout(() => { glideTimers.delete(uid); serverChange(uid, (sc) => { for (const it of sc.items) it.glide = 0; }); }, SCENE_SLIDE + 100));
+  return to;
+}
+// Scene buttons in an editor: { cmd: 'switch' | 'add' | 'edit' | 'order' | 'delete', … }
+function sceneCommand(uid, conn, m) {
+  const sc = getScene(uid);
+  const cur = sc.scenes.find((x) => x.id === m.id);
+  const log = (verb, name) => logActivity(uid, whoOf(conn), verb, `scene “${name}”`, '');
+  if (m.cmd === 'switch') {
+    const to = switchScene(uid, m.id);
+    if (to) log('switched to', to.name);
+  } else if (m.cmd === 'add') {
+    if (sc.scenes.length >= MAX_SCENES) return;
+    const name = str(m.name, '', 40).trim() || `Scene ${sc.scenes.length + 1}`;
+    const id = newKey(8);
+    keepActiveScene(uid);
+    serverChange(uid, (s2) => {
+      s2.scenes.push({ id, name, slide: true });
+      s2.activeScene = id;
+      if (m.empty) for (const it of s2.items) if (Scenes.onStage(it, s2.stage)) it.visible = false;
+    });
+    keepActiveScene(uid);
+    log('added', name);
+  } else if (m.cmd === 'edit' && cur) {
+    const name = str(m.name, cur.name, 40).trim() || cur.name;
+    serverChange(uid, (s2) => Object.assign(s2.scenes.find((x) => x.id === cur.id), { name, slide: bool(m.slide, cur.slide) }));
+    if (name !== cur.name) log('renamed', name);
+  } else if (m.cmd === 'order' && Array.isArray(m.ids)) {
+    const pos = new Map(m.ids.map((id, n) => [id, n]));
+    serverChange(uid, (s2) => s2.scenes.sort((a, b) => (pos.get(a.id) ?? 99) - (pos.get(b.id) ?? 99)));
+  } else if (m.cmd === 'delete' && cur) {
+    const n = sc.scenes.indexOf(cur);
+    const next = sc.scenes[n + 1] || sc.scenes[n - 1];
+    if (sc.activeScene === cur.id && next) switchScene(uid, next.id);
+    serverChange(uid, (s2) => { s2.scenes = s2.scenes.filter((x) => x.id !== cur.id); });
+    delete getLayouts(uid)[cur.id];
+    saveLayouts(uid);
+    log('deleted', cur.name);
+  }
+}
 function fireTrigger(uid, t) {
+  // The scene first: it resets what is on stream, then the other steps add to it.
+  for (const a of t.actions) if (a.type === 'scene') switchScene(uid, a.scene);
   const sounds = new Set(getScene(uid).sounds.map((so) => so.id));
   for (const a of t.actions) {
     if (a.type === 'sound' && sounds.has(a.id)) setSoundState(uid, a.id, true, 0, 'trigger');

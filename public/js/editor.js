@@ -407,7 +407,7 @@
   // so it never throws away what someone else did on the shared canvas in the meantime.
   const snap = () => JSON.stringify({ items: S.scene.items, stage: S.scene.stage, groups: S.scene.groups, zones: S.scene.zones });
   function pushHistory(before) {
-    S.history.push({ before, after: snap() });
+    S.history.push({ before, after: snap(), scene: S.scene.activeScene });
     if (S.history.length > 200) S.history.shift();
     S.future = [];
     updateUndoButtons();
@@ -419,9 +419,20 @@
     if (snap() !== before) { pushHistory(before); save(); }
     renderAll();
   }
-  function replay(fromStr, toStr) {
+  // What each scene keeps for itself (same list as lib/scenes.js).
+  const SCENE_FIELDS = ['visible', 'x', 'y', 'w', 'h', 'rotation', 'opacity', 'flipX', 'flipY',
+    'fontSize', 'strokeWidth', 'padding', 'radius', 'shadowBlur', 'letterSpacing', 'borderWidth', 'natW', 'natH'];
+  function replay(fromStr, toStr, inScene) {
+    const had = snap();
     const from = JSON.parse(fromStr), to = JSON.parse(toStr);
     const change = ScenePatch.diff(from, to);
+    if (change && inScene && inScene !== S.scene.activeScene) {
+      // The step was made in another scene: don't drag that scene's layout into this one.
+      for (const it of change.upsert || []) {
+        const cur = byId(it.id);
+        if (cur && it.type !== 'draw') for (const k of SCENE_FIELDS) if (cur[k] !== undefined) it[k] = cur[k];
+      }
+    }
     if (change) {
       // Groups are merged, not replaced: groups other people made or removed meanwhile stay as they are.
       delete change.groups;
@@ -437,6 +448,7 @@
     S.sel = S.sel.filter((id) => byId(id));
     renderAll();
     save();
+    return snap() !== had;
   }
   // Apply only the group changes of one step (from -> to) to the current group list.
   function mergeGroups(cur, from, to) {
@@ -450,8 +462,24 @@
     }
     return out;
   }
-  function undo() { const e = S.history.pop(); if (!e) return; S.future.push(e); replay(e.after, e.before); }
-  function redo() { const e = S.future.pop(); if (!e) return; S.history.push(e); replay(e.before, e.after); }
+  // A step that only moved things around in another scene has nothing to do here: keep it for when you are back.
+  function elsewhere(e) {
+    const sc = e.scene !== S.scene.activeScene && (S.scene.scenes || []).find((x) => x.id === e.scene);
+    if (sc) toast(`Your last step was in the scene “${sc.name}”. Switch there to undo or redo it.`, 'info', 4500);
+    return !!sc;
+  }
+  function undo() {
+    const e = S.history.pop();
+    if (!e) return;
+    if (!replay(e.after, e.before, e.scene) && elsewhere(e)) S.history.push(e); else S.future.push(e);
+    updateUndoButtons();
+  }
+  function redo() {
+    const e = S.future.pop();
+    if (!e) return;
+    if (!replay(e.before, e.after, e.scene) && elsewhere(e)) S.future.push(e); else S.history.push(e);
+    updateUndoButtons();
+  }
   function updateUndoButtons() {
     $('#btn-undo').disabled = !S.history.length;
     $('#btn-redo').disabled = !S.future.length;
@@ -2848,6 +2876,7 @@
           <span><kbd>Shift</kbd> while rotating</span><span>Snap to 15°</span>
           <span><kbd>Ctrl</kbd> while moving</span><span>No snapping</span>
           <span><kbd>Alt</kbd>+drag</span><span>Drag a copy</span>
+          <span><kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>9</kbd></span><span>Switch scene</span>
           <span><kbd>Ctrl</kbd>+<kbd>G</kbd> · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></span><span>Group · ungroup</span>
           <span><kbd>Double-click</kbd> a grouped item</span><span>Edit it on its own</span>
           <span><kbd>Arrows</kbd> (+<kbd>Shift</kbd>)</span><span>Nudge 1 px (10 px)</span>
@@ -2952,6 +2981,8 @@
 
   // ------------------------------------------------------------------ shared with studio.js
   window.SC = {
+    // Send a command after every edit made so far. False when offline.
+    sendNow: (obj) => { if (!wsReady) return false; flushSave(); ws.send(JSON.stringify(obj)); return true; },
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
     placeMedia, addClip, setSel, offStage, groupById, pickFromCanvas,
     setHover: (id) => { if (S.hover !== id) { S.hover = id; renderUI(); } },

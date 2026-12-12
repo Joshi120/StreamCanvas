@@ -848,6 +848,22 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .menu-sep { height: 1px; background: var(--line); margin: 5px 4px; }
 .menu a.req-pending { color: #ffd59a; }
 
+/* ---------- scenes (top of the canvas) */
+#scenebar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 14; display: flex; align-items: center; gap: 2px; max-width: calc(100% - 28px);
+  padding: 3px; border-radius: 10px; background: rgba(26,26,33,.94); border: 1px solid var(--line-2); box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+#scenebar[hidden] { display: none; }
+#layers:not([hidden]) ~ #scenebar { left: calc(50% + 140px); max-width: calc(100% - 308px); }
+#scenebar ~ #drawbar { top: 54px; }
+.sb-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.sb-tabs::-webkit-scrollbar { display: none; }
+.sb-tab, .sb-add { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 600; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.sb-tab span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.sb-tab:hover, .sb-add:hover { background: var(--panel-2); color: var(--text); }
+.sb-tab.on { background: var(--accent-soft); color: #e6d9ff; }
+.sb-tab:focus-visible, .sb-add:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+.sb-add { width: 28px; padding: 0; justify-content: center; }
+.sb-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-2); }
+
 /* ---------- layers (optional panel, top-left of the canvas) */
 #btn-layers.on { background: var(--accent-soft); border-color: rgba(145,70,255,.6); }
 #layers { position: absolute; top: 10px; left: 10px; z-index: 15; width: 270px; max-height: calc(100% - var(--hk-h, 40px) - 120px); display: flex; flex-direction: column;

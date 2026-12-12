@@ -1,5 +1,17 @@
 [
   {
+    "id": "scenes",
+    "title": "Scenes and a roomier toolbar",
+    "items": [
+      "Scenes: press Add scenes above the canvas to save layouts like Starting soon, Gameplay and BRB. Switch with a click or Alt+1 to Alt+9, and the stream follows.",
+      "Every scene remembers what is showing, where and how big. Hide things you don't want in a scene; deleting them removes them from all scenes.",
+      "Triggers can switch scenes, for example a !brb command for your moderators.",
+      "The toolbar has two rows now, so everything fits on smaller screens.",
+      "Undo brings a group back as a group, even if someone else deleted it in the meantime.",
+      "Horizyx moved to lykai.dev/horizyx. Old links and OBS overlays keep working."
+    ]
+  },
+  {
     "id": "timer",
     "title": "Timers, help and a new name",
     "items": [

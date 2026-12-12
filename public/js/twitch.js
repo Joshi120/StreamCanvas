@@ -103,6 +103,7 @@
       : k.label.toLowerCase();
     const acts = t.actions.map((a) => {
       if (a.type === 'sound') { const so = (scene().sounds || []).find((x) => x.id === a.id); return so ? '♪ ' + so.name : '♪ (missing sound)'; }
+      if (a.type === 'scene') { const x = (scene().scenes || []).find((y) => y.id === a.scene); return '⇄ ' + (x ? x.name : '(no scene)'); }
       const [kind, id] = a.target.split(':');
       const name = kind === 'group' ? ((scene().groups || []).find((g) => g.id === id) || {}).name : (scene().items.find((i) => i.id === id) || {}).name;
       if (a.type === 'move') {
@@ -112,6 +113,10 @@
       return (name ? '👁 ' + name : '👁 (missing)') + (a.seconds ? ` ${a.seconds}s` : '');
     });
     return { what, acts: acts.join(' · ') || 'does nothing yet' };
+  }
+  function sceneOptions(id) {
+    const all = scene().scenes || [];
+    return `<option value="">${all.length ? 'Pick a scene…' : 'No scenes yet: add one above the canvas'}</option>` + all.map((x) => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
   }
   function triggerCard(t) {
     const k = KINDS[t.on];
@@ -143,6 +148,8 @@
         <div class="trig-actions-head">Then</div>
         ${t.actions.map((a, n) => a.type === 'sound'
           ? `<div class="trig-action" data-n="${n}"><span class="lbl">${I('music', 14)}Play</span><select data-a="id">${soundOptions(a.id)}</select><button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>`
+          : a.type === 'scene'
+          ? `<div class="trig-action" data-n="${n}"><span class="lbl">${I('layers', 14)}Scene</span><select data-a="scene">${sceneOptions(a.scene)}</select><button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>`
           : a.type === 'move'
           ? `<div class="trig-action move" data-n="${n}"><span class="lbl">${I('expand', 14)}Move</span><select data-a="target">${targetOptions(a.target)}</select>${pickBtn('target')}
               <button class="ibtn del" data-act="rm-action" title="Remove">${I('trash', 14)}</button></div>
@@ -157,9 +164,10 @@
           <button class="btn small" data-act="add-sound">${I('music', 14)}<span>Play a sound</span></button>
           <button class="btn small" data-act="add-show">${I('eye', 14)}<span>Show on stream</span></button>
           <button class="btn small" data-act="add-move" title="Move an item or group into a zone, and back afterwards">${I('expand', 14)}<span>Move to zone</span></button>
+          <button class="btn small" data-act="add-scene" title="Switch the stream to one of your scenes">${I('layers', 14)}<span>Switch scene</span></button>
           <button class="btn small danger" data-act="delete" title="Delete this trigger">${I('trash', 14)}</button>
         </div>
-        <details class="trig-help" ${localStorage.getItem('sc-trig-help-open') === '1' ? 'open' : ''}><summary>${I('help', 13)}How these steps work</summary><p class="tw-note">Show makes the item (or group) visible on stream, restarts videos, and hides it again after the seconds you set. Keep alert media hidden (eye button) until a trigger shows it. Move to zone puts it in the middle of a zone (draw one with Zone in the toolbar, for example on the stream) and moves it back to where it was after the seconds you set; with Play its videos, its videos and clips start from the beginning when it arrives and stop when it goes back.</p></details>
+        <details class="trig-help" ${localStorage.getItem('sc-trig-help-open') === '1' ? 'open' : ''}><summary>${I('help', 13)}How these steps work</summary><p class="tw-note">Show makes the item (or group) visible on stream, restarts videos, and hides it again after the seconds you set. Keep alert media hidden (eye button) until a trigger shows it. Move to zone puts it in the middle of a zone (draw one with Zone in the toolbar, for example on the stream) and moves it back to where it was after the seconds you set; with Play its videos, its videos and clips start from the beginning when it arrives and stop when it goes back. Switch scene always runs first, so the other steps add to the new scene.</p></details>
       </div>` : ''}
     </div>`;
   }
@@ -277,6 +285,11 @@
         break;
       }
       case 'add-move': t.actions.push({ type: 'move', target: '', zone: '', seconds: 10, slide: 900, play: true }); SC.save(); renderPanels(true); break;
+      case 'add-scene':
+        t.actions.push({ type: 'scene', scene: '' });
+        // Switching the whole stream is not something every chatter should be able to do by accident.
+        if (['command', 'keyword'].includes(t.on) && t.who === 'everyone') { t.who = 'mods'; SC.toast('Set to moderators only, so not everyone in chat can switch your scene. Change it under Who.', 'info', 6000); }
+        SC.save(); renderPanels(true); break;
       case 'rm-action': t.actions.splice(Number(b.closest('.trig-action').dataset.n), 1); SC.save(); renderPanels(true); break;
       case 'delete': {
         const all = triggers(), idx = all.indexOf(t);
@@ -541,7 +554,7 @@
     const sig = current + JSON.stringify(current === 'widgets' ? [sc.items.filter((i) => i.type === 'widget').map((i) => [i.id, i.name, i.widget, i.visible, i.current, i.target, i.running]), SC.S.sel, status.channel, status.chat]
       : current === 'live' ? [status.channel, status.chat, live.overlays]
       : [sc.triggers, sc.emoteFx, sc.chat, status, (sc.sounds || []).map((s) => s.id + s.name),
-        current === 'triggers' ? [sc.items.map((i) => i.id + i.name), (sc.groups || []).map((g) => g.id + g.name), (sc.zones || []).map((z) => z.id + z.name)] : 0]);
+        current === 'triggers' ? [sc.items.map((i) => i.id + i.name), (sc.groups || []).map((g) => g.id + g.name), (sc.zones || []).map((z) => z.id + z.name), sc.scenes] : 0]);
     if ((!force && sig === lastSig) || (typing && !force)) return;
     if (typing && force && current === 'emotes') return;
     lastSig = sig;
