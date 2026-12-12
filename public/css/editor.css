@@ -868,6 +868,8 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .bk { min-width: min(500px, 80vw); }
 .bk-save { display: flex; gap: 8px; margin: 10px 0; }
 .bk-save input { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--bg); }
+.bk-file { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.bk-file[hidden] { display: none; }
 .bk-list { max-height: 46vh; overflow-y: auto; }
 .bk-list h4 { margin: 12px 0 4px; font-size: 12px; color: var(--muted); }
 .bk-row { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-top: 1px solid var(--line); }

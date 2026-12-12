@@ -5,6 +5,7 @@
     "items": [
       "Backups (account menu): Horizyx keeps earlier versions of your canvas by itself, up to 30 days back. If something got wrecked, pick a version and press Restore.",
       "Save your own named backup before a big redesign. It stays until you delete it.",
+      "Export your canvas to a file, with all the media in your Library if you like, and load it again later or on another canvas.",
       "Restoring is safe to try: what you have now is saved first. Only the canvas owner can restore."
     ]
   },

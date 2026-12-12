@@ -12,12 +12,15 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('node:os');
+const { pipeline } = require('node:stream/promises');
 const crypto = require('crypto');
 const { acceptUpgrade, rejectUpgrade } = require('./lib/ws');
 const { createTwitch } = require('./lib/twitch');
 const ScenePatch = require('./public/js/patch');
 const Scenes = require('./lib/scenes');
 const Backups = require('./lib/backups');
+const Zip = require('./lib/zip');
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -1034,12 +1037,13 @@ function switchScene(uid, id) {
 // ---------------------------------------------------------------- backups
 const backupDir = (uid) => path.join(userDir(uid), 'backups');
 const lastAuto = new Map(); // ownerId -> time of the last automatic backup
-function backup(uid, kind, by, name) {
+const backup = (uid, kind, by, name) => Backups.add(backupDir(uid), { kind, by, name, ...snapshot(uid) });
+function snapshot(uid) {
   const scene = ScenePatch.clone(getScene(uid));
   const back = temporary(uid);
   if (back) back(scene);
   for (const it of scene.items) it.glide = 0;
-  return Backups.add(backupDir(uid), { kind, by, name, scene, layouts: getLayouts(uid) });
+  return { scene, layouts: getLayouts(uid) };
 }
 // Called right before someone's edit: at most every 15 minutes the canvas is kept as it was before it.
 function autoBackup(uid, by) {
@@ -1074,6 +1078,108 @@ function restoreBackup(uid, id, by) {
   serverChange(uid, (sc) => Object.assign(sc, clean, { preview: sc.preview, chat: sc.chat }));
   syncChatSoon();
   return { missing: gone.size };
+}
+// Exports: one .json file with the design, or a .zip that also holds everything in the Library.
+// horizyx.json = { app, format, exportedAt, canvas, uid, scene, layouts, library: [{ file, name, kind, path }] }
+const MAX_DESIGN = 64 * 1024 * 1024;
+function exportCanvas(uid, data, media) {
+  const lib = Object.entries(getLibrary(uid).files).filter(([file]) => fs.existsSync(path.join(mediaDir(uid), file)));
+  // Readable names for people who open the zip; a piece of the real name keeps them unique.
+  const inZip = (file, e) => `media/${String(e.name || 'file').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'file'} (${file.slice(0, 8)})${path.extname(file)}`;
+  const seen = new Set();
+  const files = lib.map(([file, e]) => {
+    let zp = inZip(file, e);
+    if (seen.has(zp)) zp = `media/${file}`;
+    seen.add(zp);
+    return { file, name: e.name, kind: e.kind, path: zp };
+  });
+  const owner = users[uid];
+  const design = { app: 'horizyx', format: 1, exportedAt: new Date().toISOString(), canvas: owner.displayName || owner.login || 'Canvas', uid,
+    scene: data.scene, layouts: data.layouts || {}, library: files.map(({ path: zp, ...f }) => (media ? { ...f, path: zp } : f)) };
+  const text = Buffer.from(JSON.stringify(design, null, 1));
+  const base = `horizyx-${design.canvas.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'canvas'}-${design.exportedAt.slice(0, 10)}`;
+  if (!media) return { name: base + '.json', type: 'application/json', size: text.length, data: text };
+  const zip = Zip.create([{ name: 'horizyx.json', data: text }, ...files.map((f) => { const file = path.join(mediaDir(uid), f.file); return { name: f.path, file, size: fs.statSync(file).size }; })]);
+  return { name: base + '-with-media.zip', type: 'application/zip', ...zip };
+}
+function sendExport(req, res, uid, data, media) {
+  const x = exportCanvas(uid, data, media);
+  res.writeHead(200, { 'Content-Type': x.type, 'Content-Length': x.size, 'Content-Disposition': `attachment; filename="${x.name}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  if (x.data) return res.end(x.data);
+  pipeline(x.stream, res).catch((e) => { if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('Export failed:', e.message); });
+}
+// Load an exported file: its media goes into the Library, the design becomes a saved backup (nothing on stream changes yet).
+const importing = new Set();
+async function importCanvas(req, uid, by) {
+  const fail = (status, msg) => Object.assign(new Error(msg), { status });
+  const MB = 1024 * 1024;
+  const limit = cfg.maxStorageMB * MB + MAX_DESIGN;
+  const tooBig = () => fail(413, `That file is too large (${cfg.maxStorageMB} MB at most)`);
+  if (Number(req.headers['content-length'] || 0) > limit) throw tooBig();
+  if (Backups.list(backupDir(uid)).filter((e) => e.kind === 'manual').length >= Backups.MAX_MANUAL) throw fail(409, `You can keep ${Backups.MAX_MANUAL} backups of your own. Delete one first.`);
+  if (importing.has(uid)) throw fail(409, 'Another import is still running');
+  importing.add(uid);
+  const tmp = path.join(os.tmpdir(), `horizyx-import-${newKey(12)}`); // not on the data disk: it may be nearly full
+  const parts = [];
+  try {
+    let got = 0;
+    await pipeline(req, async function* (src) { for await (const c of src) { got += c.length; if (got > limit) throw tooBig(); yield c; } }, fs.createWriteStream(tmp));
+    const fh = await fs.promises.open(tmp, 'r');
+    const head = Buffer.alloc(2);
+    await fh.read(head, 0, 2, 0);
+    await fh.close();
+    let entries = new Map(), text;
+    if (head.toString('latin1') === 'PK') {
+      entries = await Zip.list(tmp);
+      const main = entries.get('horizyx.json');
+      if (!main || main.size > MAX_DESIGN) throw fail(400, 'This zip is not a Horizyx export');
+      const chunks = [];
+      for await (const c of Zip.read(tmp, main)) chunks.push(c);
+      text = Buffer.concat(chunks).toString('utf8');
+    } else {
+      if (got > MAX_DESIGN) throw fail(400, 'This is not a Horizyx export');
+      text = await fs.promises.readFile(tmp, 'utf8');
+    }
+    let d;
+    try { d = JSON.parse(text); } catch { d = null; }
+    if (!d || d.app !== 'horizyx' || !d.scene || typeof d.scene !== 'object' || !Array.isArray(d.scene.items)) throw fail(400, 'This is not a Horizyx export');
+    if (!(d.format <= 1)) throw fail(400, 'This file comes from a newer version of Horizyx');
+    // Media: only known file types, under the name they had, never overwriting anything.
+    const dir = mediaDir(uid), lib = getLibrary(uid), want = [];
+    for (const f of Array.isArray(d.library) ? d.library.slice(0, 20000) : []) {
+      if (!f || typeof f.file !== 'string' || !/^[a-f0-9]{6,64}\.[a-z0-9]{2,5}$/.test(f.file)) continue;
+      const kind = MEDIA_EXT[path.extname(f.file).slice(1)], z = entries.get(f.path);
+      if (!kind || want.some((x) => x.file === f.file)) continue;
+      const here = fs.existsSync(path.join(dir, f.file));
+      if (!here && !z) continue;
+      if (here && lib.files[f.file]) continue;
+      want.push({ file: f.file, kind, z: here ? null : z, name: str(f.name, '', 120).trim() || kind });
+    }
+    const need = want.reduce((n, f) => n + (f.z ? f.z.size : 0), 0), used = mediaUsage(uid);
+    if (used + need > cfg.maxStorageMB * MB) throw fail(413, `Not enough storage: this file holds ${Math.ceil(need / MB)} MB of media and you have ${Math.max(0, Math.floor(cfg.maxStorageMB - used / MB))} MB left.`);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const f of want) if (f.z) { const part = path.join(dir, f.file + '.part'); parts.push(part); await pipeline(Zip.read(tmp, f.z), fs.createWriteStream(part)); }
+    for (const f of want) {
+      const dest = path.join(dir, f.file);
+      if (f.z) fs.renameSync(dest + '.part', dest);
+      lib.files[f.file] = { name: f.name, kind: f.kind, size: fs.statSync(dest).size, at: Date.now() };
+    }
+    if (want.length) { saveLibrary(uid); toRoom(uid, { type: 'library' }); }
+    // The file may come from another canvas: point its media at this one.
+    const from = typeof d.uid === 'string' && /^[a-z0-9_]{1,64}$/i.test(d.uid) ? `/media/${d.uid}/` : null;
+    for (const x of [...d.scene.items, ...(Array.isArray(d.scene.sounds) ? d.scene.sounds : [])]) if (from && x && typeof x.src === 'string' && x.src.startsWith(from)) x.src = `/media/${uid}/` + x.src.slice(from.length);
+    const day = /^\d{4}-\d\d-\d\d/.exec(String(d.exportedAt || ''));
+    const entry = Backups.add(backupDir(uid), { kind: 'manual', by, name: `From file: ${str(d.canvas, 'Canvas', 30)}${day ? ', ' + day[0] : ''}`,
+      scene: sanitizeScene(d.scene, uid), layouts: d.layouts && typeof d.layouts === 'object' && !Array.isArray(d.layouts) ? d.layouts : {} });
+    return { id: entry.id, added: want.filter((f) => f.z).length };
+  } catch (e) {
+    if (e.code === 'ENOSPC') throw fail(507, 'The server has no space left for this file');
+    throw e;
+  } finally {
+    importing.delete(uid);
+    for (const part of parts) fs.rmSync(part, { force: true });
+    fs.rmSync(tmp, { force: true });
+  }
 }
 // Scene buttons in an editor: { cmd: 'switch' | 'add' | 'edit' | 'order' | 'delete', … }
 function sceneCommand(uid, conn, m) {
@@ -1882,7 +1988,8 @@ async function handle(req, res) {
     if (sub === '/twitch' && method === 'GET') return sendJson(res, 200, twitchStatus(ownerId));
     if (sub === '/activity' && method === 'GET') return sendJson(res, 200, { entries: getActivity(ownerId).slice(-150) });
     // Backups: everyone who can edit may save one; only the owner restores and deletes.
-    if (sub === '/backups' && method === 'GET') return sendJson(res, 200, { entries: Backups.list(backupDir(ownerId)).map(({ hash, ...e }) => e), canRestore: role === 'owner' });
+    if (sub === '/backups' && method === 'GET') return sendJson(res, 200, { entries: Backups.list(backupDir(ownerId)).map(({ hash, ...e }) => e), canRestore: role === 'owner',
+      media: (({ files }) => ({ files: Object.keys(files).length, bytes: mediaUsage(ownerId) }))(getLibrary(ownerId)) });
     if (sub === '/backups' && method === 'POST') {
       const b = await readJsonBody(req, 16 * 1024);
       if (Backups.list(backupDir(ownerId)).filter((e) => e.kind === 'manual').length >= Backups.MAX_MANUAL) return sendJson(res, 409, { error: `You can keep ${Backups.MAX_MANUAL} backups of your own. Delete one first.` });
@@ -1890,6 +1997,21 @@ async function handle(req, res) {
       const entry = backup(ownerId, 'manual', who.name, str(b.name, '', 60).trim());
       logActivity(ownerId, who, 'saved', entry.name ? `backup “${entry.name}”` : 'a backup');
       return sendJson(res, 200, { ok: true });
+    }
+    // Export / import: the owner only. The file holds everything, including private browser source links.
+    const xm = /^\/backups\/(now|[a-f0-9]{16})\/export$/.exec(sub);
+    if (xm && method === 'GET') {
+      if (role !== 'owner') return sendJson(res, 403, { error: 'Only the owner of this canvas can do that' });
+      const data = xm[1] === 'now' ? snapshot(ownerId) : Backups.read(backupDir(ownerId), xm[1]);
+      if (!data) return sendJson(res, 404, { error: 'That backup is gone' });
+      return sendExport(req, res, ownerId, data, url.searchParams.get('media') === '1');
+    }
+    if (sub === '/backups/import' && method === 'POST') {
+      if (role !== 'owner') return sendJson(res, 403, { error: 'Only the owner of this canvas can do that' });
+      const who = whoUser(ownerId, user);
+      const r = await importCanvas(req, ownerId, who.name).catch((e) => { req.resume(); throw e; }); // read the rest, so the browser gets the message
+      logActivity(ownerId, who, 'imported', 'a backup file');
+      return sendJson(res, 200, r);
     }
     const bm = /^\/backups\/([a-f0-9]{16})(\/restore)?$/.exec(sub);
     if (bm) {
@@ -2015,6 +2137,8 @@ const server = http.createServer((req, res) => {
     sendJson(res, e.status || 500, { error: e.status ? e.message : 'Server error' });
   });
 });
+
+server.requestTimeout = 60 * 60e3; // big uploads and imports over a slow connection (Node's default is 5 minutes)
 
 // Live editing channel: wss://…/ws?c=<canvas owner id>&client=<tab id>
 server.on('upgrade', (req, socket) => {

@@ -1608,7 +1608,7 @@
     S.scene.items.push(it);
     return it;
   }
-  function upload(file, onProgress) {
+  function upload(file, onProgress = () => {}) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', apiBase() + '/media');
