@@ -285,6 +285,9 @@ function sanitizeItem(it, uid) {
         tFollow: t('tFollow', '{name} just followed!'), tSub: t('tSub', '{name} just subscribed!'),
         tGift: t('tGift', '{name} gifted {amount} subs!'), tRaid: t('tRaid', '{name} is raiding with {amount} viewers!'),
         tCheer: t('tCheer', '{name} cheered {amount} bits!'), tRedeem: t('tRedeem', '{name} redeemed {reward}'),
+        picPos: oneOf(it.picPos, ['above', 'left'], 'above'), picSize: Math.round(num(it.picSize, 240, 20, 2000)),
+        anim: oneOf(it.anim, ['pop', 'slide', 'bounce', 'fade'], 'pop'),
+        looks: sanitizeLooks(it.looks, uid),
       });
     } else if (w === 'shoutout') {
       Object.assign(o, {
@@ -319,6 +322,39 @@ function sanitizeItem(it, uid) {
     }
   }
   return o;
+}
+
+// Alert looks: picture, sound, text and length per kind. One plain look per kind (min 0, no reward), and any number
+// of special ones: from an amount (bits, gifts, raid viewers, sub months) or for one channel point reward.
+const ALERT_KINDS = ['follow', 'sub', 'gift', 'raid', 'cheer', 'redeem'];
+function sanitizeLooks(list, uid) {
+  const out = [], seen = new Set();
+  const media = (v, kinds) => {
+    const src = str(v, '', 4000), kind = MEDIA_EXT[src.split(/[?#]/)[0].split('.').pop().toLowerCase()];
+    if (new RegExp(`^/media/${uid}/[a-f0-9]+\\.[a-z0-9]+$`).test(src)) return kinds.includes(kind) ? src : '';
+    return kinds.includes('image') ? httpUrl(src) : '';
+  };
+  for (const l of Array.isArray(list) ? list.slice(0, 60) : []) {
+    if (!l || typeof l !== 'object' || !ALERT_KINDS.includes(l.kind)) continue;
+    const special = l.special === true && l.kind !== 'follow';
+    const id = typeof l.id === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(l.id) ? l.id : newKey(6);
+    if (seen.has(id) || (!special && out.some((x) => x.kind === l.kind && !x.special))) continue;
+    seen.add(id);
+    out.push({
+      id, kind: l.kind, special, min: special && l.kind !== 'redeem' ? Math.round(num(l.min, 1, 1, 1e7)) : 0,
+      reward: special && l.kind === 'redeem' ? str(l.reward, '', 100).trim() : '', text: special ? str(l.text, '', 200) : '',
+      img: media(l.img, ['image', 'video']), snd: media(l.snd, ['audio']), vol: num(l.vol, 1, 0, 1), secs: num(l.secs, 0, 0, 120),
+    });
+  }
+  return out;
+}
+// Every uploaded file a canvas points to: items, Studio sounds and alert looks. fn(src) returns what to store instead.
+function eachMedia(sc, fn) {
+  for (const x of [...(sc.items || []), ...(Array.isArray(sc.sounds) ? sc.sounds : [])]) {
+    if (!x || typeof x !== 'object') continue;
+    if (typeof x.src === 'string') x.src = fn(x.src, x.name);
+    for (const l of Array.isArray(x.looks) ? x.looks : []) for (const k of ['img', 'snd']) if (l && typeof l[k] === 'string' && l[k]) l[k] = fn(l[k], '');
+  }
 }
 
 function sanitizeScene(s, uid) {
@@ -510,12 +546,12 @@ function addToLibrary(uid, file, info) {
 }
 // How often each library file is used on the canvas and in the Studio.
 function libraryUses(uid) {
-  const sc = getScene(uid), uses = new Map();
-  for (const i of [...sc.items, ...sc.sounds]) {
-    if (!i.src || !i.src.startsWith(`/media/${uid}/`)) continue;
-    const file = i.src.split('/').pop();
-    uses.set(file, (uses.get(file) || 0) + 1);
-  }
+  const uses = new Map();
+  eachMedia(getScene(uid), (src) => {
+    const file = src.split('/').pop();
+    if (src.startsWith(`/media/${uid}/`)) uses.set(file, (uses.get(file) || 0) + 1);
+    return src;
+  });
   return uses;
 }
 
@@ -526,7 +562,8 @@ function collectUserGarbage(uid, minAgeMs = 10 * 60 * 1000) {
   try { dir = mediaDir(uid); } catch { return; }
   if (!fs.existsSync(dir)) return;
   const sc = getScene(uid);
-  const used = new Set([...sc.items, ...sc.sounds].map((i) => i.src).filter(Boolean).map((s) => s.split('/').pop()));
+  const used = new Set();
+  eachMedia(sc, (src) => { used.add(src.split('/').pop()); return src; });
   for (const file of Object.keys(getLibrary(uid).files)) used.add(file);
   for (const f of fs.readdirSync(dir)) {
     if (used.has(f) || f.endsWith('.part')) continue;
@@ -1083,6 +1120,7 @@ function restoreBackup(uid, id, by) {
   };
   clean.items = clean.items.filter(there);
   clean.sounds = clean.sounds.filter(there);
+  for (const it of clean.items) for (const l of it.looks || []) for (const k of ['img', 'snd']) if (!there({ src: l[k] })) l[k] = '';
   sceneLayouts.set(uid, b.layouts && typeof b.layouts === 'object' ? b.layouts : {});
   saveLayouts(uid);
   // The stream preview and the chat channel are settings, not part of the design: they stay.
@@ -1178,7 +1216,7 @@ async function importCanvas(req, uid, by) {
     if (want.length) { saveLibrary(uid); toRoom(uid, { type: 'library' }); }
     // The file may come from another canvas: point its media at this one.
     const from = typeof d.uid === 'string' && /^[a-z0-9_]{1,64}$/i.test(d.uid) ? `/media/${d.uid}/` : null;
-    for (const x of [...d.scene.items, ...(Array.isArray(d.scene.sounds) ? d.scene.sounds : [])]) if (from && x && typeof x.src === 'string' && x.src.startsWith(from)) x.src = `/media/${uid}/` + x.src.slice(from.length);
+    if (from) eachMedia(d.scene, (src) => (src.startsWith(from) ? `/media/${uid}/` + src.slice(from.length) : src));
     const day = /^\d{4}-\d\d-\d\d/.exec(String(d.exportedAt || ''));
     const entry = Backups.add(backupDir(uid), { kind: 'manual', by, name: `From file: ${str(d.canvas, 'Canvas', 30)}${day ? ', ' + day[0] : ''}`,
       scene: sanitizeScene(d.scene, uid), layouts: d.layouts && typeof d.layouts === 'object' && !Array.isArray(d.layouts) ? d.layouts : {} });
@@ -2211,7 +2249,7 @@ async function handle(req, res) {
         if (uses && url.searchParams.get('force') !== '1') return sendJson(res, 409, { error: 'Still in use', uses });
         const src = `/media/${ownerId}/${file}`;
         if (uses) autoBackup(ownerId, whoUser(ownerId, user).name);
-        if (uses) serverChange(ownerId, (sc) => { sc.items = sc.items.filter((i) => i.src !== src); sc.sounds = sc.sounds.filter((x) => x.src !== src); });
+        if (uses) serverChange(ownerId, (sc) => { sc.items = sc.items.filter((i) => i.src !== src); sc.sounds = sc.sounds.filter((x) => x.src !== src); eachMedia(sc, (v) => (v === src ? '' : v)); });
         delete lib.files[file];
         saveLibrary(ownerId);
         fs.unlink(path.join(mediaDir(ownerId), file), () => {});
@@ -2311,6 +2349,12 @@ async function handle(req, res) {
           id: newKey(6), login: n.toLowerCase(), name: n, color: c, at: Date.now(), action: false, badges: i === 3 ? ['moderator'] : [],
           parts: [{ t: lines[i] }], test: true } }), i * 400));
       } else if (w.widget === 'alerts') {
+        // A certain alert (from the alerts window), shown by this widget only, even when its kind is switched off.
+        if (ALERT_KINDS.includes(b.kind)) {
+          const amount = Math.round(num(b.amount, 1, 0, 1e7));
+          toWidgets(ownerId, { type: 'widget', widget: 'alert', only: w.id, alert: { kind: b.kind, name: 'TestViewer', amount, months: amount, reward: str(b.reward, '', 100) || 'Hydrate!', message: ['sub', 'cheer'].includes(b.kind) ? 'Love the stream!' : '' } });
+          return sendJson(res, 200, { ok: true, overlays: overlayCount(ownerId) });
+        }
         const enabledKinds = SAMPLE_ALERTS.filter((a) => w['a' + a.kind[0].toUpperCase() + a.kind.slice(1)]);
         const pick = (enabledKinds.length ? enabledKinds : SAMPLE_ALERTS)[Math.floor(Math.random() * (enabledKinds.length || SAMPLE_ALERTS.length))];
         toWidgets(ownerId, { type: 'widget', widget: 'alert', alert: { name: 'TestViewer', months: pick.amount, reward: pick.reward || '', message: pick.kind === 'sub' ? 'Love the stream!' : '', ...pick } });

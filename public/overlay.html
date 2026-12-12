@@ -52,7 +52,7 @@
   const pendingState = new Map(); // states that arrived before the sound list
   function setVolume(s) { s.audio.volume = s.def.muted ? 0 : Math.max(0, Math.min(1, s.def.volume * master)); }
   function syncSounds(scene) {
-    master = scene.soundMaster == null ? 1 : scene.soundMaster;
+    master = renderer.master = scene.soundMaster == null ? 1 : scene.soundMaster;
     const seen = new Set();
     for (const def of scene.sounds || []) {
       seen.add(def.id);

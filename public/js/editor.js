@@ -1926,7 +1926,8 @@
     alerts: { name: 'Alerts', w: 960, h: 240, fontSize: 44, bgAlpha: 0.85, duration: 6,
       aFollow: true, aSub: true, aGift: true, aRaid: true, aCheer: true, aRedeem: false,
       tFollow: '{name} just followed!', tSub: '{name} just subscribed!', tGift: '{name} gifted {amount} subs!',
-      tRaid: '{name} is raiding with {amount} viewers!', tCheer: '{name} cheered {amount} bits!', tRedeem: '{name} redeemed {reward}' },
+      tRaid: '{name} is raiding with {amount} viewers!', tCheer: '{name} cheered {amount} bits!', tRedeem: '{name} redeemed {reward}',
+      picPos: 'above', picSize: 240, anim: 'pop', looks: [] },
     shoutout: { name: 'Shoutouts', w: 900, h: 220, fontSize: 40, bgAlpha: 0.85, command: '!so', duration: 12,
       soTitle: 'Go follow {name}!', soText: 'Last seen playing {game}' },
     goal: { name: 'Goal', w: 820, h: 120, fontSize: 34, bgAlpha: 0.85, goalKind: 'follows', goalLabel: 'Follower goal', current: 0, target: 50 },
@@ -1993,11 +1994,15 @@
         + `<label class="row"><span>Hide</span><input type="text" data-key="hideUsers" data-kind="text" maxlength="500" placeholder="bots, comma separated" spellcheck="false"></label>`
         + `<p class="tip">Fade after 0 = lines stay. Deleted messages and timed-out viewers disappear automatically.</p>`;
     } else if (it.widget === 'alerts') {
-      h += rangeField('duration', 'Show for', 1, 30, 0.5, 'num', 's');
+      h += `<div class="btnrow">${btn('alertLooks', 'star', 'Pictures, sounds and special alerts for big moments', 'Pictures and sounds…')}</div>`;
+      h += rangeField('duration', 'Show for', 1, 30, 0.5, 'num', 's')
+        + `<label class="row"><span>Entrance</span><select data-key="anim" data-kind="text">${[['pop', 'Pop in'], ['slide', 'Slide in'], ['bounce', 'Drop and bounce'], ['fade', 'Fade in']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`
+        + `<label class="row"><span>Picture</span>${seg('picPos', [['above', 'Above text'], ['left', 'Left of text']])}</label>`
+        + rangeField('picSize', 'Pic. size', 40, 800, 10, 'int', 'px');
       for (const [k, l] of [['Follow', 'Follows'], ['Sub', 'Subs'], ['Gift', 'Gift subs'], ['Raid', 'Raids'], ['Cheer', 'Cheers'], ['Redeem', 'Channel points']]) {
         h += `<div class="wrow">${checkField('a' + k, l)}${tpl('t' + k, 'Text')}</div>`;
       }
-      h += `<p class="tip">{name}, {amount} (bits, gifts, raid viewers, sub months) and {reward} are filled in. Follows and channel points need Connect in Studio → Triggers. Add sounds with a trigger.</p>`;
+      h += `<p class="tip">{name}, {amount} (bits, gifts, raid viewers, sub months) and {reward} are filled in. Follows and channel points need Connect in Studio → Triggers.</p>`;
     } else if (it.widget === 'shoutout') {
       h += `<label class="row"><span>Command</span><input type="text" data-key="command" data-kind="text" maxlength="30" spellcheck="false"></label>`
         + rangeField('duration', 'Show for', 2, 60, 1, 'int', 's')
@@ -2435,6 +2440,7 @@
         mutate(() => vids.forEach((v) => { v.muted = mute; if (!mute && !v.volume) v.volume = 1; }));
       },
       reload: () => mutate(() => selItems().forEach((it) => { if (it.type === 'web') it.nonce = Date.now(); })),
+      alertLooks: () => { const it = selItems()[0]; if (it && it.widget === 'alerts' && SC.openAlerts) SC.openAlerts(it.id); },
       wtest: () => {
         const it = selItems()[0];
         if (!it || it.type !== 'widget') return;

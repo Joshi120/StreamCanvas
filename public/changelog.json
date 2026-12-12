@@ -1,5 +1,15 @@
 [
   {
+    "id": "alerts",
+    "title": "Alerts with pictures and sounds",
+    "items": [
+      "Give every kind of alert its own picture, GIF or video and its own sound: select your Alerts widget and press Pictures and sounds.",
+      "Special alerts for big moments, for example from 1,000 bits, for raids with 50 or more viewers, or for one certain channel point reward.",
+      "New entrances for alerts: pop, slide, drop and bounce, or fade.",
+      "Play here shows an alert just to you. Test on stream sends it to OBS."
+    ]
+  },
+  {
     "id": "polls",
     "title": "Polls and predictions on stream",
     "items": [

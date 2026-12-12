@@ -40,6 +40,20 @@ iframe.sc-inner { background: transparent; color-scheme: normal; }
 .sc-card.sc-out { animation: sc-card-out .45s ease forwards; }
 @keyframes sc-card-in { from { opacity: 0; transform: scale(.6) translateY(.6em); } }
 @keyframes sc-card-out { to { opacity: 0; transform: scale(.9) translateY(-.4em); } }
+.sc-card.sc-in.sc-an-slide { animation: sc-an-slide .5s cubic-bezier(.2,.9,.3,1); }
+.sc-card.sc-in.sc-an-bounce { animation: sc-an-bounce .9s ease-out; }
+.sc-card.sc-in.sc-an-fade { animation: sc-an-fade .5s ease; }
+@keyframes sc-an-slide { from { opacity: 0; transform: translateX(-60%); } }
+@keyframes sc-an-fade { from { opacity: 0; } }
+@keyframes sc-an-bounce { 0% { opacity: 0; transform: translateY(-120%); } 45% { opacity: 1; transform: translateY(0); } 62% { transform: translateY(-14%); } 78% { transform: translateY(0); } 89% { transform: translateY(-4%); } 100% { transform: none; } }
+.sc-card.sc-pic { display: flex; align-items: center; gap: .5em; }
+.sc-card.sc-pic-above { flex-direction: column; }
+.sc-card.sc-pic-left { text-align: left; }
+.sc-card-pic { display: block; object-fit: contain; min-height: 0; min-width: 0; }
+.sc-pic-above > .sc-card-pic { height: var(--pic); flex: 0 1 var(--pic); max-width: 100%; }
+.sc-pic-left > .sc-card-pic { max-height: min(var(--pic), 100%); height: var(--pic); max-width: 45%; }
+.sc-pic > .sc-card-body { flex: 0 0 auto; max-width: 100%; }
+.sc-pic-left > .sc-card-body { flex: 1 1 auto; min-width: 0; }
 .sc-card-title { font-weight: 800; }
 .sc-card-text { font-size: .6em; opacity: .9; margin-top: .3em; overflow-wrap: anywhere; }
 .sc-card-link { font-size: .45em; opacity: .7; margin-top: .4em; }

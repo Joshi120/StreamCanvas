@@ -34,6 +34,19 @@
     return escHtml(tpl).replace(/\{(name|amount|reward|months|game|title|login)\}/g, (_, k) =>
       k === 'name' ? `<b class="sc-acc">${escHtml(vals.name)}</b>` : escHtml(vals[k] == null ? '' : vals[k]));
   }
+  const isVideo = (src) => /\.(mp4|m4v|webm|mov|ogv)([?#]|$)/i.test(src || '');
+  // How one alert looks: the special look that fits best, and whatever it leaves empty from the plain one of its kind.
+  function lookFor(it, card) {
+    const mine = (it.looks || []).filter((l) => l.kind === card.kind);
+    const plain = mine.find((l) => !l.special) || {};
+    const fits = mine.filter((l) => l.special && (card.kind === 'redeem' ? l.reward && l.reward.toLowerCase() === String(card.reward || '').trim().toLowerCase() : (card.amount || 0) >= l.min));
+    const best = fits.sort((a, b) => b.min - a.min)[0] || {};
+    return {
+      text: best.text || it['t' + card.kind[0].toUpperCase() + card.kind.slice(1)] || '{name}',
+      img: best.img || plain.img || '', snd: best.snd || plain.snd || '', secs: best.secs || plain.secs || 0,
+      vol: (best.snd || (best.img && !plain.snd) ? best.vol : plain.vol) ?? 1,
+    };
+  }
   const NAME_COLORS = ['#ff7f50', '#9acd32', '#1e90ff', '#ff69b4', '#daa520', '#5f9ea0', '#00ff7f', '#b22222', '#d2691e', '#8a2be2'];
   const nameColor = (login) => NAME_COLORS[[...String(login)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 3) % NAME_COLORS.length];
 
@@ -49,6 +62,8 @@
       this.els = new Map();
       this.audio = !!opts.audio;
       this.volumeScale = opts.volumeScale == null ? 1 : opts.volumeScale; // editor-only "Browser" volume
+      this.master = 1;  // Studio master volume, also for alert sounds
+      this.preloaded = new Map(); // alert pictures and sounds, fetched early so alerts start at once
       this.chat = [];   // chat lines shared by all chat widgets
       this.broken = new Set();   // ids of images/videos that failed to load (Stream check)
       this.audioBlocked = false; // the browser refused to play sound (a normal browser tab, not OBS)
@@ -78,7 +93,7 @@
       for (const [id, rec] of this.els) {
         if (!seen.has(id)) {
           if (rec.type === 'video') { rec.inner.pause(); rec.inner.removeAttribute('src'); rec.inner.load(); }
-          if (rec.w) clearTimeout(rec.w.timer);
+          if (rec.w) { clearTimeout(rec.w.timer); if (rec.w.sound) rec.w.sound.pause(); }
           rec.wrap.remove();
           this.els.delete(id);
           this.markBroken(id, false);
@@ -269,6 +284,7 @@
           st.setProperty('--w-bg', rgba(it.bgColor, it.bgAlpha));
           st.setProperty('--w-radius', it.radius + 'px');
           rec.w.it = it;
+          if (it.widget === 'alerts' && this.mode === 'overlay') this.preloadLooks(it);
           this.drawWidget(rec);
           break;
         }
@@ -466,7 +482,7 @@
         const it = rec.w.it;
         if (msg.widget === 'alert' && it.widget === 'alerts') {
           const k = msg.alert.kind;
-          if (!it['a' + k[0].toUpperCase() + k.slice(1)]) continue;
+          if (msg.only ? msg.only !== it.id : !it['a' + k[0].toUpperCase() + k.slice(1)]) continue;
           rec.w.queue.push(msg.alert);
           if (rec.w.queue.length > 30) rec.w.queue.shift();
           if (!rec.w.showing) this.nextCard(rec);
@@ -488,10 +504,16 @@
       rec.w.leaving = false;
       this.drawWidget(rec);
       if (!next) return;
-      const ms = rec.w.it.duration * 1000;
+      let ms = rec.w.it.duration * 1000;
+      if (rec.kind === 'alerts') {
+        const look = lookFor(rec.w.it, next);
+        if (look.secs) ms = look.secs * 1000;
+        this.alertSound(rec, look);
+      }
       rec.w.timer = setTimeout(() => {
         rec.w.leaving = true;
-        this.drawWidget(rec);
+        const card = rec.inner.querySelector('.sc-card'); // only the class: a redraw would restart GIFs and videos
+        if (card) card.classList.replace('sc-in', 'sc-out');
         rec.w.timer = setTimeout(() => this.nextCard(rec), 450);
       }, ms);
     },
@@ -544,10 +566,30 @@
       const left = v.state === 'open' && v.endsAt ? fmtTime(Math.ceil((v.endsAt - now) / 1000)) : v.state === 'canceled' ? 'points returned' : '';
       if (w.vLeft !== left || !el.querySelector('.sc-vote-time').textContent) { w.vLeft = left; el.querySelector('.sc-vote-time').textContent = left; }
     },
+    preloadLooks(it) {
+      for (const l of it.looks || []) {
+        if (l.img && !this.preloaded.has(l.img)) {
+          const el = isVideo(l.img) ? document.createElement('video') : new Image();
+          if (isVideo(l.img)) { el.preload = 'auto'; el.muted = true; }
+          el.src = l.img;
+          this.preloaded.set(l.img, el);
+        }
+        if (l.snd && !this.preloaded.has(l.snd)) { const a = new Audio(l.snd); a.preload = 'auto'; this.preloaded.set(l.snd, a); }
+      }
+    },
+    alertVolume(look) { return Math.min(1, Math.max(0, look.vol * this.master * (this.mode === 'editor' ? this.volumeScale : 1))); },
+    // The next alert's sound replaces one that is still playing. Hidden widgets stay silent; so does the editor unless you listen in.
+    alertSound(rec, look) {
+      if (rec.w.sound) { rec.w.sound.pause(); rec.w.sound = null; }
+      if (!look.snd || !rec.w.it.visible || (this.mode === 'editor' && !this.audio)) return;
+      const a = rec.w.sound = new Audio(look.snd);
+      a.volume = this.alertVolume(look);
+      a.play().catch((e) => { if (e.name === 'NotAllowedError' && !this.audioBlocked) { this.audioBlocked = true; if (this.onMediaState) this.onMediaState(); } });
+    },
     drawWidget(rec) {
       const it = rec.w.it, el = rec.inner, editor = this.mode === 'editor';
       if (it.widget === 'poll') { this.drawVote(rec); this.ensureTimerTick(); return; }
-      const sig = JSON.stringify([it, rec.w.showing, rec.w.leaving, it.widget === 'chat' ? this.chat.length && this.chat[this.chat.length - 1].id + this.chat.length : 0]);
+      const sig = JSON.stringify([{ ...it, x: 0, y: 0, w: 0, h: 0, rotation: 0, opacity: 1, glide: 0, visible: true, name: '' }, rec.w.showing, it.widget === 'chat' ? this.chat.length && this.chat[this.chat.length - 1].id + this.chat.length : 0]);
       if (rec.w.sig === sig) return;
       rec.w.sig = sig;
       if (it.widget === 'chat') {
@@ -587,8 +629,18 @@
       }
       const cls = 'sc-card' + (rec.w.leaving ? ' sc-out' : ' sc-in');
       if (it.widget === 'alerts') {
-        const tpl = it['t' + card.kind[0].toUpperCase() + card.kind.slice(1)] || '{name}';
-        el.innerHTML = `<div class="${cls}"><div class="sc-card-title">${fillTemplate(tpl, card)}</div>${card.message ? `<div class="sc-card-text">${escHtml(card.message)}</div>` : ''}</div>`;
+        const look = lookFor(it, card), vid = isVideo(look.img);
+        el.innerHTML = `<div class="${cls} sc-an-${it.anim || 'pop'}${look.img ? ' sc-pic sc-pic-' + (it.picPos || 'above') : ''}" style="--pic:${Number(it.picSize) || 240}px">
+          ${look.img ? (vid ? '<video class="sc-card-pic" playsinline loop></video>' : `<img class="sc-card-pic" src="${escHtml(look.img)}" alt="">`) : ''}
+          <div class="sc-card-body"><div class="sc-card-title">${fillTemplate(look.text, card)}</div>${card.message ? `<div class="sc-card-text">${escHtml(card.message)}</div>` : ''}</div></div>`;
+        const pic = el.querySelector('.sc-card-pic');
+        if (pic) pic.addEventListener('error', () => pic.remove());
+        if (vid) { // a video brings its own sound, unless the alert has one
+          pic.muted = !!look.snd || !it.visible || (editor && !this.audio);
+          pic.volume = this.alertVolume(look);
+          pic.src = look.img;
+          pic.play().catch(() => { pic.muted = true; pic.play().catch(() => {}); });
+        }
       } else {
         const text = card.game || !/\{game\}/.test(it.soText) ? fillTemplate(it.soText, card) : '';
         el.innerHTML = `<div class="${cls} sc-so">${card.avatar ? `<img class="sc-avatar" src="${escHtml(card.avatar)}" alt="">` : ''}
@@ -600,4 +652,5 @@
 
   global.SceneRenderer = SceneRenderer;
   global.SceneRenderer.rgba = rgba;
+  global.SceneRenderer.isVideo = isVideo;
 })(window);
