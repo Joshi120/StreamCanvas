@@ -158,6 +158,10 @@
     const needsEvents = (sc.triggers || []).some((x) => x.enabled && (x.on === 'redeem' || x.on === 'follow'))
       || sc.items.some((i) => i.type === 'widget' && i.widget === 'alerts' && (i.aFollow || i.aRedeem))
       || sc.items.some((i) => i.type === 'widget' && i.widget === 'goal' && i.goalKind === 'follows');
+    if (sc.items.some((i) => i.type === 'widget' && i.widget === 'poll') && t && t.events && !t.events.votes) {
+      if (t.events.possible) add('warn', 'Polls and predictions are not connected', 'Twitch needs your OK once before it sends them. Use the button at the top of the Triggers tab.', { label: 'Connect', run: () => SC.showTab('triggers') });
+      else add('info', 'Polls and predictions only work on the hosted version', 'With Twitch login on Render. The Test button works here too.');
+    }
     if (t && needsEvents && !(t.events && t.events.connected)) {
       if (t.events && t.events.possible) add('warn', 'Follows and channel points are not connected', 'Your alerts, goal or triggers use them. Click Connect in the Triggers tab once.', { label: 'Connect', run: () => SC.showTab('triggers') });
       else add('info', 'Follows and channel points only work on the hosted version', 'With Twitch login on Render. Everything else (chat, cheers, subs, raids) works here too.');

@@ -192,9 +192,12 @@
     const el = $('#panel-triggers');
     const ev = status.events;
     const eventsBox = ev.possible
-      ? ev.connected
-        ? `<div class="tw-events ok">${I('check', 14)}<span>Channel points &amp; follows connected</span>${SC.isOwner() ? '<button class="btn small" data-act="events-off">Disconnect</button>' : ''}</div>`
-        : `<div class="tw-events">${I('star', 14)}<span>${ev.revoked ? 'Twitch stopped sending channel points &amp; follows. Connect again.' : 'Channel points and follows need a one-time OK on Twitch.'}</span>
+      ? ev.connected && !ev.votes
+        ? `<div class="tw-events">${I('list', 14)}<span>Connected. For polls and predictions on stream, Twitch needs your OK once more.</span>
+            ${SC.isOwner() ? '<a class="btn small primary" href="' + SC_BASE + '/auth/twitch/events">Update</a><button class="btn small" data-act="events-off">Disconnect</button>' : '<small>(the streamer does this)</small>'}</div>`
+        : ev.connected
+        ? `<div class="tw-events ok">${I('check', 14)}<span>Channel points, follows and polls connected</span>${SC.isOwner() ? '<button class="btn small" data-act="events-off">Disconnect</button>' : ''}</div>`
+        : `<div class="tw-events">${I('star', 14)}<span>${ev.revoked ? 'Twitch stopped sending channel points &amp; follows. Connect again.' : 'Channel points, follows, polls and predictions need a one-time OK on Twitch.'}</span>
             ${SC.isOwner() ? '<a class="btn small primary" href="' + SC_BASE + '/auth/twitch/events">Connect</a>' : '<small>(the streamer connects this)</small>'}</div>`
       : '';
     const list = triggers();
@@ -573,6 +576,7 @@
     shoutout: { icon: 'users', title: 'Shoutouts', text: 'A mod types “!so name”: their avatar, name and last game appear.' },
     goal: { icon: 'flag', title: 'Goal bar', text: 'Follower, sub or bits goal that fills up by itself, or count by hand.' },
     timer: { icon: 'clock', title: 'Timer', text: 'Countdown (“Starting in 5:00” or until a time), stopwatch, stream uptime or a subathon timer.' },
+    poll: { icon: 'list', title: 'Polls and predictions', text: 'Shows your Twitch polls and predictions live, then the result.' },
   };
   function renderWidgets() {
     const list = scene().items.filter((i) => i.type === 'widget');
@@ -709,7 +713,7 @@
   const q = new URLSearchParams(location.search).get('twitch');
   if (q) {
     const msgs = {
-      connected: ['Channel points & follows are connected', 'info'],
+      connected: ['Channel points, follows, polls and predictions are connected', 'info'],
       partial: ['Connected, but Twitch refused part of it. Try again later.', 'warn'],
       wrongaccount: ['That was a different Twitch account than the one you are logged in with', 'error'],
       unavailable: ['Channel points & follows only work on the hosted version with Twitch login', 'warn'],

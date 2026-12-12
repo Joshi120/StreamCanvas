@@ -134,8 +134,9 @@ The **Widgets** tab adds built-in widgets to your canvas. Like other new items t
 | Shoutouts | A mod or you types `!so name` (the command can be changed): the channel's avatar, name and last game appear for a few seconds |
 | Goal bar | A follower, sub (gift subs count) or bits goal that fills up by itself, or a manual one with +, − and Reset |
 | Timer | **Countdown** ("Starting in 5:00", length like 5:00, 1:30:00, 90s or 10m), **Until a time** (counts down to e.g. 20:00), **Stopwatch**, **Stream uptime** (starts by itself when you go live; needs the Twitch app keys) or **Subathon** (a countdown that gains time per sub, gift sub, 100 bits and follow, with an optional maximum). Start, Pause, Reset and ±1 min in its settings; a text when it is done, optionally hidden from stream then |
+| Polls and predictions | Shows a Twitch poll or prediction while it runs, with live bars and the time left, then highlights the result and disappears after the seconds you set. Start them on Twitch as usual (`/poll`, `/prediction` or the dashboard). Optionally stays up while a prediction waits for its result. **Test** takes turns between the two |
 
-Follows and channel points for alerts need **Connect** in the Triggers tab. Avatars and games in shoutouts need the Twitch app keys (set on Render).
+Follows and channel points for alerts, and polls and predictions, need **Connect** in the Triggers tab. Canvases connected before polls existed show **Update** there: Twitch asks once more because of the two new read-only permissions (`channel:read:polls`, `channel:read:predictions`). Avatars and games in shoutouts need the Twitch app keys (set on Render).
 
 ### Live
 
@@ -159,7 +160,7 @@ Each trigger has a cooldown, and chat or reward triggers also have a per-viewer 
 
 **Move to zone** moves an item or a whole group into the middle of a zone you drew (for example an "Alert spot" zone on the stream), sliding or jumping there, and back to where it was after the seconds you set (0 = it stays). Triggering it again while it is out keeps it out longer. With **Play its videos** (on by default) its videos and Twitch clips start from the beginning when it arrives and stop when it goes back.
 
-Triggers run on the server, so they work while the editor is closed, as long as the OBS overlay is open. Chat is read while the editor or the OBS overlay is open. Chat, cheers, subs, gift subs and raids come from reading your chat, which needs no permission. **Channel points and follows** need a one-time OK: the canvas owner clicks **Connect** in the Triggers tab (hosted version with Twitch login only, because Twitch delivers these events to a public https address). Horizyx doesn't store the token; **Disconnect** stops it again. A local account picks the channel to read under **Channel**.
+Triggers run on the server, so they work while the editor is closed, as long as the OBS overlay is open. Chat is read while the editor or the OBS overlay is open. Chat, cheers, subs, gift subs and raids come from reading your chat, which needs no permission. **Channel points, follows, polls and predictions** need a one-time OK: the canvas owner clicks **Connect** in the Triggers tab (hosted version with Twitch login only, because Twitch delivers these events to a public https address). Horizyx doesn't store the token; **Disconnect** stops it again. A local account picks the channel to read under **Channel**.
 
 ### Emotes on stream
 

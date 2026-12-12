@@ -290,6 +290,11 @@ function sanitizeItem(it, uid) {
         command: str(it.command, '!so', 30).trim().toLowerCase() || '!so', duration: num(it.duration, 12, 2, 120),
         soTitle: str(it.soTitle, 'Go follow {name}!', 200), soText: str(it.soText, 'Last seen playing {game}', 200),
       });
+    } else if (w === 'poll') {
+      Object.assign(o, {
+        showPolls: bool(it.showPolls, true), showPredictions: bool(it.showPredictions, true), showCounts: bool(it.showCounts, true),
+        duration: num(it.duration, 15, 2, 600), keepLocked: bool(it.keepLocked, false),
+      });
     } else if (w === 'timer') {
       // Times are wall-clock milliseconds, so the editor and OBS show the same moment.
       const dur = num(it.durationSec, 300, 1, 864000);
@@ -438,7 +443,7 @@ function sanitizeScene(s, uid) {
 }
 const MAX_SCENES = 50;
 const FX_KINDS = ['none', 'dvd', 'spin', 'pulse', 'float', 'wiggle', 'rainbow', 'blink'];
-const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer'];
+const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer', 'poll'];
 const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'];
 
 // Default "New media" zone: right of the stream with a gap, so new things never land on stream.
@@ -666,6 +671,7 @@ function joinRoom(ws, user, ownerId, role, cid) {
     type: 'hello', you: { cid, color: conn.color }, scene: getScene(ownerId), sounds: soundSnapshot(ownerId),
     overlays: overlayCount(ownerId), overlaysOutdated: overlayOutdated(ownerId), overlayDetails: overlayDetails(ownerId), twitch: twitchStatus(ownerId),
   });
+  ws.send(votesMsg(ownerId));
   sendPeers(ownerId);
   syncChatSoon();
   ws.onmessage = (text) => {
@@ -750,7 +756,7 @@ function logActivity(ownerId, who, verb, target, itemId) {
 const KIND_NAMES = { image: 'image', video: 'video', text: 'text', shape: 'shape', web: 'browser source', draw: 'drawing' };
 function itemLabel(it) {
   if (!it) return 'an item';
-  let kind = it.type === 'widget' ? ({ chat: 'chat box', alerts: 'alerts', shoutout: 'shoutouts', goal: 'goal bar', timer: 'timer' }[it.widget] || 'widget')
+  let kind = it.type === 'widget' ? ({ chat: 'chat box', alerts: 'alerts', shoutout: 'shoutouts', goal: 'goal bar', timer: 'timer', poll: 'polls' }[it.widget] || 'widget')
     : it.type === 'image' && /\.(gif|apng)(\?|$)/i.test(it.src || '') ? 'GIF' : it.type === 'web' && /clips\.twitch\.tv/.test(it.url || '') ? 'Twitch clip' : KIND_NAMES[it.type] || it.type;
   return it.name && it.name.toLowerCase() !== kind.toLowerCase() ? `${kind} “${it.name}”` : kind;
 }
@@ -849,7 +855,8 @@ function twitchStatus(uid) {
   return {
     channel: ch, ownChannel: u.provider === 'twitch',
     chat: !ch ? 'nochannel' : twitch.chat.isJoined(ch) ? 'live' : 'connecting',
-    events: { possible: eventSubPossible && u.provider === 'twitch', connected: !!(u.eventsub && !u.eventsub.revoked), revoked: !!(u.eventsub && u.eventsub.revoked), results: (u.eventsub && u.eventsub.results) || [] },
+    events: { possible: eventSubPossible && u.provider === 'twitch', connected: !!(u.eventsub && !u.eventsub.revoked),
+      votes: !!(u.eventsub && !u.eventsub.revoked && ['channel.poll.begin', 'channel.prediction.begin'].every((t) => (u.eventsub.results || []).some((r) => r.type === t && r.ok))), revoked: !!(u.eventsub && u.eventsub.revoked), results: (u.eventsub && u.eventsub.results) || [] },
     recent: recentEvents.get(uid) || [],
   };
 }
@@ -1471,6 +1478,48 @@ function countStats(uid, ev) {
     statsTimers.set(uid, setTimeout(() => { statsTimers.delete(uid); toRoom(uid, { type: 'live-stats', stats: statsView(sessionStats.get(uid)) }); }, 1000));
   }
 }
+// Twitch polls and predictions: the latest of each (and the Test button's), for the polls widget.
+const votes = new Map(); // ownerId -> { poll, prediction, test }
+const votesMsg = (uid) => ({ type: 'widget', widget: 'votes', votes: Object.values(votes.get(uid) || {}) });
+const VOTE_STEP = { open: 0, locked: 1, done: 2, canceled: 2 };
+const voteTimers = new Map(); // ownerId|slot -> timeout
+function setVote(uid, v, slot = v.kind) {
+  const mine = votes.get(uid) || {}, old = mine[slot];
+  const total = (x) => x.options.reduce((n, o) => n + o.n, 0);
+  if (old && old.id === v.id) {
+    // Twitch may deliver messages late or out of order: never go back.
+    if (VOTE_STEP[v.state] < VOTE_STEP[old.state] || (v.state === 'open' && total(v) < total(old)) || (VOTE_STEP[old.state] === 2)) return;
+    if (!v.endsAt) v.endsAt = old.endsAt;
+  } else if (old && old.startedAt > v.startedAt) return;
+  v.at = old && old.id === v.id && old.state === v.state ? old.at : Date.now(); // since when it is in this state
+  mine[slot] = v;
+  votes.set(uid, mine);
+  toWidgets(uid, votesMsg(uid));
+  // If the closing message never arrives, close a poll ourselves a little after its end.
+  const key = uid + '|' + slot;
+  clearTimeout(voteTimers.get(key));
+  voteTimers.delete(key);
+  if (v.kind === 'poll' && v.state === 'open' && v.endsAt) {
+    voteTimers.set(key, setTimeout(() => {
+      const best = Math.max(0, ...v.options.map((o) => o.n));
+      setVote(uid, { ...v, state: 'done', winners: v.options.filter((o) => best && o.n === best).map((o) => o.id) }, slot);
+    }, Math.min(Math.max(0, v.endsAt - Date.now()) + 20e3, 2 ** 31 - 1)));
+  }
+}
+// Test button: a short made-up poll or prediction, here and on stream.
+function testVote(uid, kind) {
+  const poll = kind === 'poll', id = newKey(6), start = Date.now();
+  const names = poll ? ['Cave of doom', 'Cozy farm', 'Chaos mode', 'You choose!'] : ['Yes, easily', 'No way'];
+  const n = names.map(() => 0);
+  const send = (state, winners = []) => setVote(uid, {
+    kind, id, title: poll ? 'What should we play next?' : 'Will we beat this boss?', state, startedAt: start, endsAt: start + 9000, winners,
+    options: names.map((title, i) => ({ id: String(i), title, n: n[i], users: poll ? 0 : Math.ceil(n[i] / 900), color: poll ? '' : i ? 'pink' : 'blue' })),
+  }, 'test');
+  send('open');
+  for (let k = 1; k <= 10; k++) setTimeout(() => { n.forEach((_, i) => { n[i] += Math.floor(Math.random() * (poll ? 9 : 4000) * (i === 1 ? 1.6 : 1)); }); send('open'); }, k * 800);
+  if (!poll) setTimeout(() => send('locked'), 9000);
+  setTimeout(() => send('done', poll ? [String(n.indexOf(Math.max(...n)))] : ['0']), poll ? 9200 : 12000);
+}
 function clearChat(uid, ev) {
   const buf = chatBuffers.get(uid) || [];
   const keep = buf.filter((l) => !(ev.all || (ev.msgId && l.id === ev.msgId) || (ev.login && l.login === ev.login)));
@@ -1949,7 +1998,7 @@ async function handle(req, res) {
       client_id: cfg.twitchClientId,
       redirect_uri: `${cfg.baseUrl}/auth/twitch/callback`,
       response_type: 'code',
-      scope: 'channel:read:redemptions moderator:read:followers',
+      scope: 'channel:read:redemptions moderator:read:followers channel:read:polls channel:read:predictions',
       state,
     });
     return redirect(res, `https://id.twitch.tv/oauth2/authorize?${q}`, { 'Set-Cookie': [cookie('sc_state', state, 600), cookie('sc_flow', 'events', 600)] });
@@ -1978,6 +2027,8 @@ async function handle(req, res) {
     if (type !== 'notification' || seenEventIds.has(mid)) return;
     seenEventIds.add(mid);
     if (seenEventIds.size > 5000) seenEventIds.clear();
+    const vote = twitch.eventSubToVote(body);
+    if (vote) { if (isApproved(owner)) setVote(owner.id, vote); return; }
     const ev = twitch.eventSubToEvent(body);
     if (ev && isApproved(owner)) handleTwitchEvent(owner.id, ev).catch((e) => console.error('Twitch event failed:', e.message));
     return;
@@ -2005,6 +2056,7 @@ async function handle(req, res) {
     res.write(sse({ type: 'scene', scene: getScene(owner.id) }));
     res.write(sse({ type: 'sounds', states: soundSnapshot(owner.id) }));
     res.write(sse({ type: 'widget', widget: 'chat-history', lines: chatBuffers.get(owner.id) || [] }));
+    res.write(sse(votesMsg(owner.id)));
     return;
   }
 
@@ -2234,6 +2286,13 @@ async function handle(req, res) {
         const enabledKinds = SAMPLE_ALERTS.filter((a) => w['a' + a.kind[0].toUpperCase() + a.kind.slice(1)]);
         const pick = (enabledKinds.length ? enabledKinds : SAMPLE_ALERTS)[Math.floor(Math.random() * (enabledKinds.length || SAMPLE_ALERTS.length))];
         toWidgets(ownerId, { type: 'widget', widget: 'alert', alert: { name: 'TestViewer', months: pick.amount, reward: pick.reward || '', message: pick.kind === 'sub' ? 'Love the stream!' : '', ...pick } });
+      } else if (w.widget === 'poll') {
+        const mine = votes.get(ownerId) || {};
+        if ([mine.poll, mine.prediction].some((v) => v && VOTE_STEP[v.state] < 2 && Date.now() - v.startedAt < 86400e3)) return sendJson(res, 409, { error: 'A real poll or prediction is running right now' });
+        if (mine.test && VOTE_STEP[mine.test.state] < 2) return sendJson(res, 409, { error: 'The test is still running' });
+        const kinds = [w.showPolls && 'poll', w.showPredictions && 'prediction'].filter(Boolean);
+        if (!kinds.length) return sendJson(res, 409, { error: 'Turn on polls or predictions first' });
+        testVote(ownerId, kinds.find((k) => k !== (mine.test || {}).kind) || kinds[0]); // takes turns
       } else if (w.widget === 'shoutout') {
         const ch = channelFor(ownerId) || String(b.login || '');
         const card = (ch && await twitch.userCard(ch).catch(() => null)) || { login: ch || 'streamer', name: ch || 'Streamer', avatar: '', game: 'Just Chatting', title: '' };
@@ -2345,6 +2404,7 @@ server.on('upgrade', (req, socket) => {
     ows.send({ type: 'scene', scene: getScene(owner.id) });
     ows.send({ type: 'sounds', states: soundSnapshot(owner.id) });
     ows.send({ type: 'widget', widget: 'chat-history', lines: chatBuffers.get(owner.id) || [] });
+    ows.send(votesMsg(owner.id));
     notifyOverlayCount(owner.id);
     // The overlay reports how it runs (size, inside OBS, blocked sound, broken media) for the Stream check.
     ows.onmessage = (text) => {

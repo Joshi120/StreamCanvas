@@ -1,5 +1,14 @@
 [
   {
+    "id": "polls",
+    "title": "Polls and predictions on stream",
+    "items": [
+      "New widget: Polls and predictions. Start one on Twitch as usual and it shows up on stream with live bars, then highlights the result and disappears.",
+      "One click needed if you connected Twitch before: press Update at the top of the Triggers tab, because Twitch asks for two more read-only permissions.",
+      "Try it with the Test button in the widget's settings."
+    ]
+  },
+  {
     "id": "streamdeck",
     "title": "Stream Deck plugin",
     "items": [

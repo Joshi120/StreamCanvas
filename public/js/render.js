@@ -413,6 +413,7 @@
     return (d ? `${d}d ` : '') + (h || d ? `${h}:` : '') + `${mm}:${ss}`;
   }
   global.SceneRendererTimer = { timerState, fmtTime };
+  const short = (n) => (n < 10000 ? n.toLocaleString('en') : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n));
 
   // ---------------------------------------------------------------- widgets
   Object.assign(SceneRenderer.prototype, {
@@ -434,7 +435,10 @@
       if (this.timerTimer) return;
       this.timerTimer = setInterval(() => {
         let any = false;
-        for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'timer') { any = true; this.tickTimer(rec); }
+        for (const rec of this.els.values()) {
+          if (rec.type !== 'widget') continue;
+          if (rec.kind === 'timer') { any = true; this.tickTimer(rec); } else if (rec.kind === 'poll') { any = true; this.drawVote(rec); }
+        }
         if (!any) { clearInterval(this.timerTimer); this.timerTimer = null; }
       }, 250);
     },
@@ -450,6 +454,11 @@
       if (msg.widget === 'clear') {
         this.chat = this.chat.filter((l) => !(msg.all || (msg.msgId && l.id === msg.msgId) || (msg.login && l.login === msg.login)));
         this.redrawChat();
+        return;
+      }
+      if (msg.widget === 'votes') {
+        this.votes = msg.votes || [];
+        for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'poll') this.drawVote(rec);
         return;
       }
       for (const rec of this.els.values()) {
@@ -486,8 +495,58 @@
         rec.w.timer = setTimeout(() => this.nextCard(rec), 450);
       }, ms);
     },
+    // Polls and predictions. Rebuilt when something structural changes; votes only move the bars, so they slide.
+    drawVote(rec) {
+      const it = rec.w.it, el = rec.inner, w = rec.w, now = Date.now();
+      const v = (this.votes || []).filter((x) => (x.kind === 'poll' ? it.showPolls : it.showPredictions)
+        && (x.state === 'open' || (x.state === 'locked' && it.keepLocked) || now < x.at + it.duration * 1000))
+        .sort((a, b) => b.startedAt - a.startedAt)[0];
+      if (!v) {
+        if (w.vSig === 'none') return;
+        if (w.vSig && el.querySelector('.sc-vote') && !w.vOut) { // leave with a short animation
+          w.vOut = now;
+          el.firstElementChild.className = 'sc-vote sc-card-leave';
+          return;
+        }
+        if (w.vOut && now - w.vOut < 450) return;
+        w.vOut = 0;
+        w.vSig = 'none';
+        el.innerHTML = this.mode === 'editor' ? '<div class="sc-ph">Polls and predictions appear here</div>' : '';
+        return;
+      }
+      w.vOut = 0;
+      const poll = v.kind === 'poll', total = v.options.reduce((n, o) => n + o.n, 0);
+      const sig = JSON.stringify([it, v.id, v.title, v.state, v.options.map((o) => o.title)]);
+      if (w.vSig !== sig) {
+        const fresh = w.vId !== v.id || !el.querySelector('.sc-vote');
+        w.vSig = sig;
+        w.vId = v.id;
+        const tag = v.state === 'locked' ? 'Betting closed' : v.state === 'canceled' ? 'Cancelled' : v.state === 'done' ? (poll ? 'Poll result' : 'Prediction result') : poll ? 'Poll' : 'Prediction';
+        el.innerHTML = `<div class="sc-vote${fresh ? ' sc-in' : ''}${v.state === 'done' ? ' sc-vote-done' : ''}"><div class="sc-vote-head"><span>${tag}</span><span class="sc-vote-time"></span></div>
+          <div class="sc-vote-title">${escHtml(v.title)}</div>${v.options.map((o) => `<div class="sc-vo${v.winners.includes(o.id) ? ' win' : ''}${o.color ? ' sc-vo-' + o.color : ''}"><i></i><span class="sc-vo-t">${escHtml(o.title)}</span><span class="sc-vo-n"></span><b></b></div>`).join('')}</div>`;
+        // Many or long options: shrink until it fits the box.
+        const card = el.firstElementChild;
+        let k = 1;
+        for (let n = 0; n < 5 && el.clientHeight && card.offsetHeight > el.clientHeight + 1 && k > 0.3; n++) { k = Math.max(0.3, k * Math.min(0.97, el.clientHeight / card.offsetHeight)); card.style.fontSize = k.toFixed(3) + 'em'; }
+        void card.offsetWidth; // bars grow from where they start
+        w.vNums = '';
+      }
+      const nums = v.options.map((o) => o.n).join();
+      if (w.vNums !== nums) {
+        w.vNums = nums;
+        el.querySelectorAll('.sc-vo').forEach((row, i) => {
+          const o = v.options[i], pct = total ? (o.n / total) * 100 : 0;
+          row.querySelector('i').style.width = pct.toFixed(1) + '%';
+          row.querySelector('b').textContent = Math.round(pct) + '%';
+          row.querySelector('.sc-vo-n').textContent = it.showCounts ? short(o.n) + (poll ? '' : ' pts') : '';
+        });
+      }
+      const left = v.state === 'open' && v.endsAt ? fmtTime(Math.ceil((v.endsAt - now) / 1000)) : v.state === 'canceled' ? 'points returned' : '';
+      if (w.vLeft !== left || !el.querySelector('.sc-vote-time').textContent) { w.vLeft = left; el.querySelector('.sc-vote-time').textContent = left; }
+    },
     drawWidget(rec) {
       const it = rec.w.it, el = rec.inner, editor = this.mode === 'editor';
+      if (it.widget === 'poll') { this.drawVote(rec); this.ensureTimerTick(); return; }
       const sig = JSON.stringify([it, rec.w.showing, rec.w.leaving, it.widget === 'chat' ? this.chat.length && this.chat[this.chat.length - 1].id + this.chat.length : 0]);
       if (rec.w.sig === sig) return;
       rec.w.sig = sig;

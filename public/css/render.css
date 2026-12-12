@@ -60,6 +60,24 @@ iframe.sc-inner { background: transparent; color-scheme: normal; }
 .sc-timer-small .sc-timer-time { font-size: .62em; white-space: normal; }
 .sc-timer-off .sc-timer-time { opacity: .55; font-size: .62em; }
 @keyframes sc-timer-pulse { 50% { transform: scale(1.06); } }
+.sc-w-poll { display: flex; align-items: center; }
+.sc-vote { width: 100%; box-sizing: border-box; padding: .6em .7em .7em; border-radius: var(--w-radius); background: var(--w-bg); }
+.sc-vote.sc-in { animation: sc-card-in .45s cubic-bezier(.2,1.2,.4,1); }
+.sc-vote.sc-card-leave { animation: sc-card-out .45s ease forwards; }
+.sc-vote-head { display: flex; justify-content: space-between; gap: .6em; font-size: .55em; font-weight: 700; color: var(--w-accent); color: color-mix(in srgb, var(--w-accent) 55%, var(--w-color)); }
+.sc-vote-time { font-variant-numeric: tabular-nums; color: var(--w-color); opacity: .85; }
+.sc-vote-title { font-weight: 800; line-height: 1.2; margin: .1em 0 .45em; overflow-wrap: anywhere; }
+.sc-vo { position: relative; display: flex; align-items: center; gap: .5em; padding: .32em .6em; margin-top: .28em; border-radius: .35em; background: rgba(255,255,255,.12); overflow: hidden; font-size: .78em; --vo: var(--w-accent); }
+.sc-vo-blue { --vo: #387aff; }
+.sc-vo-pink { --vo: #f5009b; }
+.sc-vo > i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--vo); opacity: .75; transition: width .7s cubic-bezier(.2,.8,.2,1); }
+.sc-vo > :not(i) { position: relative; }
+.sc-vo-t { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-vo-n { font-size: .8em; opacity: .85; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sc-vo > b { min-width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; }
+.sc-vote-done .sc-vo:not(.win) { opacity: .5; }
+.sc-vote-done .sc-vo.win { box-shadow: inset 0 0 0 .09em #fff; }
+.sc-vote-done .sc-vo.win > i { opacity: 1; }
 .sc-ph { display: grid; place-items: center; width: 100%; height: 100%; box-sizing: border-box; border: 2px dashed rgba(145,70,255,.7); border-radius: var(--w-radius); color: rgba(255,255,255,.75); font-size: .7em; text-align: center; padding: .4em; }
 
 /* editor-only helpers */
