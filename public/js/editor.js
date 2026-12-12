@@ -1120,7 +1120,7 @@
 
   // ------------------------------------------------------------------ commands
   function newItem(fields) {
-    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, fx: 'none', fxSpeed: 1, fxHue: true, ...fields };
+    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, fx: 'none', fxSpeed: 1, fxHue: true, showIn: 'none', showOut: 'none', showTime: 0.6, ...fields };
   }
   function addItem(it, zone) {
     mutate(() => S.scene.items.push(it));
@@ -2244,7 +2244,7 @@
       if (n === foot) continue;
       if (n.nodeType === 1 && n.classList.contains('subhead')) { cur = { id: n.dataset.sec || n.textContent.toLowerCase().replace(/[^a-z]+/g, '-').replace(/-$/, ''), title: n.textContent, hint: n.dataset.hint || '', nodes: [] }; secs.push(cur); } else (cur ? cur.nodes : top).push(n);
     }
-    const rank = { place: 8, effect: 9 };
+    const rank = { place: 8, effect: 9, show: 10 };
     secs.sort((a, b) => (rank[a.id] || 0) - (rank[b.id] || 0));
     el.replaceChildren(...top, ...secs.map((x, n) => {
       const d = document.createElement('details');
@@ -2393,6 +2393,19 @@
           <p class="tip">${fxv.startsWith('dvd') ? (it.groupId && !it.fxSolo ? 'The whole group bounces around the stream frame together.' : 'Bounces around the stream frame, starting where you placed it.') + ' ' : ''}Effects always run on stream, whatever you choose here. The selection frame stays where the item is placed.</p>`;
       }
     }
+    {
+      const IN = { none: 'None', fade: 'Fade in', pop: 'Pop', left: 'Slide in from the left', right: 'Slide in from the right', top: 'Slide in from the top', bottom: 'Slide in from the bottom', drop: 'Drop in and bounce', spin: 'Spin in' };
+      const OUT = { none: 'None', fade: 'Fade out', pop: 'Shrink', left: 'Slide out to the left', right: 'Slide out to the right', top: 'Slide out at the top', bottom: 'Slide out at the bottom', drop: 'Fall down', spin: 'Spin out' };
+      const a = it.showIn || 'none', b = it.showOut || 'none', opts = (o) => Object.entries(o).map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+      h += `<div class="subhead" data-sec="show" data-hint="${a === 'none' && b === 'none' ? 'None' : a !== 'none' ? IN[a] : OUT[b]}">Show and hide</div>
+        <label class="row"><span>Comes in</span><select data-key="showIn" data-kind="text">${opts(IN)}</select></label>
+        <label class="row"><span>Goes out</span><select data-key="showOut" data-kind="text">${opts(OUT)}</select></label>`;
+      if (a !== 'none' || b !== 'none') {
+        h += rangeField('showTime', 'Time', 0.1, 3, 0.1, 'num', ' s')
+          + `<div class="btnrow">${btn('showDemo', 'play', 'Play it here once. Nothing changes on stream', 'Try it')}</div>`;
+      }
+      h += `<p class="tip">Plays whenever this is shown or hidden: by a trigger, a scene, the Stream Deck or the eye button.${grp ? ' The group moves as one piece.' : ''}</p>`;
+    }
     const vids = sel.filter((i) => i.type === 'video');
     if (multi && vids.length) {
       const allStopped = vids.every((v) => v.playing === false);
@@ -2464,7 +2477,7 @@
       // Turning the volume up means you want to hear it: unmute.
       if (key === 'volume' && it.type === 'video' && value > 0) it.muted = false;
       if (key === 'url' && value && !/^https?:\/\//i.test(value)) continue;
-      if (!(key in it) && key !== 'opacity') continue;
+      if (!(key in it) && key !== 'opacity' && !/^show/.test(key)) continue;
       if ((key === 'w' || key === 'h')) {
         value = Math.max(1, value);
         if (S.keepAspect) {
@@ -2497,7 +2510,8 @@
     applyProp(inp.dataset.key, parseInput(inp));
     if (inp.dataset.key === 'fx' && inp.value === 'dvd') applyProp('fxHue', false); // plain, until you tick the new colours
     commitProps();
-    if (['url', 'shape', 'w', 'h', 'volume', 'fx', 'timerMode'].includes(inp.dataset.key)) renderProps();
+    if (['url', 'shape', 'w', 'h', 'volume', 'fx', 'timerMode', 'showIn', 'showOut'].includes(inp.dataset.key)) renderProps();
+    if (/^show/.test(inp.dataset.key)) renderer.demoShow([...S.sel], { showIn: 'in', showOut: 'out' }[inp.dataset.key] || 'both'); // a look at what you picked
   });
   // Drawing colour and effect preview (not plain item properties).
   propsEl.addEventListener('change', (e) => {
@@ -2597,6 +2611,7 @@
       goalMinus: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current = Math.max(0, it.current - 1); })),
       goalReset: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current = 0; })),
       addText, addShape, addWeb, addZone: () => addZone(S.ctxPoint), importFile: () => $('#file-input').click(),
+      showDemo: () => renderer.demoShow([...S.sel], 'both'),
       fitStage, fitAll, togglePreview: () => setPreview({ visible: !S.scene.preview.visible }),
       selectAll: () => setSel(S.scene.items.filter((i) => i.visible && !i.locked).map((i) => i.id)),
       logout: async () => { await fetch(SC_BASE + '/auth/logout', { method: 'POST' }); location.href = SC_BASE + '/login'; },

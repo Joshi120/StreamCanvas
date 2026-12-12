@@ -1,5 +1,14 @@
 [
   {
+    "id": "showhide",
+    "title": "Show and hide animations",
+    "items": [
+      "Choose how an item or a whole group comes in and goes out: fade, pop, slide in from any side, drop and bounce, or spin. Find it under Show and hide in the properties panel.",
+      "It plays whenever something shows or hides it: triggers, scenes, the Stream Deck or the eye button.",
+      "Try it plays the animation just for you, without changing anything on stream."
+    ]
+  },
+  {
     "id": "perms",
     "title": "Now playing and moderator permissions",
     "items": [

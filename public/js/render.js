@@ -92,8 +92,10 @@
 
     setStage(w, h) { this.stageW = w; this.stageH = h; }
 
-    render(items) {
+    render(all) {
       const seen = new Set();
+      this.lastItems = all;
+      const starts = [], items = this.showHide(all, starts); // things on their way out are still drawn as they were
       items.forEach((it, i) => {
         seen.add(it.id);
         let rec = this.els.get(it.id);
@@ -106,6 +108,8 @@
       });
       this.groupFx(items);
       this.updateMovers(items);
+      for (const it of items) { const rec = this.els.get(it.id); if (it.visible && !rec.out) rec.snap = { ...it }; }
+      this.startShows(starts);
       for (const [id, rec] of this.els) {
         if (!seen.has(id)) {
           if (rec.type === 'video') { rec.inner.pause(); rec.inner.removeAttribute('src'); rec.inner.load(); }
@@ -166,7 +170,7 @@
       wrap.appendChild(fxEl);
       // Never re-order DOM nodes afterwards (that would restart videos and reload iframes): z-index does layering.
       this.root.appendChild(wrap);
-      return { type: it.type, kind: it.widget, wrap, fxEl, inner, last: {}, w: it.type === 'widget' ? { queue: [], showing: null, timer: null, it } : null };
+      return { type: it.type, kind: it.widget, on: !!it.visible, wrap, fxEl, inner, last: {}, w: it.type === 'widget' ? { queue: [], showing: null, timer: null, it } : null };
     }
 
     markBroken(id, broken) {
@@ -212,7 +216,7 @@
       s.opacity = it.opacity;
       s.zIndex = index + 1;
       // Hidden items vanish from the stream, but stay on the editor canvas as faint ghosts so you can find them.
-      if (this.mode === 'editor') rec.wrap.classList.toggle('sc-ghost', !it.visible);
+      if (this.mode === 'editor') rec.wrap.classList.toggle('sc-ghost', !it.visible && !rec.demo);
       else s.display = it.visible ? '' : 'none';
       const inner = rec.inner;
       inner.style.transform = it.flipX || it.flipY ? `scale(${it.flipX ? -1 : 1},${it.flipY ? -1 : 1})` : '';
@@ -478,6 +482,121 @@
         }
       }
       this.fxRaf = requestAnimationFrame((t) => this.fxTick(t));
+    },
+  });
+
+  // ---------------------------------------------------------------- coming in and going out
+  // Played whenever something is shown or hidden, by whatever: a trigger, a scene, the Stream Deck or a click.
+  // Each kind: the first state when coming in, and the last one when going out (x, y in stage pixels).
+  const SHOW = {
+    fade: { in: () => ({ o: 0 }), out: () => ({ o: 0 }) },
+    pop: { in: () => ({ o: 0, s: 0.4 }), out: () => ({ o: 0, s: 0.5 }), ease: 'cubic-bezier(.2,1.6,.4,1)' },
+    left: { in: (u) => ({ x: Math.min(0, -u.r) }) },
+    right: { in: (u, W) => ({ x: Math.max(0, W - u.l) }) },
+    top: { in: (u) => ({ y: Math.min(0, -u.b) }) },
+    bottom: { in: (u, W, H) => ({ y: Math.max(0, H - u.t) }) },
+    drop: { in: (u) => ({ y: Math.min(0, -u.b) }), out: (u, W, H) => ({ y: Math.max(0, H - u.t) }) },
+    spin: { in: () => ({ o: 0, s: 0.05, r: -270 }), out: () => ({ o: 0, s: 0.05, r: 270 }) },
+  };
+  const DROP = [[0, 1], [0.42, 0], [0.6, 0.16], [0.76, 0], [0.88, 0.04], [1, 0]]; // [time, how far up]: lands and bounces twice
+  Object.assign(SceneRenderer.prototype, {
+    // Finds what was just shown or hidden. Returns the items to draw.
+    showHide(items, starts) {
+      const now = performance.now();
+      return items.map((it) => {
+        const rec = this.els.get(it.id), on = !!it.visible;
+        if (!rec || rec.type !== it.type || rec.kind !== it.widget) return it;
+        if (rec.out) {
+          if (!on && this.previewFx) return rec.out.it;
+          const justLeft = now - rec.out.at < 120; // hidden and shown again in one go (scene changes do that): stay
+          this.stopShow(rec);
+          rec.on = on;
+          if (on && !justLeft && SHOW[it.showIn]) starts.push({ rec, it, dir: 'in' });
+          return it;
+        }
+        if (rec.on === on) return it;
+        rec.on = on;
+        this.stopShow(rec);
+        const kind = on ? it.showIn : it.showOut;
+        if (!this.previewFx || !SHOW[kind]) return it;
+        if (on) { starts.push({ rec, it, dir: 'in' }); return it; }
+        if (!rec.snap) return it;
+        rec.out = { it: { ...rec.snap, showOut: kind, showTime: it.showTime, glide: 0 }, at: now };
+        starts.push({ rec, it: rec.out.it, dir: 'out' });
+        return rec.out.it;
+      });
+    },
+    stopShow(rec) {
+      for (const a of rec.shows || []) a.cancel();
+      rec.shows = null; rec.out = null; rec.demo = false;
+    },
+    // Members of a group that appear or leave together move as one piece, around the centre they share.
+    startShows(starts) {
+      const units = new Map();
+      for (const s of starts) {
+        const { it, rec } = s;
+        s.kind = s.dir === 'in' ? it.showIn : it.showOut;
+        s.ms = Math.round((it.showTime || 0.6) * 1000);
+        const key = [it.groupId || it.id, s.dir, s.kind, s.ms].join('|');
+        const u = units.get(key) || { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, list: [] };
+        const a = ((it.rotation || 0) * Math.PI) / 180, c = Math.abs(Math.cos(a)), n = Math.abs(Math.sin(a)), m = rec.dvd || { dx: 0, dy: 0 };
+        const w = (it.w * c + it.h * n) / 2, h = (it.w * n + it.h * c) / 2;
+        s.x = it.x + it.w / 2 + m.dx; s.y = it.y + it.h / 2 + m.dy;
+        u.l = Math.min(u.l, s.x - w); u.r = Math.max(u.r, s.x + w); u.t = Math.min(u.t, s.y - h); u.b = Math.max(u.b, s.y + h);
+        u.list.push(s);
+        units.set(key, u);
+      }
+      for (const u of units.values()) {
+        for (const s of u.list) this.playShow(s, u);
+        const { dir, ms } = u.list[0];
+        if (dir !== 'out' || !u.list[0].rec.out) continue;
+        const tokens = u.list.map((s) => s.rec.out);
+        setTimeout(() => {
+          let any = false;
+          u.list.forEach((s, i) => { if (s.rec.out === tokens[i] && this.els.get(s.it.id) === s.rec) { this.stopShow(s.rec); any = true; } });
+          if (any) this.render(this.lastItems); // now really hidden
+        }, ms + 20);
+      }
+    },
+    playShow({ rec, it, dir, kind, ms, x, y }, u) {
+      const K = SHOW[kind], far = { x: 0, y: 0, s: 1, r: 0, ...(dir === 'out' && K.out ? K.out : K.in)(u, this.stageW, this.stageH) };
+      // Added after the item's own rotation, so directions are turned back by it.
+      const a = (-(it.rotation || 0) * Math.PI) / 180, c = Math.cos(a), n = Math.sin(a), turn = (px, py) => [px * c - py * n, px * n + py * c];
+      const [cx, cy] = turn((u.l + u.r) / 2 - x, (u.t + u.b) / 2 - y);
+      const at = (k) => { // k: 1 = away, 0 = in place
+        const [dx, dy] = turn(far.x * k, far.y * k);
+        return `translate(${(dx + cx).toFixed(2)}px, ${(dy + cy).toFixed(2)}px) rotate(${far.r * k}deg) scale(${1 + (far.s - 1) * k}) translate(${(-cx).toFixed(2)}px, ${(-cy).toFixed(2)}px)`;
+      };
+      const opt = { duration: ms, fill: dir === 'out' ? 'forwards' : 'none' };
+      const move = dir === 'out' ? [{ transform: at(0), easing: 'cubic-bezier(.5,0,.9,.4)' }, { transform: at(1) }]
+        : kind === 'drop' ? DROP.map(([offset, k], i) => ({ offset, transform: at(k), easing: i % 2 ? 'ease-out' : 'ease-in' }))
+          : [{ transform: at(1), easing: K.ease || 'cubic-bezier(.15,.8,.25,1)' }, { transform: at(0) }];
+      rec.shows = [];
+      if (kind !== 'fade') rec.shows.push(rec.wrap.animate(move, { ...opt, composite: 'add' }));
+      if (far.o === 0) {
+        const own = it.opacity == null ? 1 : it.opacity, soon = kind === 'fade' ? 1 : 0.5;
+        rec.shows.push(rec.wrap.animate(dir === 'in' ? [{ opacity: 0 }, { opacity: own, offset: soon }, { opacity: own }] : [{ opacity: own }, { opacity: own, offset: 1 - soon }, { opacity: 0 }], opt));
+      }
+    },
+    // Editor: play it once for a look, without showing or hiding anything.
+    demoShow(ids, dir) {
+      clearTimeout(this.demoTimer);
+      const list = (this.lastItems || []).filter((it) => ids.includes(it.id) && this.els.has(it.id)), starts = [];
+      let ms = 0;
+      for (const it of list) {
+        const rec = this.els.get(it.id), way = dir === 'both' ? 'out' : dir;
+        if (rec.out) continue;
+        this.stopShow(rec);
+        rec.demo = true;
+        rec.wrap.classList.remove('sc-ghost');
+        if (SHOW[way === 'in' ? it.showIn : it.showOut]) { starts.push({ rec, it, dir: way }); ms = Math.max(ms, (it.showTime || 0.6) * 1000); }
+      }
+      this.startShows(starts);
+      this.demoTimer = setTimeout(() => {
+        if (dir === 'both') { this.demoShow(ids, 'in'); return; }
+        for (const it of list) { const rec = this.els.get(it.id); if (rec && rec.demo) this.stopShow(rec); }
+        this.render(this.lastItems);
+      }, ms + (dir === 'in' ? 50 : 350));
     },
   });
 

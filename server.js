@@ -196,6 +196,10 @@ function sanitizeItem(it, uid) {
   o.fxSpeed = num(it.fxSpeed, 1, 0.1, 10);
   o.fxSolo = bool(it.fxSolo, false); // in a group: move on its own instead of with the group
   o.fxHue = bool(it.fxHue, true); // plain DVD bounce: new colour on every bounce
+  // How it comes in and goes out when something shows or hides it.
+  o.showIn = oneOf(it.showIn, SHOW_KINDS, 'none');
+  o.showOut = oneOf(it.showOut, SHOW_KINDS, 'none');
+  o.showTime = num(it.showTime, 0.6, 0.1, 5);
   o.glide = Math.round(num(it.glide, 0, 0, 10000)); // ms: slide to a new position instead of jumping (set by "Move to zone")
   if (type === 'image' || type === 'video') {
     const src = str(it.src, '', 4000);
@@ -484,6 +488,7 @@ function sanitizeScene(s, uid) {
 }
 const MAX_SCENES = 50;
 const FX_KINDS = ['none', 'dvd', 'dvdrainbow', 'spin', 'pulse', 'float', 'wiggle', 'rainbow', 'blink'];
+const SHOW_KINDS = ['none', 'fade', 'pop', 'left', 'right', 'top', 'bottom', 'drop', 'spin'];
 const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer', 'poll', 'music'];
 const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'];
 
@@ -918,6 +923,7 @@ function itemVerb(old, it) {
   if (changed.has('muted') && only('muted', 'volume')) return it.muted ? 'muted' : 'unmuted';
   if (changed.has('strokes')) return 'drew on';
   if (changed.has('fx') || changed.has('fxSpeed') || changed.has('fxSolo')) return 'changed the effect of';
+  if (changed.has('showIn') || changed.has('showOut') || changed.has('showTime')) return 'changed the show and hide animation of';
   if (changed.has('groupId') && only('groupId')) return it.groupId ? 'grouped' : 'ungrouped';
   if (changed.has('text')) return 'edited';
   if (only('x', 'y')) return 'moved';
