@@ -1970,6 +1970,26 @@ function serveFile(req, res, file, { cache = 'no-cache', headers = {} } = {}) {
 const LANDING_FILE = path.join(DATA_DIR, 'landing.json');
 let landingData = null;
 const landing = () => landingData || (landingData = Landing.clean(readJson(LANDING_FILE, null), cfg.adminLogins[0] || '', false));
+// Pictures for the front page, uploaded by admins. Saving the page removes the ones it no longer uses.
+const LANDING_IMG = path.join(DATA_DIR, 'landing');
+async function landingUpload(req, res) {
+  const buf = await readBody(req, 12 * 1024 * 1024);
+  const ext = buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png' : buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff ? 'jpg'
+    : /^GIF8[79]a/.test(buf.toString('latin1', 0, 6)) ? 'gif' : buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP' ? 'webp' : null;
+  if (!ext) return sendJson(res, 400, { error: 'Please use a PNG, JPG, GIF or WebP picture' });
+  const name = crypto.randomBytes(12).toString('hex') + '.' + ext;
+  await fs.promises.mkdir(LANDING_IMG, { recursive: true });
+  await fs.promises.writeFile(path.join(LANDING_IMG, name), buf);
+  sendJson(res, 200, { img: name });
+}
+async function landingTidy() {
+  const used = new Set(Landing.images(landing()));
+  for (const f of await fs.promises.readdir(LANDING_IMG).catch(() => [])) {
+    if (!Landing.IMG.test(f) || used.has(f)) continue;
+    const file = path.join(LANDING_IMG, f), st = await fs.promises.stat(file).catch(() => null);
+    if (st && Date.now() - st.mtimeMs > 24 * 3600e3) fs.unlink(file, () => {}); // newer ones may belong to a page still being edited
+  }
+}
 // Is the channel live? Asked at most every 45 seconds, however many people look at the page.
 let liveCache = { channel: '', at: 0, value: null };
 function landingLive() {
@@ -2156,7 +2176,7 @@ async function handle(req, res) {
   if (basePath) {
     if (p === basePath) return redirect(res, '/' + url.search);
     if (p.startsWith(basePath + '/')) p = p.slice(basePath.length);
-    else if (p === '/') return serveHtml(req, res, path.join(PUBLIC_DIR, 'landing.html'), {}, Landing.html(landing()));
+    else if (p === '/') return serveHtml(req, res, path.join(PUBLIC_DIR, 'landing.html'), {}, Landing.html(landing(), basePath));
     else if (PAGE_ROUTES.includes(p) || p === '/auth/twitch' || /^\/overlay\/[A-Za-z0-9_-]+\/?$/.test(p)) return redirect(res, p + url.search);
   }
 
@@ -2167,6 +2187,9 @@ async function handle(req, res) {
 
   // ---- pages
   if (p === '/streamdeck/Horizyx.streamDeckPlugin') return sendDeckPlugin(res);
+  if (p.startsWith('/landing/img/') && (method === 'GET' || method === 'HEAD') && Landing.IMG.test(p.slice(13))) {
+    return serveFile(req, res, path.join(LANDING_IMG, p.slice(13)), { cache: 'public, max-age=31536000, immutable' });
+  }
   if (p === '/landing/live' && method === 'GET') return sendJson(res, 200, await landingLive());
   if (p === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok'); return; } // Render health check
   if (p === '/') return redirect(res, currentUser(req) ? '/editor' : '/login');
@@ -2349,10 +2372,12 @@ async function handle(req, res) {
       }));
       return sendJson(res, 200, { users: list, maxStorageMB: cfg.maxStorageMB });
     }
+    if (p === '/api/admin/landing/image' && method === 'POST') return landingUpload(req, res);
     if (p === '/api/admin/landing') {
       if (method === 'POST') {
-        landingData = Landing.clean(await readJsonBody(req, 64 * 1024), '', true);
+        landingData = Landing.clean(await readJsonBody(req, 256 * 1024), '', true);
         atomicWrite(LANDING_FILE, JSON.stringify(landingData, null, 1));
+        landingTidy().catch(() => {});
       } else if (method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
       const d = landing();
       return sendJson(res, 200, { ...d, links: d.links.map((l) => ({ ...l, site: Landing.site(l.url).name })), enabled: !!basePath, url: new URL(cfg.baseUrl).origin + '/', canCheck: twitchEnabled });

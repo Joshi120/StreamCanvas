@@ -24,14 +24,38 @@
     <div class="list" id="approved"></div>
   </section>
   <section class="card" id="landing" hidden>
-    <h2>Landing page</h2>
-    <p>What people see at <a id="lp-url" target="_blank" rel="noopener"></a>.</p>
-    <label class="lp-field"><span>Line under your name</span><input id="lp-tagline" maxlength="160"></label>
-    <label class="lp-field"><span>Twitch channel for the live badge</span><input id="lp-channel" maxlength="60" placeholder="your_channel" spellcheck="false"></label>
-    <p class="lp-note" id="lp-nokeys" hidden>The live badge needs the Twitch app keys, which this server doesn't have.</p>
-    <div class="lp-field"><span>Links</span></div>
-    <div id="lp-links"></div>
-    <div class="lp-actions"><button class="btn small" id="lp-add">Add link</button><span class="spacer"></span><span id="lp-msg" role="status"></span><button class="btn small primary" id="lp-save">Save</button></div>
+    <h2>Front page</h2>
+    <p>What people see at <a id="lp-url" target="_blank" rel="noopener"></a>. Parts you leave empty don't show.</p>
+    <details class="lp-part" open><summary>About you</summary>
+      <label class="lp-field"><span>Line under your name</span><input id="lp-tagline" maxlength="160"></label>
+      <label class="lp-field"><span>About you and what you do</span><textarea id="lp-about" maxlength="2000" rows="4"></textarea></label>
+    </details>
+    <details class="lp-part"><summary>Commissions</summary>
+      <div class="lp-two">
+        <label class="lp-field"><span>Are you taking orders?</span><select id="lp-status"><option value="">Don't say</option><option value="open">Open</option><option value="wait">Waiting list</option><option value="closed">Closed</option></select></label>
+        <label class="lp-field"><span>Free slots (optional)</span><input id="lp-slots" maxlength="80" placeholder="2 of 4 slots free"></label>
+      </div>
+      <label class="lp-field"><span>Where orders go: a link (Discord, form…) or your e-mail. Anyone can see it</span><input id="lp-order" maxlength="500" placeholder="https://…" spellcheck="false"></label>
+      <label class="lp-field"><span>How to order</span><textarea id="lp-how" maxlength="1500" rows="3"></textarea></label>
+      <label class="lp-field"><span>Terms (payment, changes, how long it takes)</span><textarea id="lp-terms" maxlength="6000" rows="4"></textarea></label>
+    </details>
+    <details class="lp-part"><summary>What you offer</summary>
+      <div id="lp-offers"></div>
+      <button class="btn small" id="lp-offer-add">Add an offer</button>
+    </details>
+    <details class="lp-part"><summary>Examples of your work</summary>
+      <div id="lp-work"></div>
+      <button class="btn small" id="lp-work-add">Add pictures</button>
+      <input type="file" id="lp-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+    </details>
+    <details class="lp-part"><summary>Links and live badge</summary>
+      <label class="lp-field"><span>Twitch channel for the live badge</span><input id="lp-channel" maxlength="60" placeholder="your_channel" spellcheck="false"></label>
+      <p class="lp-note" id="lp-nokeys" hidden>The live badge needs the Twitch app keys, which this server doesn't have.</p>
+      <div class="lp-field"><span>Links</span></div>
+      <div id="lp-links"></div>
+      <button class="btn small" id="lp-add">Add link</button>
+    </details>
+    <div class="lp-actions"><span class="spacer"></span><span id="lp-msg" role="status"></span><button class="btn small primary" id="lp-save">Save</button></div>
   </section>
   <section class="card">
     <h2>Declined</h2>
@@ -85,12 +109,51 @@
   load();
   setInterval(load, 15000);
 
-  // ---- landing page settings
+  // ---- front page settings
+  const MOVE = '<button class="btn small" data-lp="up" title="Move up" aria-label="Move up">↑</button><button class="btn small danger" data-lp="rm" title="Remove" aria-label="Remove">×</button>';
+  const setPic = (d, img) => { d.dataset.img = img || ''; d.querySelector('.lp-pic').innerHTML = img ? `<img src="${SC_BASE}/landing/img/${esc(img)}" alt="">` : 'Add picture'; };
+  const offerRow = (o = {}) => {
+    const d = document.createElement('div');
+    d.className = 'lp-item';
+    d.innerHTML = `<button class="lp-pic" data-lp="pic" title="Choose a picture"></button><div class="lp-mid"><div class="lp-two"><input class="t" placeholder="What it is" aria-label="Title" maxlength="60"><input class="p" placeholder="Price, e.g. from 40 €" aria-label="Price" maxlength="40"></div>
+      <textarea class="x" rows="2" placeholder="What people get" aria-label="Description" maxlength="600"></textarea></div><div class="lp-side">${MOVE}</div>`;
+    d.querySelector('.t').value = o.title || ''; d.querySelector('.p').value = o.price || ''; d.querySelector('.x').value = o.text || '';
+    setPic(d, o.img);
+    return d;
+  };
+  const workRow = (w = {}) => {
+    const d = document.createElement('div');
+    d.className = 'lp-item';
+    d.innerHTML = `<button class="lp-pic" data-lp="pic" title="Choose another picture"></button><div class="lp-mid"><input class="t" placeholder="Title (optional)" aria-label="Title" maxlength="80"></div><div class="lp-side">${MOVE}</div>`;
+    d.querySelector('.t').value = w.title || '';
+    setPic(d, w.img);
+    return d;
+  };
+  let picFor = null; // the row a picture is being chosen for, or null: new pictures under your work
+  function choose(row) { picFor = row; const f = $('#lp-file'); f.multiple = !row; f.value = ''; f.click(); }
+  $('#lp-file').addEventListener('change', async (e) => {
+    const msg = $('#lp-msg'), files = [...e.target.files], row = picFor;
+    msg.className = '';
+    $('#lp-save').disabled = true;
+    try {
+      for (const [n, f] of files.entries()) {
+        msg.textContent = files.length > 1 ? `Uploading ${n + 1} of ${files.length}…` : 'Uploading…';
+        if (f.size > 12 * 1024 * 1024) throw new Error(`“${f.name}” is larger than 12 MB`);
+        const r = await fetch(SC_BASE + '/api/admin/landing/image', { method: 'POST', body: f }), j = await r.json();
+        if (!r.ok) throw new Error(j.error || 'That did not work');
+        if (row) setPic(row, j.img); else $('#lp-work').append(workRow({ img: j.img }));
+      }
+      msg.textContent = files.length ? 'Added. Press Save to publish.' : '';
+    } catch (err) { msg.className = 'bad'; msg.textContent = err.message; }
+    $('#lp-save').disabled = false;
+  });
+  $('#lp-offer-add').addEventListener('click', () => { const r = offerRow(); $('#lp-offers').append(r); r.querySelector('.t').focus(); });
+  $('#lp-work-add').addEventListener('click', () => choose(null));
   const lpRow = (l = {}) => {
     const d = document.createElement('div');
     d.className = 'lp-link';
     d.innerHTML = `<input class="u" placeholder="https://…" aria-label="Address" maxlength="500" spellcheck="false"><input class="l" aria-label="Name (optional)" maxlength="30" placeholder="${esc(l.site || 'Name (optional)')}">
-      <button class="btn small" data-lp="up" title="Move up" aria-label="Move up">↑</button><button class="btn small danger" data-lp="rm" title="Remove" aria-label="Remove">×</button>`;
+      ${MOVE}`;
     d.querySelector('.u').value = l.url || '';
     d.querySelector('.l').value = l.label || '';
     return d;
@@ -101,25 +164,32 @@
     $('#lp-url').textContent = d.url.replace(/^https?:\/\/|\/$/g, '');
     $('#lp-tagline').value = d.tagline;
     $('#lp-channel').value = d.channel;
+    for (const k of ['about', 'status', 'slots', 'order', 'how', 'terms']) $('#lp-' + k).value = d[k];
+    $('#lp-offers').replaceChildren(...d.offers.map(offerRow));
+    $('#lp-work').replaceChildren(...d.work.map(workRow));
     $('#lp-nokeys').hidden = d.canCheck;
     $('#lp-links').replaceChildren(...d.links.map(lpRow));
     if (d.enabled && location.hash === '#landing') $('#landing').scrollIntoView();
   }
   fetch(SC_BASE + '/api/admin/landing').then((r) => (r.ok ? r.json().then(showLanding) : null)).catch(() => {});
   $('#lp-add').addEventListener('click', () => { const r = lpRow(); $('#lp-links').append(r); r.querySelector('.u').focus(); });
-  $('#lp-links').addEventListener('click', (e) => {
+  $('#landing').addEventListener('click', (e) => {
     const b = e.target.closest('[data-lp]');
     if (!b) return;
-    const r = b.closest('.lp-link');
-    if (b.dataset.lp === 'rm') r.remove(); else if (r.previousElementSibling) r.previousElementSibling.before(r);
+    const r = b.closest('.lp-link, .lp-item');
+    if (b.dataset.lp === 'pic') choose(r); else if (b.dataset.lp === 'rm') r.remove(); else if (r.previousElementSibling) r.previousElementSibling.before(r);
   });
   $('#lp-save').addEventListener('click', async () => {
     const msg = $('#lp-msg');
     msg.className = '';
     msg.textContent = 'Saving…';
     const links = [...document.querySelectorAll('.lp-link')].map((r) => ({ url: r.querySelector('.u').value, label: r.querySelector('.l').value }));
+    const data = { links };
+    for (const k of ['tagline', 'channel', 'about', 'status', 'slots', 'order', 'how', 'terms']) data[k] = $('#lp-' + k).value;
+    data.offers = [...document.querySelectorAll('#lp-offers .lp-item')].map((d) => ({ title: d.querySelector('.t').value, price: d.querySelector('.p').value, text: d.querySelector('.x').value, img: d.dataset.img }));
+    data.work = [...document.querySelectorAll('#lp-work .lp-item')].map((d) => ({ title: d.querySelector('.t').value, img: d.dataset.img }));
     try {
-      const r = await fetch(SC_BASE + '/api/admin/landing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tagline: $('#lp-tagline').value, channel: $('#lp-channel').value, links }) });
+      const r = await fetch(SC_BASE + '/api/admin/landing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'That did not work');
       history.replaceState(null, '', location.pathname);

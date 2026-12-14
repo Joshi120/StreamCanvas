@@ -58,3 +58,17 @@ textarea:focus { border-color: var(--accent); }
 .lp-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 #lp-msg { color: var(--ok); font-size: 13px; } #lp-msg.bad { color: var(--err); }
 @media (max-width: 560px) { .lp-link { flex-wrap: wrap; } .lp-link .u { flex: 1 0 100%; } }
+
+.lp-part { border-top: 1px solid var(--line); padding: 4px 0; }
+.lp-part[open] { padding-bottom: 18px; }
+.lp-part > summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
+.lp-two { display: flex; gap: 8px; } .lp-two > * { flex: 1; min-width: 0; }
+.card select { width: 100%; height: 36px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line-2); background: #14141a; color: inherit; font: inherit; }
+.lp-part textarea { min-height: 0; display: block; background: #14141a; }
+.lp-item { display: flex; gap: 10px; margin-bottom: 12px; }
+.lp-pic { width: 104px; height: 78px; flex: none; padding: 0; overflow: hidden; border-radius: 8px; border: 1px dashed var(--line-2); background: #14141a; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.lp-pic:hover { border-color: var(--accent); }
+.lp-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lp-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.lp-side { display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 560px) { .lp-two { flex-direction: column; } .lp-pic { width: 72px; height: 60px; } }
