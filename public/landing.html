@@ -96,6 +96,14 @@
   .offer-in { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 18px 20px 20px; overflow-wrap: anywhere; }
   .offer p, .order p, .terms p { margin: 0; color: #c9c9d6; }
   .offer p + p, .order p + p, .terms p + p { margin-top: 8px; }
+  /* No pictures: a calm list instead of empty-looking cards. */
+  .offers.plain { display: block; border-top: 1px solid var(--line); }
+  .plain .offer { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
+  .plain .offer-in { display: grid; grid-template-columns: minmax(0, 280px) minmax(0, 1fr) auto; align-items: baseline; gap: 6px 28px; padding: 24px 0; }
+  .plain h3 { font-size: 22px; }
+  .plain .offer p { grid-column: 2; font-size: 16px; max-width: 56ch; }
+  .plain .price { grid-column: 3; grid-row: 1; margin: 0; padding: 0; }
+  @media (max-width: 600px) { .plain .offer-in { display: flex; padding: 20px 0; } }
   .price { margin-top: auto; padding-top: 8px; font-size: 17px; color: #cbb2ff; }
   .order { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px 32px; margin-top: 30px; }
   .order > div { flex: 1 1 320px; max-width: 62ch; overflow-wrap: anywhere; }
