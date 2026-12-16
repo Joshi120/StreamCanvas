@@ -145,7 +145,7 @@
         <label class="row"><span>When</span><select data-k="on">${Object.entries(KINDS).map(([v, x]) => opt(v, x.label, t.on)).join('')}</select></label>
         ${k.match ? `<label class="row"><span>${esc(k.match)}</span><input type="text" data-k="match" value="${esc(t.match)}" placeholder="${esc(k.ph)}" maxlength="100" ${t.on === 'redeem' ? 'list="tw-rewards"' : ''} spellcheck="false"></label>` : ''}
         ${k.target ? `<label class="row"><span>Which</span><select data-k="match">${targetOptions(t.match).replace('<option value="">Pick something on the canvas…</option>', `<option value="" ${t.match ? '' : 'selected'}>Anything with DVD bounce</option>`)}</select></label>
-          <p class="tw-note">Runs when it bounces into a corner on stream, in the OBS overlay (one hit a second at most). Its sparks are set under Effect.</p>` : ''}
+          <p class="tw-note">Runs when it bounces into a corner on stream, in the OBS overlay (one hit a second at most). The item has to allow it: Effect → Corner hit, “My triggers”.</p>` : ''}
         ${k.min ? `<label class="row"><span>${esc(k.min)}</span><input type="number" data-k="min" value="${t.min}" min="0" step="1"></label>` : ''}
         ${k.who ? `<label class="row"><span>Who</span><select data-k="who">${Object.entries(WHO).map(([v, l]) => opt(v, l, t.who)).join('')}</select></label>` : ''}
         ${k.cool ? `<div class="grid2">
@@ -270,6 +270,7 @@
     if (name && !fields.name) { name.focus(); name.select(); }
   }
 
+  SC.addTrigger = addTrigger;
   const tPanel = $('#panel-triggers');
   tPanel.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');

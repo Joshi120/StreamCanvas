@@ -1169,7 +1169,7 @@
 
   // ------------------------------------------------------------------ commands
   function newItem(fields) {
-    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, fx: 'none', fxSpeed: 1, fxHue: true, fxCorner: true, showIn: 'none', showOut: 'none', showTime: 0.6, ...fields };
+    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, fx: 'none', fxSpeed: 1, fxHue: true, cornerMode: 'both', showIn: 'none', showOut: 'none', showTime: 0.6, ...fields };
   }
   function addItem(it, zone) {
     mutate(() => S.scene.items.push(it));
@@ -2448,7 +2448,13 @@
       if (fxv !== 'none') {
         h += rangeField('fxSpeed', 'Speed', 0.25, 4, 0.05, 'num', '×');
         if (fxv === 'dvd') h += checkField('fxHue', 'New colour on every bounce');
-        if (fxv.startsWith('dvd')) h += checkField('fxCorner', 'Sparks on corner hits') + '<p class="tip">For your own sound or more on a corner hit: Studio → Triggers → DVD corner hit.</p>' + `<div class="btnrow">${btn('cornerDemo', 'play', 'Show the corner effect here once', 'Try the corner effect')}</div>`;
+        if (fxv.startsWith('dvd')) {
+          const cm = it.cornerMode || 'both', mine = (S.scene.triggers || []).some((t) => t.on === 'corner' && (!t.match || t.match === 'item:' + it.id || (it.groupId && t.match === 'group:' + it.groupId)));
+          h += `<label class="row"><span>Corner hit</span><select data-key="cornerMode" data-kind="text">${[['both', 'Sparks and my triggers'], ['sparks', 'Sparks only'], ['trigger', 'My triggers only'], ['none', 'Nothing']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
+          if (cm !== 'sparks' && cm !== 'none') h += mine ? '<p class="tip">Your “DVD corner hit” triggers run on a corner hit. Change them in Studio → Triggers.</p>'
+            : `<p class="tip">No trigger reacts to this yet.</p><div class="btnrow">${btn('cornerTrigger', 'plus', 'Make a trigger in Studio → Triggers for when this hits a corner', 'Make a corner trigger')}</div>`;
+          if (cm === 'both' || cm === 'sparks') h += `<div class="btnrow">${btn('cornerDemo', 'play', 'Show the sparks here once', 'Try the sparks')}</div>`;
+        }
         if (it.groupId) h += checkField('fxSolo', grp ? 'Each item on its own, not as one group' : 'On its own, not with the group');
         h += `<label class="row check"><input type="checkbox" id="fx-preview" ${renderer.previewFx ? 'checked' : ''}> Play effects in the editor</label>
           <p class="tip">${fxv.startsWith('dvd') ? (it.groupId && !it.fxSolo ? 'The whole group bounces around the stream frame together.' : 'Bounces around the stream frame, starting where you placed it.') + ' ' : ''}Effects always run on stream, whatever you choose here. The selection frame stays where the item is placed.</p>`;
@@ -2571,7 +2577,7 @@
     applyProp(inp.dataset.key, parseInput(inp));
     if (inp.dataset.key === 'fx' && inp.value === 'dvd') applyProp('fxHue', false); // plain, until you tick the new colours
     commitProps();
-    if (['url', 'shape', 'w', 'h', 'volume', 'fx', 'timerMode', 'showIn', 'showOut'].includes(inp.dataset.key)) renderProps();
+    if (['url', 'shape', 'w', 'h', 'volume', 'fx', 'timerMode', 'showIn', 'showOut', 'cornerMode'].includes(inp.dataset.key)) renderProps();
     if (/^show/.test(inp.dataset.key)) renderer.demoShow([...S.sel], { showIn: 'in', showOut: 'out' }[inp.dataset.key] || 'both'); // a look at what you picked
   });
   // Drawing colour and effect preview (not plain item properties).
@@ -2673,6 +2679,7 @@
       goalReset: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current = 0; })),
       addText, addShape, addWeb, addZone: () => addZone(S.ctxPoint), importFile: () => $('#file-input').click(),
       showDemo: () => renderer.demoShow([...S.sel], 'both'),
+      cornerTrigger: () => { const it = selItems()[0]; if (it && SC.addTrigger) { SC.showTab('triggers'); SC.addTrigger({ name: 'Corner hit', on: 'corner', match: it.groupId && !it.fxSolo ? 'group:' + it.groupId : 'item:' + it.id, cooldown: 0 }); } },
       cornerDemo: () => { const b = vbounds(selItems()), x = (b.l + b.r) / 2 < stageW() / 2 ? 0 : stageW(), y = (b.t + b.b) / 2 < stageH() / 2 ? 0 : stageH(); renderer.cornerBurst(x, y); },
       fitStage, fitAll, togglePreview: () => setPreview({ visible: !S.scene.preview.visible }),
       selectAll: () => setSel(S.scene.items.filter((i) => i.visible && !i.locked).map((i) => i.id)),

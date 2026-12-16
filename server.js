@@ -196,7 +196,8 @@ function sanitizeItem(it, uid) {
   o.fx = oneOf(it.fx, FX_KINDS, 'none');
   o.fxSpeed = num(it.fxSpeed, 1, 0.1, 10);
   o.fxSolo = bool(it.fxSolo, false); // in a group: move on its own instead of with the group
-  o.fxCorner = bool(it.fxCorner, true); // DVD bounce: a burst when it hits a corner
+  // DVD bounce corner hit: the built-in sparks, your own "DVD corner hit" triggers, both, or nothing.
+  o.cornerMode = oneOf(it.cornerMode, ['both', 'sparks', 'trigger', 'none'], it.fxCorner === false ? 'trigger' : 'both');
   o.fxHue = bool(it.fxHue, true); // plain DVD bounce: new colour on every bounce
   // How it comes in and goes out when something shows or hides it.
   o.showIn = oneOf(it.showIn, SHOW_KINDS, 'none');
@@ -1637,7 +1638,8 @@ function cornerHit(uid, ids) {
   const now = Date.now();
   if (now - (lastCorner.get(uid) || 0) < 1000) return;
   const sc = getScene(uid), have = new Map(sc.items.map((i) => [i.id, i]));
-  const hit = (Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && have.has(id) && /^dvd/.test(have.get(id).fx || ''));
+  const hit = (Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && have.has(id) && /^dvd/.test(have.get(id).fx || '')
+    && ['both', 'trigger'].includes(have.get(id).cornerMode)); // set to sparks only (or nothing): no triggers
   if (!hit.length) return;
   lastCorner.set(uid, now);
   const first = have.get(hit[0]), g = first.groupId && sc.groups.find((x) => x.id === first.groupId);

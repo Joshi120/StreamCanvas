@@ -7,7 +7,7 @@
       "Timers can be much bigger now: pull the selection box and the numbers grow with it, or set the size up to 500 px.",
       "Zooming with the mouse wheel goes in even steps of 10% per notch, so it is easier to land on the size you want. Set your own step under Settings → Mouse and zoom.",
       "Pin to top: right-click something (or use the pin in Layers) to keep it above everything, also above whatever you add later. Groups are pinned as a whole.",
-      "New trigger: DVD corner hit. Play your own sound, show something, move things or switch scenes when a bouncing item hits a corner on stream. Pick one item or group, or anything that bounces. The sparks stay as they are, and can be turned off under Effect."
+      "New trigger: DVD corner hit. Play your own sound, show something, move things or switch scenes when a bouncing item hits a corner on stream. Under Effect → Corner hit you choose what happens: sparks and your triggers, sparks only, your triggers only, or nothing."
     ]
   },
   {

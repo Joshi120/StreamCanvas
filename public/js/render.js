@@ -421,7 +421,7 @@
           if (!isDvd(it.fx) || !it.visible) continue;
           const key = (!it.fxSolo && it.groupId) || it.id;
           const g = groups.get(key) || { ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false, rainbow: false, corner: false };
-          if (it.fxCorner !== false) g.corner = true;
+          if (['both', 'sparks'].includes(it.cornerMode || 'both')) g.corner = true;
           if (it.fx === 'dvdrainbow') g.rainbow = true;
           g.ids.push(it.id);
           g.l = Math.min(g.l, it.x); g.t = Math.min(g.t, it.y); g.r = Math.max(g.r, it.x + it.w); g.b = Math.max(g.b, it.y + it.h);
