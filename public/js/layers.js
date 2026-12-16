@@ -41,6 +41,7 @@
       <span class="ly-ic">${I(typeIcon(it), 13)}</span>
       ${renaming === it.id ? `<input class="ly-rename" value="${esc(it.name)}" maxlength="120" spellcheck="false">` : `<span class="ly-name" title="${esc(it.name)}">${esc(it.name || it.type)}</span>`}
       ${stored ? `<span class="ly-tag" title="In storage: outside the stream frame">${I('folder', 11)}</span>` : ''}
+      ${member ? '' : `<button class="ly-btn pin ${it.pinned ? 'on' : ''}" data-act="pin" title="${it.pinned ? 'Pinned to top: click to unpin' : 'Pin to top: stays above everything'}">${I('pin', 13)}</button>`}
       <button class="ly-btn ${it.locked ? 'on' : ''}" data-act="lock" title="${it.locked ? 'Locked: click to unlock' : 'Lock'}">${I(it.locked ? 'lock' : 'unlock', 13)}</button>
       <button class="ly-btn eye ${it.visible ? '' : 'off'}" data-act="eye" title="${it.visible ? 'On stream: click to hide' : 'Hidden: click to show on stream'}">${I(it.visible ? 'eye' : 'eyeoff', 14)}</button>
     </div>`;
@@ -49,7 +50,7 @@
     btn.classList.toggle('on', open);
     panel.hidden = !open;
     if (!open) return;
-    const sig = JSON.stringify([S.scene.items.map((i) => [i.id, i.name, i.visible, i.locked, i.groupId, i.type, SC.offStage(i)]), S.scene.groups, S.sel, query, renaming]);
+    const sig = JSON.stringify([S.scene.items.map((i) => [i.id, i.name, i.visible, i.locked, i.groupId, i.type, SC.offStage(i), i.pinned]), S.scene.groups, S.sel, query, renaming]);
     if (!force && sig === lastSig) return;
     lastSig = sig;
     const list = $('.ly-list', panel);
@@ -67,6 +68,7 @@
         <span class="ly-ic">${I('group', 13)}</span>
         ${renaming === g.id ? `<input class="ly-rename" value="${esc(g.name)}" maxlength="120" spellcheck="false">` : `<span class="ly-name" title="${esc(g.name)}">${esc(g.name)}</span>`}
         <span class="ly-count">${x.members.length}</span>
+        <button class="ly-btn pin ${x.members[0].pinned ? 'on' : ''}" data-act="pin" title="${x.members[0].pinned ? 'Pinned to top: click to unpin' : 'Pin to top: stays above everything'}">${I('pin', 13)}</button>
         <button class="ly-btn eye ${allVis ? '' : 'off'}" data-act="eye" title="${allVis ? 'Hide the whole group' : 'Show the whole group'}">${I(allVis ? 'eye' : 'eyeoff', 14)}</button>
       </div>`;
       if (!folded) html += (query ? shown : x.members).map((m) => row(m, true)).join('');
@@ -136,6 +138,11 @@
     if (!r || justDragged) return;
     if (b && b.dataset.act === 'eye') { toggle(r, 'visible'); return; }
     if (b && b.dataset.act === 'lock') { toggle(r, 'locked'); return; }
+    if (b && b.dataset.act === 'pin') {
+      const items = (r.dataset.group ? membersOf(r.dataset.group) : [SC.byId(r.dataset.id)]).filter(Boolean), val = !items.every((i) => i.pinned);
+      SC.mutate(() => items.forEach((i) => { i.pinned = val; }));
+      return;
+    }
     if (b && b.dataset.act === 'fold') { const g = SC.groupById(r.dataset.group); if (g) SC.mutate(() => { g.collapsed = !g.collapsed; }); return; }
     if (e.target.closest('.ly-rename')) return;
     selectRow(r, e);

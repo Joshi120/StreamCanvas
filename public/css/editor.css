@@ -1023,8 +1023,9 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .ly-caret { width: 16px; height: 22px; margin-left: -6px; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
 .ly-btn { width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; flex: none; padding: 0; }
 .ly-btn:hover { background: var(--line); color: var(--text); }
-.ly-row .ly-btn[data-act=lock] { visibility: hidden; }
-.ly-row:hover .ly-btn[data-act=lock], .ly-row .ly-btn[data-act=lock].on { visibility: visible; }
+.ly-row .ly-btn[data-act=lock], .ly-row .ly-btn.pin { visibility: hidden; }
+.ly-row:hover .ly-btn[data-act=lock], .ly-row .ly-btn[data-act=lock].on, .ly-row:hover .ly-btn.pin, .ly-row .ly-btn.pin.on { visibility: visible; }
+.ly-btn.pin.on { color: var(--accent-2, #a970ff); }
 .ly-btn.on { color: var(--warn); }
 .ly-btn.eye.off { color: var(--warn); }
 .ly-empty { color: var(--muted); font-size: 12px; padding: 8px 6px; margin: 0; }

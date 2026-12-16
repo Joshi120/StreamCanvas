@@ -70,7 +70,11 @@
       const mem = sc.items.filter((x) => x.groupId === it.groupId);
       for (let j = mem.length - 1; j >= 0; j--) out.push(mem[j]);
     }
-    sc.items = out.reverse();
+    // Pinned to top: above everything else, also above whatever is added later. A group is pinned as a whole.
+    const pinnedGroups = new Set(out.filter((i) => i.pinned && i.groupId).map((i) => i.groupId));
+    for (const it of out) if (it.groupId && pinnedGroups.has(it.groupId)) it.pinned = true;
+    out.reverse();
+    sc.items = [...out.filter((i) => !i.pinned), ...out.filter((i) => i.pinned)];
     sc.groups = sc.groups.filter((g) => done.has(g.id));
     if (S.enteredGroup && !done.has(S.enteredGroup)) S.enteredGroup = null;
   }
@@ -1601,6 +1605,14 @@
     renderProps();
     renderUI();
   }
+  // Pin to top (or take it off): the whole group of anything selected.
+  function togglePin() {
+    const sel = selItems();
+    if (!sel.length) return;
+    const val = !sel.every((i) => i.pinned), gids = new Set(sel.map((i) => i.groupId).filter(Boolean));
+    mutate(() => S.scene.items.forEach((it) => { if (S.sel.includes(it.id) || (it.groupId && gids.has(it.groupId))) it.pinned = val; }));
+    toast(val ? 'Pinned to top: stays above everything, also what you add later.' : 'Unpinned: it is a normal layer again.');
+  }
   function toggleFlag(key) {
     const sel = selItems();
     // L with a zone selected locks or unlocks the zone.
@@ -2631,7 +2643,7 @@
       alignL: () => align('left'), alignC: () => align('hcenter'), alignR: () => align('right'),
       alignT: () => align('top'), alignM: () => align('vmiddle'), alignB: () => align('bottom'),
       center: centerOnStage, fit: () => fitToStage(false), fill: () => fitToStage(true), natural: naturalSize,
-      flipX: () => toggleFlag('flipX'), flipY: () => toggleFlag('flipY'), lock: () => toggleFlag('locked'), hide: () => toggleFlag('visible'),
+      flipX: () => toggleFlag('flipX'), flipY: () => toggleFlag('flipY'), lock: () => toggleFlag('locked'), hide: () => toggleFlag('visible'), pin: togglePin,
       aspect: () => { S.keepAspect = !S.keepAspect; renderProps(); },
       group: groupSel, ungroup: ungroupSel, leaveGroup: removeFromGroup,
       vplay: () => mutate(() => selItems().filter((i) => i.type === 'video').forEach((v) => { v.playing = true; v.playToken = Date.now(); })),
@@ -2950,7 +2962,8 @@
         (hasClip ? entry('pasteHere', 'copy', 'Paste here', 'Ctrl+V') : '') + '<hr>' +
         (grouping || ungrouping ? grouping + ungrouping + '<hr>' : '') + (sound ? sound + '<hr>' : '') +
         entry('front', 'front', 'Bring to front', 'Ctrl+]') + entry('forward', 'front', 'Bring forward', ']') +
-        entry('backward', 'back', 'Send backward', '[') + entry('back', 'back', 'Send to back', 'Ctrl+[') + '<hr>' +
+        entry('backward', 'back', 'Send backward', '[') + entry('back', 'back', 'Send to back', 'Ctrl+[') +
+        (sel.every((i) => i.pinned) ? entry('pin', 'pin', 'Unpin from top') : entry('pin', 'pin', 'Pin to top')) + '<hr>' +
         entry('center', 'center', 'Center on stream') + entry('fit', 'fit', 'Fit to stream') + entry('fill', 'expand', 'Fill stream') + '<hr>' +
         entry('lock', it.locked ? 'unlock' : 'lock', it.locked ? 'Unlock' : 'Lock', 'L') + (sel.every((i) => !i.visible) ? entry('hide', 'eye', 'Show on stream') : entry('hide', 'eyeoff', 'Hide from stream')) +
         entry('delete', 'trash', 'Delete', 'Del');
@@ -3283,7 +3296,7 @@
     sendNow: (obj) => { if (!wsReady) return false; flushSave(); ws.send(JSON.stringify(obj)); return true; },
     waitForView: () => { changingView = true; setTimeout(() => { changingView = false; }, 3000); },
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
-    placeMedia, addClip, setSel, timerCmd, parseDuration, offStage, groupById, pickFromCanvas,
+    placeMedia, addClip, setSel, timerCmd, togglePin, parseDuration, offStage, groupById, pickFromCanvas,
     setHover: (id) => { if (S.hover !== id) { S.hover = id; renderUI(); } },
     onSelect: null, // layers.js: highlight the selection
     overlayUrl: () => overlayUrl(), stageW: () => stageW(), stageH: () => stageH(), openSettings: () => openSettings(), byId: (id) => byId(id),

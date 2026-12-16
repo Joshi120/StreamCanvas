@@ -191,6 +191,7 @@ function sanitizeItem(it, uid) {
     flipY: bool(it.flipY, false),
   };
   if (typeof it.groupId === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(it.groupId)) o.groupId = it.groupId;
+  if (it.pinned === true) o.pinned = true; // pinned to top: always above everything else
   // Motion effects (only animate in the overlay, and in the editor while "Preview effects" is on).
   o.fx = oneOf(it.fx, FX_KINDS, 'none');
   o.fxSpeed = num(it.fxSpeed, 1, 0.1, 10);
@@ -398,6 +399,10 @@ function sanitizeScene(s, uid) {
     out.groups.push({ id: g.id, name: str(g.name, 'Group', 120), collapsed: bool(g.collapsed, false) });
   }
   for (const it of out.items) if (it.groupId && !gseen.has(it.groupId)) delete it.groupId;
+  // Pinned items stay on top, whoever adds or moves what. A group is pinned as a whole.
+  const pinnedGroups = new Set(out.items.filter((i) => i.pinned && i.groupId).map((i) => i.groupId));
+  for (const it of out.items) if (it.groupId && pinnedGroups.has(it.groupId)) it.pinned = true;
+  if (out.items.some((i) => i.pinned)) out.items = [...out.items.filter((i) => !i.pinned), ...out.items.filter((i) => i.pinned)];
 
   // Zones: labelled areas of the canvas for organising (editor only, never on stream). The "inbox" zone
   // receives every newly imported or created item. Canvases from before zones existed get one next to the stream.
