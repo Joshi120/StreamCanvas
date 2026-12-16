@@ -156,6 +156,8 @@
     }, 300);
   }
   renderer.onMediaState = sendInfo;
+  // DVD bounce hit a corner on stream: triggers set to "DVD corner hit" run.
+  renderer.onCorner = (ids) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'corner', ids: ids.slice(0, 50) })); };
   addEventListener('resize', sendInfo);
 
   let build = null;

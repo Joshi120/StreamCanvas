@@ -496,7 +496,7 @@ const MAX_SCENES = 50;
 const FX_KINDS = ['none', 'dvd', 'dvdrainbow', 'spin', 'pulse', 'float', 'wiggle', 'rainbow', 'blink'];
 const SHOW_KINDS = ['none', 'fade', 'pop', 'left', 'right', 'top', 'bottom', 'drop', 'spin'];
 const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer', 'poll', 'music'];
-const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow'];
+const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow', 'corner'];
 
 // Default "New media" zone: right of the stream with a gap, so new things never land on stream.
 function defaultInbox(stage) {
@@ -1048,6 +1048,11 @@ function triggerMatches(t, ev) {
     case 'gift': return ev.kind === 'gift' && ev.count >= Math.max(1, t.min);
     case 'raid': return ev.kind === 'raid' && ev.viewers >= t.min;
     case 'follow': return ev.kind === 'follow';
+    case 'corner': { // match: '' (anything bouncing), item:<id> or group:<id>
+      if (ev.kind !== 'corner') return false;
+      const [kind, id] = t.match.split(':');
+      return !t.match || (kind === 'item' ? ev.ids.includes(id) : ev.groups.includes(id));
+    }
   }
   return false;
 }
@@ -1625,6 +1630,19 @@ function fireTrigger(uid, t) {
     else if (a.type === 'show') showTarget(uid, a.target, a.seconds);
     else if (a.type === 'move') moveTarget(uid, a.target, a.zone, a.seconds, a.slide, a.play);
   }
+}
+// DVD bounce hit a corner in an OBS overlay. Several overlays may be open (they bounce on their own): one hit a second counts.
+const lastCorner = new Map();
+function cornerHit(uid, ids) {
+  const now = Date.now();
+  if (now - (lastCorner.get(uid) || 0) < 1000) return;
+  const sc = getScene(uid), have = new Map(sc.items.map((i) => [i.id, i]));
+  const hit = (Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && have.has(id) && /^dvd/.test(have.get(id).fx || ''));
+  if (!hit.length) return;
+  lastCorner.set(uid, now);
+  const first = have.get(hit[0]), g = first.groupId && sc.groups.find((x) => x.id === first.groupId);
+  handleTwitchEvent(uid, { kind: 'corner', ids: hit, groups: [...new Set(hit.map((id) => have.get(id).groupId).filter(Boolean))],
+    user: { name: g ? g.name : first.name || 'DVD bounce', login: '' }, text: '' }).catch((e) => console.error('Corner trigger failed:', e.message));
 }
 async function handleTwitchEvent(uid, ev, simulated = false) {
   const sc = getScene(uid);
@@ -2699,6 +2717,7 @@ server.on('upgrade', (req, socket) => {
     ows.onmessage = (text) => {
       let m;
       try { m = JSON.parse(text); } catch { return; }
+      if (m && m.type === 'corner') { cornerHit(owner.id, m.ids); return; }
       if (!m || m.type !== 'info') return;
       ows.info = {
         w: Math.round(num(m.w, 0, 0, 1e5)), h: Math.round(num(m.h, 0, 0, 1e5)), obs: m.obs === true, audioBlocked: m.audioBlocked === true,

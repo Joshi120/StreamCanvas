@@ -2448,7 +2448,7 @@
       if (fxv !== 'none') {
         h += rangeField('fxSpeed', 'Speed', 0.25, 4, 0.05, 'num', '×');
         if (fxv === 'dvd') h += checkField('fxHue', 'New colour on every bounce');
-        if (fxv.startsWith('dvd')) h += checkField('fxCorner', 'Celebrate corner hits') + `<div class="btnrow">${btn('cornerDemo', 'play', 'Show the corner effect here once', 'Try the corner effect')}</div>`;
+        if (fxv.startsWith('dvd')) h += checkField('fxCorner', 'Sparks on corner hits') + '<p class="tip">For your own sound or more on a corner hit: Studio → Triggers → DVD corner hit.</p>' + `<div class="btnrow">${btn('cornerDemo', 'play', 'Show the corner effect here once', 'Try the corner effect')}</div>`;
         if (it.groupId) h += checkField('fxSolo', grp ? 'Each item on its own, not as one group' : 'On its own, not with the group');
         h += `<label class="row check"><input type="checkbox" id="fx-preview" ${renderer.previewFx ? 'checked' : ''}> Play effects in the editor</label>
           <p class="tip">${fxv.startsWith('dvd') ? (it.groupId && !it.fxSolo ? 'The whole group bounces around the stream frame together.' : 'Bounces around the stream frame, starting where you placed it.') + ' ' : ''}Effects always run on stream, whatever you choose here. The selection frame stays where the item is placed.</p>`;

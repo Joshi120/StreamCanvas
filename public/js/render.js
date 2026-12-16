@@ -476,9 +476,12 @@
         }
         const bounced = bx || by;
         // A corner hit: bouncing off one wall while touching the other one (within 1.5% of the stream).
-        if (bounced && m.corner && bw < W && bh < H) {
+        if (bounced && bw < W && bh < H) {
           const tol = Math.max(8, 0.015 * Math.min(W, H)), nearX = m.x < tol || m.x > W - bw - tol, nearY = m.y < tol || m.y > H - bh - tol;
-          if ((bx || nearX) && (by || nearY)) this.cornerBurst(m.x < W / 2 - bw / 2 ? 0 : W, m.y < H / 2 - bh / 2 ? 0 : H);
+          if ((bx || nearX) && (by || nearY)) {
+            if (m.corner) this.cornerBurst(m.x < W / 2 - bw / 2 ? 0 : W, m.y < H / 2 - bh / 2 ? 0 : H);
+            if (this.onCorner) this.onCorner(m.ids); // the overlay tells the server: triggers can react
+          }
         }
         moved.push(...m.ids);
         if (m.rainbow) m.hueDeg = (m.hueDeg + 90 * dt * m.speed) % 360;

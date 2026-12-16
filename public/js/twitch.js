@@ -54,6 +54,7 @@
     gift: { label: 'Gift subs', icon: 'gift', min: 'At least … gifts' },
     raid: { label: 'Raid', icon: 'users', min: 'At least … viewers' },
     follow: { label: 'Follow', icon: 'heart', cool: true, events: true },
+    corner: { label: 'DVD corner hit', icon: 'star', cool: true, target: true },
   };
   const WHO = { everyone: 'Everyone', subs: 'Subs, VIPs and mods', vips: 'VIPs and mods', mods: 'Mods only' };
   const opt = (v, label, sel) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(label)}</option>`;
@@ -92,6 +93,10 @@
   function soundOptions(sel) {
     return `<option value="">Pick a sound…</option>${(scene().sounds || []).map((so) => opt(so.id, so.name, sel)).join('')}`;
   }
+  function targetName(target) {
+    const [kind, id] = target.split(':');
+    return (kind === 'group' ? ((scene().groups || []).find((g) => g.id === id) || {}).name : (scene().items.find((i) => i.id === id) || {}).name) || '(missing)';
+  }
   function summary(t) {
     const k = KINDS[t.on];
     const what = t.on === 'command' ? (t.match ? (t.match.startsWith('!') ? t.match : '!' + t.match) : 'no command yet')
@@ -100,6 +105,7 @@
       : t.on === 'cheer' ? `${Math.max(1, t.min)}+ bits`
       : t.on === 'gift' ? `${Math.max(1, t.min)}+ gifts`
       : t.on === 'raid' ? (t.min ? `${t.min}+ viewers` : 'any raid')
+      : t.on === 'corner' ? (t.match ? targetName(t.match) : 'anything bouncing')
       : k.label.toLowerCase();
     const acts = t.actions.map((a) => {
       if (a.type === 'sound') { const so = (scene().sounds || []).find((x) => x.id === a.id); return so ? '♪ ' + so.name : '♪ (missing sound)'; }
@@ -138,6 +144,8 @@
         <label class="row"><span>Name</span><input type="text" data-k="name" value="${esc(t.name)}" maxlength="80"></label>
         <label class="row"><span>When</span><select data-k="on">${Object.entries(KINDS).map(([v, x]) => opt(v, x.label, t.on)).join('')}</select></label>
         ${k.match ? `<label class="row"><span>${esc(k.match)}</span><input type="text" data-k="match" value="${esc(t.match)}" placeholder="${esc(k.ph)}" maxlength="100" ${t.on === 'redeem' ? 'list="tw-rewards"' : ''} spellcheck="false"></label>` : ''}
+        ${k.target ? `<label class="row"><span>Which</span><select data-k="match">${targetOptions(t.match).replace('<option value="">Pick something on the canvas…</option>', `<option value="" ${t.match ? '' : 'selected'}>Anything with DVD bounce</option>`)}</select></label>
+          <p class="tw-note">Runs when it bounces into a corner on stream, in the OBS overlay (one hit a second at most). Its sparks are set under Effect.</p>` : ''}
         ${k.min ? `<label class="row"><span>${esc(k.min)}</span><input type="number" data-k="min" value="${t.min}" min="0" step="1"></label>` : ''}
         ${k.who ? `<label class="row"><span>Who</span><select data-k="who">${Object.entries(WHO).map(([v, l]) => opt(v, l, t.who)).join('')}</select></label>` : ''}
         ${k.cool ? `<div class="grid2">
@@ -179,6 +187,7 @@
       : e.kind === 'gift' ? `gifted <b>${e.count}</b> sub${e.count === 1 ? '' : 's'}`
       : e.kind === 'raid' ? `raided with <b>${e.viewers}</b>`
       : e.kind === 'follow' ? 'followed'
+      : e.kind === 'corner' ? 'hit a corner!'
       : esc(e.text);
     const make = e.kind === 'redeem' && e.reward && e.reward.title && !triggers().some((t) => t.on === 'redeem' && t.match.toLowerCase() === e.reward.title.toLowerCase())
       ? `<button class="btn small" data-act="from-reward" data-reward="${esc(e.reward.title)}">Make trigger</button>` : '';
@@ -352,7 +361,8 @@
       if (k === 'enabled') t.enabled = f.checked;
       else if (['min', 'cooldown', 'userCooldown'].includes(k)) t[k] = Math.max(0, Math.round(Number(f.value) || 0));
       else t[k] = f.value;
-      if (k === 'on' && !KINDS[t.on].match) t.match = '';
+      if (k === 'on' && !KINDS[t.on].match && !KINDS[t.on].target) t.match = '';
+      if (k === 'on' && t.on === 'corner' && !/^(item|group):/.test(t.match)) t.match = '';
     } else if (f.dataset.a) {
       const a = t.actions[Number(f.closest('.trig-action').dataset.n)];
       if (!a) return;
