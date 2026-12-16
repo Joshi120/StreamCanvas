@@ -8,7 +8,8 @@
       "Zooming with the mouse wheel goes in even steps of 10% per notch, so it is easier to land on the size you want. Set your own step under Settings → Mouse and zoom.",
       "Pin to top: right-click something (or use the pin in Layers) to keep it above everything, also above whatever you add later. Groups are pinned as a whole.",
       "New trigger: DVD corner hit. Play your own sound, show something, move things or switch scenes when a bouncing item hits a corner on stream. Under Effect → Corner hit you choose what happens: sparks and your triggers, sparks only, your triggers only, or nothing.",
-      "Corner hits are exact now: only a bounce right into the corner counts, to the pixel. So that it really happens, choose under Effect → Corners how often it heads for a corner by itself: as rare as on TV, now and then (about once every minute or two) or often."
+      "Corner hits are exact now: only a bounce right into the corner counts, to the pixel. So that it really happens, choose under Effect → Corners how often it heads for a corner by itself: as rare as on TV, now and then (about once every minute or two) or often.",
+      "The browser's own right-click menu no longer pops up in the editor, for example over pictures. Text fields keep it for copy and paste."
     ]
   },
   {

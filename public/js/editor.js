@@ -1109,6 +1109,11 @@
   viewport.addEventListener('pointerup', endDrag);
   viewport.addEventListener('pointercancel', endDrag);
   viewport.addEventListener('contextmenu', (e) => e.preventDefault());
+  // No browser right-click menu anywhere in the editor (it popped up over pictures, panels and the canvas edges).
+  // Text fields keep theirs, for copy and paste.
+  document.addEventListener('contextmenu', (e) => {
+    if (!e.target.closest || !e.target.closest('input, textarea, [contenteditable="true"], [contenteditable=""]')) e.preventDefault();
+  });
   viewport.addEventListener('pointerleave', () => {
     wsSend({ type: 'cursor', gone: true });
     if (S.hover && !S.drag) { S.hover = null; renderUI(); }
