@@ -900,7 +900,7 @@
       const rad = (it.rotation * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
       const ax = (-sx * it.w) / 2, ay = (-sy * it.h) / 2;
       S.drag = {
-        kind: 'resize', id: it.id, before: S.bounceBefore || snap(), sx, sy, cos, sin, w0: it.w, h0: it.h,
+        kind: 'resize', id: it.id, before: S.bounceBefore || snap(), sx, sy, cos, sin, w0: it.w, h0: it.h, font0: it.fontSize,
         anchor: { x: cx + ax * cos - ay * sin, y: cy + ax * sin + ay * cos },
       };
     }
@@ -955,7 +955,7 @@
       const ncx = d.ax + (o.x + o.w / 2 - d.ax) * fx, ncy = d.ay + (o.y + o.h / 2 - d.ay) * fy;
       it.w = Math.max(1, Math.round(o.w * fx)); it.h = Math.max(1, Math.round(o.h * fy));
       it.x = Math.round(ncx - it.w / 2); it.y = Math.round(ncy - it.h / 2);
-      for (const k of SCALE_KEYS[it.type] || []) if (typeof o[k] === 'number') it[k] = Math.round(o[k] * fs * 10) / 10;
+      for (const k of it.widget === 'timer' ? ['fontSize'] : SCALE_KEYS[it.type] || []) if (typeof o[k] === 'number') it[k] = Math.round(o[k] * fs * 10) / 10;
     }
     d.label = `${Math.round(W0 * fx)} × ${Math.round(H0 * fy)}`;
   }
@@ -1052,6 +1052,8 @@
       const hx = (d.sx * nw) / 2, hy = (d.sy * nh) / 2;
       const cx = d.anchor.x + hx * d.cos - hy * d.sin, cy = d.anchor.y + hx * d.sin + hy * d.cos;
       it.w = nw; it.h = nh;
+      // A timer is just its numbers: they grow and shrink with the box.
+      if (it.widget === 'timer' && d.font0) it.fontSize = clamp(Math.round(d.font0 * (d.sy ? nh / d.h0 : nw / d.w0)), 6, 1000);
       it.x = Math.round(cx - nw / 2);
       it.y = Math.round(cy - nh / 2);
       d.label = `${nw} × ${nh}`;
@@ -2058,8 +2060,8 @@
     return NaN;
   }
   const fmtDur = (sec) => window.SceneRendererTimer.fmtTime(sec);
-  function timerCmd(kind, arg) {
-    const it = selItems()[0];
+  function timerCmd(kind, arg, id) {
+    const it = id ? byId(id) : selItems()[0];
     if (!it || it.widget !== 'timer') return;
     const now = Date.now();
     mutate(() => {
@@ -2072,6 +2074,9 @@
         it.running = false;
       } else if (kind === 'reset') {
         it.running = false; it.remainingSec = it.durationSec; it.elapsedSec = 0; it.endsAt = 0; it.startedAt = 0;
+      } else if (kind === 'set') { // a new length: starts over from it, and keeps running if it was
+        it.durationSec = arg; it.remainingSec = arg; it.elapsedSec = 0;
+        if (it.running) { if (count) it.startedAt = now; else it.endsAt = now + arg * 1000; }
       } else if (kind === 'add') {
         if (count) { if (it.running) it.startedAt -= arg * 1000; else it.elapsedSec = Math.max(0, it.elapsedSec + arg); }
         else if (it.running) it.endsAt = Math.max(now, it.endsAt + arg * 1000);
@@ -2158,7 +2163,7 @@
     }
     h += `<div class="subhead" data-sec="look">Look</div>
       <label class="row"><span>Font</span><input type="text" data-key="fontFamily" data-kind="text" list="font-list" spellcheck="false"></label>
-      ${rangeField('fontSize', 'Size', 10, 120, 1, 'int', 'px')}
+      ${rangeField('fontSize', 'Size', 10, it.widget === 'timer' ? 500 : 120, 1, 'int', 'px')}
       ${colorField('color', 'Text')}${colorField('accent', 'Accent')}
       <label class="row"><span>Background</span><input type="color" data-key="bgColor" data-kind="text"><input type="range" data-key="bgAlpha" data-kind="pct" min="0" max="100" step="1"><output data-out="bgAlpha" data-unit="%"></output></label>
       ${rangeField('radius', 'Corners', 0, 100, 1, 'int', 'px')}`;
@@ -3263,7 +3268,7 @@
     sendNow: (obj) => { if (!wsReady) return false; flushSave(); ws.send(JSON.stringify(obj)); return true; },
     waitForView: () => { changingView = true; setTimeout(() => { changingView = false; }, 3000); },
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
-    placeMedia, addClip, setSel, offStage, groupById, pickFromCanvas,
+    placeMedia, addClip, setSel, timerCmd, parseDuration, offStage, groupById, pickFromCanvas,
     setHover: (id) => { if (S.hover !== id) { S.hover = id; renderUI(); } },
     onSelect: null, // layers.js: highlight the selection
     overlayUrl: () => overlayUrl(), stageW: () => stageW(), stageH: () => stageH(), openSettings: () => openSettings(), byId: (id) => byId(id),

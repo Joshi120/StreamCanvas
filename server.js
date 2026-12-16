@@ -272,7 +272,7 @@ function sanitizeItem(it, uid) {
     Object.assign(o, {
       widget: w,
       fontFamily: str(it.fontFamily, 'Segoe UI', 100).replace(/["'<>;{}\\]/g, ''),
-      fontSize: num(it.fontSize, w === 'chat' ? 26 : 40, 6, 400),
+      fontSize: num(it.fontSize, w === 'chat' ? 26 : 40, 6, 1000),
       color: color(it.color, '#ffffff'), accent: color(it.accent, '#9146ff'),
       bgColor: color(it.bgColor, '#0e0e14'), bgAlpha: num(it.bgAlpha, w === 'chat' ? 0.45 : 0.85, 0, 1),
       radius: num(it.radius, 16, 0, 1e4),

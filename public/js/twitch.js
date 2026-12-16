@@ -554,7 +554,7 @@
     // Don't redraw under someone typing; and only when something this tab shows changed.
     const typing = document.activeElement && panel.contains(document.activeElement) && document.activeElement.matches('input[type=text], input[type=number], input[type=search], input[type=range]');
     const sc = scene();
-    const sig = current + JSON.stringify(current === 'widgets' ? [sc.items.filter((i) => i.type === 'widget').map((i) => [i.id, i.name, i.widget, i.visible, i.current, i.target, i.running]), SC.S.sel, status.channel, status.chat]
+    const sig = current + JSON.stringify(current === 'widgets' ? [sc.items.filter((i) => i.type === 'widget').map((i) => [i.id, i.name, i.widget, i.visible, i.current, i.target, i.running, i.timerMode, i.durationSec, i.remainingSec, i.endsAt, i.startedAt, i.elapsedSec]), SC.S.sel, status.channel, status.chat]
       : current === 'live' ? [status.channel, status.chat, live.overlays]
       : [sc.triggers, sc.emoteFx, sc.chat, status, (sc.sounds || []).map((s) => s.id + s.name),
         current === 'triggers' ? [sc.items.map((i) => i.id + i.name), (sc.groups || []).map((g) => g.id + g.name), (sc.zones || []).map((z) => z.id + z.name), sc.scenes] : 0]);
@@ -579,6 +579,35 @@
     music: { icon: 'music', title: 'Now playing', text: 'The song you are listening to, with its cover. Needs the Stream Deck plugin, Windows only.' },
     poll: { icon: 'list', title: 'Polls and predictions', text: 'Shows your Twitch polls and predictions live, then the result.' },
   };
+  // A timer runs from here like a sound: see it count, set a new time, start, pause, reset.
+  const fmt = (s) => SceneRendererTimer.fmtTime(s);
+  function timerNow(it) { const s = SceneRendererTimer.timerState(it, Date.now()); return s.offline ? 'Offline' : s.done ? 'Done' : fmt(s.sec); }
+  function timerControls(it) {
+    const m = it.timerMode, runs = m === 'countdown' || m === 'subathon' || m === 'countup';
+    const b = (act, ic, title) => `<button class="ibtn" data-act="${act}" title="${title}">${I(ic, 14)}</button>`;
+    return `<div class="wg-timer"><b class="wg-time" data-tid="${it.id}">${timerNow(it)}</b>${runs ? `
+      ${m === 'countup' ? '<span class="spacer"></span>' : `<input class="wg-len" type="text" value="${fmt(it.durationSec)}" title="New length, then Enter. For example 5:00, 1:30:00, 90s or 10m" aria-label="Length" spellcheck="false">`}
+      ${b('tminus', 'minus', 'One minute less')}${b('tplus', 'plus', 'One minute more')}${b('treset', 'reload', 'Back to the start')}
+      <button class="ibtn go${it.running ? ' on' : ''}" data-act="${it.running ? 'tpause' : 'tstart'}" title="${it.running ? 'Pause' : 'Start (also on stream)'}">${I(it.running ? 'pause' : 'play', 15)}</button>`
+      : `<small>${m === 'uptime' ? 'Runs by itself while you are live' : 'Counts down to ' + esc(it.untilTime)}</small>`}</div>`;
+  }
+  setInterval(() => {
+    if (current !== 'widgets') return;
+    for (const el of document.querySelectorAll('.wg-time[data-tid]')) { const it = scene().items.find((i) => i.id === el.dataset.tid); if (it) { const t = timerNow(it); if (el.textContent !== t) el.textContent = t; } }
+  }, 250);
+  function setLength(inp) {
+    const id = inp.closest('li').dataset.id, it = scene().items.find((i) => i.id === id), sec = SC.parseDuration(inp.value);
+    if (!it) return;
+    if (!Number.isFinite(sec) || sec < 1) { SC.toast('Write a time like 5:00, 1:30:00, 90s or 10m', 'warn'); inp.value = fmt(it.durationSec); return; }
+    if (sec !== it.durationSec || it.remainingSec !== sec) SC.timerCmd('set', sec, id);
+    inp.blur();
+  }
+  $('#panel-widgets').addEventListener('keydown', (e) => {
+    if (!e.target.matches('.wg-len')) return;
+    if (e.key === 'Enter') { e.preventDefault(); setLength(e.target); }
+    if (e.key === 'Escape') { e.target.blur(); renderPanels(true); }
+  });
+  $('#panel-widgets').addEventListener('change', (e) => { if (e.target.matches('.wg-len')) setLength(e.target); });
   function renderWidgets() {
     const list = scene().items.filter((i) => i.type === 'widget');
     const sel = new Set(SC.S.sel || []);
@@ -592,6 +621,7 @@
           <span class="kind">${I(WIDGETS[it.widget].icon, 14)}</span>
           <button class="wg-name" data-act="show" title="Select and show on the canvas"><b>${esc(it.name)}</b><small>${WIDGETS[it.widget].title}${it.widget === 'goal' ? ` · ${it.current} / ${it.target}` : ''}${it.widget === 'timer' && it.running ? ' · running' : ''}${it.visible ? '' : ' · hidden'}</small></button>
           ${it.widget !== 'goal' && it.widget !== 'timer' ? `<button class="ibtn" data-act="wtest" title="Show sample content">${I('play', 14)}</button>` : ''}
+          ${it.widget === 'timer' ? timerControls(it) : ''}
         </li>`).join('')}</ul>` : '<p class="tw-note">No widgets yet. Add one above.</p>'}
       </div>`;
   }
@@ -602,6 +632,8 @@
     if (!b) return;
     const id = b.closest('li').dataset.id;
     if (b.dataset.act === 'show') SC.showItem(id);
+    const T = { tstart: ['start'], tpause: ['pause'], treset: ['reset'], tplus: ['add', 60], tminus: ['add', -60] }[b.dataset.act];
+    if (T) SC.timerCmd(T[0], T[1], id);
     if (b.dataset.act === 'wtest') api('/widgets/test', { method: 'POST', body: { id } }).catch((err) => SC.toast(err.message, 'error'));
   });
 
