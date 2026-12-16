@@ -94,6 +94,13 @@
     const bv = localStorage.getItem('sc-browser-volume');
     renderer = new SceneRenderer(itemsEl, { mode: 'editor', previewFx: localStorage.getItem('sc-preview-fx') !== '0', // effects move here too, unless switched off
       audio: S.audio, volumeScale: bv === null || !Number.isFinite(Number(bv)) ? 1 : Math.min(1, Math.max(0, Number(bv))) });
+    // Selection frames go along with bouncing items.
+    renderer.onFrame = (ids) => {
+      if (S.drag && S.drag.kind !== 'marquee') return;
+      const watch = new Set([...S.sel, S.hover, ...[...S.peers.values()].flatMap((p) => p.sel || [])]);
+      for (const g of S.scene.groups || []) if (ids.some((id) => (byId(id) || {}).groupId === g.id)) { renderUI(); return; } // group outlines
+      if (ids.some((id) => watch.has(id))) renderUI();
+    };
     setupUser();
     setupFontList();
     if (!loadView()) fitStage();
@@ -249,6 +256,29 @@
     const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
     return { l: cx - hw, t: cy - hh, r: cx + hw, b: cy + hh };
   }
+  // Where an item is right now: DVD bounce moves it away from where it is placed.
+  function V(it) {
+    const o = renderer && renderer.dvdOffset(it.id);
+    return o ? { ...it, x: it.x + o.dx, y: it.y + o.dy } : it;
+  }
+  const vbounds = (items) => bounds(items.map(V));
+  // Grabbing a bouncing item stops the bounce right where it is (its whole group, if it bounces as one).
+  function stopBounce(items) {
+    const ids = new Set();
+    for (const it of items) {
+      if (!/^dvd/.test(it.fx || '') || !renderer.dvdOffset(it.id)) continue;
+      const mates = it.groupId && !it.fxSolo ? S.scene.items.filter((i) => i.groupId === it.groupId && !i.fxSolo && /^dvd/.test(i.fx || '')) : [it];
+      for (const m of mates) ids.add(m.id);
+    }
+    if (!ids.size) return false;
+    for (const id of ids) {
+      const it = byId(id), o = renderer.dvdOffset(id) || { dx: 0, dy: 0 };
+      it.x = Math.round(it.x + o.dx); it.y = Math.round(it.y + o.dy); it.fx = 'none';
+    }
+    renderer.render(S.scene.items);
+    renderProps();
+    return true;
+  }
   function pointInItem(it, p) {
     const rad = (-it.rotation * Math.PI) / 180;
     const dx = p.x - (it.x + it.w / 2), dy = p.y - (it.y + it.h / 2);
@@ -307,7 +337,7 @@
   function renderUI() {
     if (!S.scene) return;
     const z = S.zoom, px = S.panX, py = S.panY;
-    const box = (it) => `left:${it.x * z + px}px;top:${it.y * z + py}px;width:${it.w * z}px;height:${it.h * z}px;transform:rotate(${it.rotation}deg)`;
+    const box = (o) => { const it = V(o); return `left:${it.x * z + px}px;top:${it.y * z + py}px;width:${it.w * z}px;height:${it.h * z}px;transform:rotate(${it.rotation}deg)`; };
     let html = `<div class="stage-outline" style="left:${px}px;top:${py}px;width:${stageW() * z}px;height:${stageH() * z}px">` +
       `<span class="stage-label">${stageW()} × ${stageH()} · ${S.offair ? 'not on stream' : 'stream'}</span></div>`;
 
@@ -318,7 +348,7 @@
     const bgGroup = selGroup || (S.enteredGroup && groupById(S.enteredGroup));
     const bgMembers = bgGroup ? groupMembers(bgGroup.id) : [];
     if (bgMembers.length) {
-      const b = bounds(bgMembers), pad = 18 / z;
+      const b = vbounds(bgMembers), pad = 18 / z;
       groupBgEl.innerHTML = `<div class="group-bg ${selGroup ? '' : 'entered'}" style="left:${b.l - pad}px;top:${b.t - pad}px;width:${b.r - b.l + pad * 2}px;height:${b.b - b.t + pad * 2}px;border-radius:${14 / z}px;border-width:${2 / z}px"></div>`;
     } else if (groupBgEl.firstChild) groupBgEl.innerHTML = '';
     const hovGroup = S.hover && byId(S.hover) ? byId(S.hover).groupId : null;
@@ -326,7 +356,7 @@
       if (selGroup && selGroup.id === g.id) continue;
       const members = groupMembers(g.id);
       if (!members.length) continue;
-      const b = bounds(members), pad = 6;
+      const b = vbounds(members), pad = 6;
       const gx = b.l * z + px - pad, gy = b.t * z + py - pad, gw = (b.r - b.l) * z + pad * 2, gh = (b.b - b.t) * z + pad * 2;
       const hot = hovGroup === g.id || S.enteredGroup === g.id;
       html += `<div class="group-outline ${hot ? 'hot' : ''} ${S.enteredGroup === g.id ? 'entered' : ''}" style="left:${gx}px;top:${gy}px;width:${gw}px;height:${gh}px"></div>`;
@@ -334,7 +364,7 @@
     const hov = S.hover && !S.drag && !S.sel.includes(S.hover) && byId(S.hover);
     if (hov && hov.visible) {
       if (hov.groupId && hov.groupId !== S.enteredGroup) {
-        const b = bounds(groupMembers(hov.groupId).filter((i) => i.visible));
+        const b = vbounds(groupMembers(hov.groupId).filter((i) => i.visible));
         html += `<div class="hover-frame group-hover" style="left:${b.l * z + px}px;top:${b.t * z + py}px;width:${(b.r - b.l) * z}px;height:${(b.b - b.t) * z}px"></div>`;
       }
       html += `<div class="hover-frame" style="${box(hov)}"></div>`;
@@ -355,7 +385,7 @@
     }
     if (sel.length > 1) {
       // Multi-selection / group: one box around everything, with its own resize + rotate handles.
-      const { l, t, r, b } = bounds(sel);
+      const { l, t, r, b } = vbounds(sel);
       const g = selectedGroup();
       html += `<div class="frame group ${g ? 'is-group' : ''}" style="left:${l * z + px}px;top:${t * z + py}px;width:${(r - l) * z}px;height:${(b - t) * z}px">`;
       if (!(S.drag && S.drag.kind === 'move') && sel.some((i) => !held(i))) {
@@ -768,7 +798,7 @@
   // ------------------------------------------------------------------ pointer interaction
   // Small toolbar under the selection: layers are handled right here on the canvas.
   function selectionToolbar(sel) {
-    const z = S.zoom, b = bounds(sel), vr = viewport.getBoundingClientRect();
+    const z = S.zoom, b = vbounds(sel), vr = viewport.getBoundingClientRect();
     const cx = ((b.l + b.r) / 2) * z + S.panX;
     let top = b.b * z + S.panY + 14;
     if (top > vr.height - 52) top = Math.max(8, b.t * z + S.panY - 84); // no room below: put it above
@@ -826,10 +856,11 @@
     if (S.drawMode) { startStroke(w, e); return; }
 
     const handle = e.target.closest('[data-h]');
+    if (handle) { const before = snap(); if (stopBounce(selItems())) S.bounceBefore = before; }
     if (handle && S.sel.length === 1) { startTransform(handle.dataset.h, selItems()[0], w, e); return; }
     if (handle && S.sel.length > 1) { startGroupTransform(handle.dataset.h, w, e); return; }
 
-    if (!e.shiftKey && selItems().some((it) => !held(it) && pointInItem(it, w))) { startMove(w, e); return; }
+    if (!e.shiftKey && selItems().some((it) => !held(it) && pointInItem(V(it), w))) { startMove(w, e); return; }
 
     const hit = hitTest(e.clientX, e.clientY);
     if (hit) {
@@ -859,16 +890,17 @@
   }
 
   function startTransform(h, it, w, e) {
+    S.bounceBefore = null;
     const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
     if (h === 'rot') {
-      S.drag = { kind: 'rotate', id: it.id, before: snap(), cx, cy, a0: Math.atan2(w.y - cy, w.x - cx), rot0: it.rotation };
+      S.drag = { kind: 'rotate', id: it.id, before: S.bounceBefore || snap(), cx, cy, a0: Math.atan2(w.y - cy, w.x - cx), rot0: it.rotation };
     } else {
       const sx = h.includes('e') ? 1 : h.includes('w') ? -1 : 0;
       const sy = h.includes('s') ? 1 : h.includes('n') ? -1 : 0;
       const rad = (it.rotation * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
       const ax = (-sx * it.w) / 2, ay = (-sy * it.h) / 2;
       S.drag = {
-        kind: 'resize', id: it.id, before: snap(), sx, sy, cos, sin, w0: it.w, h0: it.h,
+        kind: 'resize', id: it.id, before: S.bounceBefore || snap(), sx, sy, cos, sin, w0: it.w, h0: it.h,
         anchor: { x: cx + ax * cos - ay * sin, y: cy + ax * sin + ay * cos },
       };
     }
@@ -877,11 +909,12 @@
 
   // Resize / rotate several items (a group or multi-selection) around their shared bounding box.
   function startGroupTransform(h, w, e) {
+    S.bounceBefore = null;
     const items = selItems().filter((i) => !held(i));
     if (!items.length) return;
     const b = bounds(items);
     const orig = items.map((i) => JSON.parse(JSON.stringify(i)));
-    const d = { kind: 'gtransform', h, before: snap(), orig, b, cx: (b.l + b.r) / 2, cy: (b.t + b.b) / 2 };
+    const d = { kind: 'gtransform', h, before: S.bounceBefore || snap(), orig, b, cx: (b.l + b.r) / 2, cy: (b.t + b.b) / 2 };
     if (h === 'rot') d.a0 = Math.atan2(w.y - d.cy, w.x - d.cx);
     else {
       d.sx = h.includes('e') ? 1 : h.includes('w') ? -1 : 0;
@@ -983,6 +1016,11 @@
     if (d.kind === 'move') {
       let dx = w.x - d.start.x, dy = w.y - d.start.y;
       if (!d.moved && Math.hypot(dx, dy) * S.zoom < 3) return;
+      if (!d.moved) {
+        const mine = d.orig.map((o) => byId(o.id)).filter(Boolean);
+        const was = new Map(mine.map((i) => [i.id, { x: i.x, y: i.y }]));
+        if (stopBounce(mine)) for (const o of d.orig) { const it = byId(o.id), p = was.get(o.id); if (it && p) { o.x += it.x - p.x; o.y += it.y - p.y; } }
+      }
       d.moved = true;
       if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
       d.guides = [];
@@ -1120,7 +1158,7 @@
 
   // ------------------------------------------------------------------ commands
   function newItem(fields) {
-    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, fx: 'none', fxSpeed: 1, fxHue: true, showIn: 'none', showOut: 'none', showTime: 0.6, ...fields };
+    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, fx: 'none', fxSpeed: 1, fxHue: true, fxCorner: true, showIn: 'none', showOut: 'none', showTime: 0.6, ...fields };
   }
   function addItem(it, zone) {
     mutate(() => S.scene.items.push(it));
@@ -2388,6 +2426,7 @@
       if (fxv !== 'none') {
         h += rangeField('fxSpeed', 'Speed', 0.25, 4, 0.05, 'num', '×');
         if (fxv === 'dvd') h += checkField('fxHue', 'New colour on every bounce');
+        if (fxv.startsWith('dvd')) h += checkField('fxCorner', 'Celebrate corner hits') + `<div class="btnrow">${btn('cornerDemo', 'play', 'Show the corner effect here once', 'Try the corner effect')}</div>`;
         if (it.groupId) h += checkField('fxSolo', grp ? 'Each item on its own, not as one group' : 'On its own, not with the group');
         h += `<label class="row check"><input type="checkbox" id="fx-preview" ${renderer.previewFx ? 'checked' : ''}> Play effects in the editor</label>
           <p class="tip">${fxv.startsWith('dvd') ? (it.groupId && !it.fxSolo ? 'The whole group bounces around the stream frame together.' : 'Bounces around the stream frame, starting where you placed it.') + ' ' : ''}Effects always run on stream, whatever you choose here. The selection frame stays where the item is placed.</p>`;
@@ -2477,7 +2516,7 @@
       // Turning the volume up means you want to hear it: unmute.
       if (key === 'volume' && it.type === 'video' && value > 0) it.muted = false;
       if (key === 'url' && value && !/^https?:\/\//i.test(value)) continue;
-      if (!(key in it) && key !== 'opacity' && !/^show/.test(key)) continue;
+      if (!(key in it) && key !== 'opacity' && !/^(show|fx)/.test(key)) continue;
       if ((key === 'w' || key === 'h')) {
         value = Math.max(1, value);
         if (S.keepAspect) {
@@ -2612,6 +2651,7 @@
       goalReset: () => mutate(() => selItems().forEach((it) => { if (it.widget === 'goal') it.current = 0; })),
       addText, addShape, addWeb, addZone: () => addZone(S.ctxPoint), importFile: () => $('#file-input').click(),
       showDemo: () => renderer.demoShow([...S.sel], 'both'),
+      cornerDemo: () => { const b = vbounds(selItems()), x = (b.l + b.r) / 2 < stageW() / 2 ? 0 : stageW(), y = (b.t + b.b) / 2 < stageH() / 2 ? 0 : stageH(); renderer.cornerBurst(x, y); },
       fitStage, fitAll, togglePreview: () => setPreview({ visible: !S.scene.preview.visible }),
       selectAll: () => setSel(S.scene.items.filter((i) => i.visible && !i.locked).map((i) => i.id)),
       logout: async () => { await fetch(SC_BASE + '/auth/logout', { method: 'POST' }); location.href = SC_BASE + '/login'; },

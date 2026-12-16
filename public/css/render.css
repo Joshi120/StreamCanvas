@@ -116,3 +116,10 @@ iframe.sc-inner { background: transparent; color-scheme: normal; }
 .sc-editor .sc-item[data-type="web"] { outline: 1px dashed rgba(145, 70, 255, .7); outline-offset: -1px; }
 .sc-editor .sc-item[data-type="web"].sc-empty { background: repeating-linear-gradient(45deg, rgba(145,70,255,.10) 0 20px, rgba(145,70,255,.18) 20px 40px); }
 .sc-editor .sc-item.sc-ghost { opacity: .18 !important; outline: 1.5px dashed rgba(255,255,255,.6); outline-offset: -1px; }
+
+/* DVD bounce corner hit */
+.sc-corner { position: absolute; z-index: 2147483000; width: 0; height: 0; pointer-events: none; }
+.sc-corner > i { position: absolute; left: 0; top: 0; display: block; border-radius: 50%; will-change: transform, opacity; }
+.sc-corner-flash { background: radial-gradient(circle, rgba(255,255,255,.95), rgba(255,214,120,.55) 22%, rgba(255,90,200,.25) 45%, transparent 70%); }
+.sc-corner > .sc-spark { border-radius: 30%; box-shadow: 0 0 .6em currentColor; }
+.sc-corner > .sc-spark.star { clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%); border-radius: 0; }

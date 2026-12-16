@@ -1,5 +1,14 @@
 [
   {
+    "id": "dvdgrab",
+    "title": "DVD bounce: grab it, corner hits",
+    "items": [
+      "The selection box now moves along with a bouncing item, so you can see and click what is selected.",
+      "Dragging, resizing or rotating a bouncing item stops the bounce right where it is. Just clicking it only selects it. Ctrl+Z brings the bounce back.",
+      "Corner hits: when it bounces exactly into a corner, the corner bursts into colourful sparks. Turn it off with Celebrate corner hits, or press Try the corner effect to see it."
+    ]
+  },
+  {
     "id": "showhide",
     "title": "Show and hide animations",
     "items": [

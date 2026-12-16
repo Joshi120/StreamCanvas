@@ -420,7 +420,8 @@
         for (const it of items) {
           if (!isDvd(it.fx) || !it.visible) continue;
           const key = (!it.fxSolo && it.groupId) || it.id;
-          const g = groups.get(key) || { ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false, rainbow: false };
+          const g = groups.get(key) || { ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false, rainbow: false, corner: false };
+          if (it.fxCorner !== false) g.corner = true;
           if (it.fx === 'dvdrainbow') g.rainbow = true;
           g.ids.push(it.id);
           g.l = Math.min(g.l, it.x); g.t = Math.min(g.t, it.y); g.r = Math.max(g.r, it.x + it.w); g.b = Math.max(g.b, it.y + it.h);
@@ -438,13 +439,15 @@
           if (old) for (const id of old.ids) if (!g.ids.includes(id)) this.clearDvd(id);
           this.movers.set(key, m);
         } else {
-          m.ids = g.ids; m.hue = g.hue; m.rainbow = g.rainbow;
+          m.ids = g.ids; m.hue = g.hue; m.rainbow = g.rainbow; m.corner = g.corner;
           const v = 180 * g.speed;
           m.vx = Math.sign(m.vx) * v; m.vy = Math.sign(m.vy) * v * 0.75;
         }
       }
       if (this.movers.size && !this.fxRaf) { this.fxLast = performance.now(); this.fxRaf = requestAnimationFrame((t) => this.fxTick(t)); }
     },
+    // How far DVD bounce has carried an item from where it is placed, or null.
+    dvdOffset(id) { const rec = this.els.get(id); return rec && rec.dvd ? rec.dvd : null; },
     clearDvd(id) {
       const rec = this.els.get(id);
       if (!rec || !rec.dvd) return;
@@ -457,20 +460,27 @@
       if (!this.movers.size) return;
       const dt = Math.min(0.1, (now - this.fxLast) / 1000);
       this.fxLast = now;
-      const W = this.stageW, H = this.stageH;
+      const W = this.stageW, H = this.stageH, moved = [];
       for (const m of this.movers.values()) {
         const bw = m.r - m.l, bh = m.b - m.t;
-        let bounced = false;
+        let bx = false, by = false;
         if (bw < W) {
           m.x += m.vx * dt;
-          if (m.x < 0) { m.x = -m.x; m.vx = Math.abs(m.vx); bounced = true; }
-          if (m.x > W - bw) { m.x = 2 * (W - bw) - m.x; m.vx = -Math.abs(m.vx); bounced = true; }
+          if (m.x < 0) { m.x = -m.x; m.vx = Math.abs(m.vx); bx = true; }
+          if (m.x > W - bw) { m.x = 2 * (W - bw) - m.x; m.vx = -Math.abs(m.vx); bx = true; }
         }
         if (bh < H) {
           m.y += m.vy * dt;
-          if (m.y < 0) { m.y = -m.y; m.vy = Math.abs(m.vy); bounced = true; }
-          if (m.y > H - bh) { m.y = 2 * (H - bh) - m.y; m.vy = -Math.abs(m.vy); bounced = true; }
+          if (m.y < 0) { m.y = -m.y; m.vy = Math.abs(m.vy); by = true; }
+          if (m.y > H - bh) { m.y = 2 * (H - bh) - m.y; m.vy = -Math.abs(m.vy); by = true; }
         }
+        const bounced = bx || by;
+        // A corner hit: bouncing off one wall while touching the other one (within 1.5% of the stream).
+        if (bounced && m.corner && bw < W && bh < H) {
+          const tol = Math.max(8, 0.015 * Math.min(W, H)), nearX = m.x < tol || m.x > W - bw - tol, nearY = m.y < tol || m.y > H - bh - tol;
+          if ((bx || nearX) && (by || nearY)) this.cornerBurst(m.x < W / 2 - bw / 2 ? 0 : W, m.y < H / 2 - bh / 2 ? 0 : H);
+        }
+        moved.push(...m.ids);
         if (m.rainbow) m.hueDeg = (m.hueDeg + 90 * dt * m.speed) % 360;
         else if (bounced && m.hue) m.hueDeg = (m.hueDeg + 70 + Math.random() * 140) % 360;
         for (const id of m.ids) {
@@ -482,6 +492,35 @@
         }
       }
       this.fxRaf = requestAnimationFrame((t) => this.fxTick(t));
+      if (this.onFrame && moved.length) this.onFrame(moved);
+    },
+    // Corner hit: a flash and a burst of colourful sparks out of the corner (x, y: 0 or the stream size).
+    cornerBurst(x, y) {
+      const now = performance.now();
+      if (now - (this.lastCorner || 0) < 400) return; // a group's members hit at once: one burst
+      this.lastCorner = now;
+      const S = Math.min(this.stageW, this.stageH), el = document.createElement('div');
+      el.className = 'sc-corner';
+      el.style.left = x + 'px'; el.style.top = y + 'px';
+      const sx = x ? -1 : 1, sy = y ? -1 : 1, flash = document.createElement('i');
+      flash.className = 'sc-corner-flash';
+      flash.style.width = flash.style.height = S * 0.9 + 'px';
+      el.appendChild(flash);
+      flash.animate([{ transform: 'translate(-50%, -50%) scale(.1)', opacity: 1 }, { offset: 0.35, opacity: 0.9 }, { transform: 'translate(-50%, -50%) scale(1)', opacity: 0 }], { duration: 1000, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'forwards' });
+      for (let n = 0; n < 36; n++) {
+        const p = document.createElement('i'), a = (Math.random() * 0.5 + (Math.random() * 0.02 - 0.01)) * Math.PI, d = S * (0.18 + Math.random() * 0.42);
+        const dx = Math.cos(a) * d * sx, dy = Math.sin(a) * d * sy, size = S * (0.01 + Math.random() * 0.016), star = n % 3 === 0;
+        p.className = 'sc-spark' + (star ? ' star' : '');
+        p.style.width = p.style.height = size * (star ? 2.2 : 1) + 'px';
+        p.style.background = star ? '#fff' : `hsl(${Math.floor(Math.random() * 360)}, 95%, 62%)`;
+        p.animate([{ transform: 'translate(-50%, -50%) rotate(0deg) scale(1)', opacity: 1 },
+          { offset: 0.7, opacity: 1 },
+          { transform: `translate(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${(dy + S * 0.08).toFixed(1)}px)) rotate(${Math.round(Math.random() * 720 - 360)}deg) scale(.4)`, opacity: 0 }],
+        { duration: 1100 + Math.random() * 700, easing: 'cubic-bezier(.1,.7,.3,1)', fill: 'forwards' });
+        el.appendChild(p);
+      }
+      this.root.appendChild(el);
+      setTimeout(() => el.remove(), 2000);
     },
   });
 

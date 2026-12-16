@@ -195,6 +195,7 @@ function sanitizeItem(it, uid) {
   o.fx = oneOf(it.fx, FX_KINDS, 'none');
   o.fxSpeed = num(it.fxSpeed, 1, 0.1, 10);
   o.fxSolo = bool(it.fxSolo, false); // in a group: move on its own instead of with the group
+  o.fxCorner = bool(it.fxCorner, true); // DVD bounce: a burst when it hits a corner
   o.fxHue = bool(it.fxHue, true); // plain DVD bounce: new colour on every bounce
   // How it comes in and goes out when something shows or hides it.
   o.showIn = oneOf(it.showIn, SHOW_KINDS, 'none');
