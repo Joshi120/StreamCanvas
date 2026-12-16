@@ -1155,7 +1155,11 @@
     const r = viewport.getBoundingClientRect();
     const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
     if (e.shiftKey && !e.ctrlKey) { S.panX -= dy; applyView(); return; }
-    zoomAt(e.clientX - r.left, e.clientY - r.top, Math.pow(2, -dy * (e.ctrlKey ? 0.01 : 0.0025)));
+    // A mouse wheel notch is one even step of 10% (browsers and Windows scaling send 100, 120, 150… per notch).
+    // Touchpads send many small amounts: those zoom smoothly, and a pinch (Ctrl) faster.
+    const notch = !e.ctrlKey && Math.abs(dy) >= 40 && Number.isInteger(dy);
+    const factor = notch ? Math.pow(1.1, -Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy) / 120))) : Math.pow(2, -dy * (e.ctrlKey ? 0.01 : 0.0025));
+    zoomAt(e.clientX - r.left, e.clientY - r.top, factor);
   }, { passive: false });
 
   // ------------------------------------------------------------------ commands

@@ -4,7 +4,8 @@
     "title": "Run timers from the Studio",
     "items": [
       "Every timer has its own controls in Studio → Widgets, like a sound: see it count, type a new time and press Enter, start, pause, reset, or add and take away a minute.",
-      "Timers can be much bigger now: pull the selection box and the numbers grow with it, or set the size up to 500 px."
+      "Timers can be much bigger now: pull the selection box and the numbers grow with it, or set the size up to 500 px.",
+      "Zooming with the mouse wheel goes in even, smaller steps of 10% per notch, so it is easier to land on the size you want."
     ]
   },
   {
