@@ -68,7 +68,7 @@
     const st = status.chat;
     const text = st === 'nochannel' ? 'No Twitch channel set: chat is not read'
       : st === 'unused' ? `Chat of #${ch} is read once a trigger or chat emotes are on`
-      : st === 'live' ? `Reading chat of #${ch}`
+      : st === 'live' ? `Reading chat of #${ch}${status.useSecond ? ' (your second channel)' : ''}`
       : `Connecting to chat of #${ch}… (only while this editor or the OBS overlay is open)`;
     const channelEdit = status.ownChannel ? '' : `
       <label class="row tw-channel" title="Local accounts pick which Twitch chat to read"><span>Channel</span>
@@ -349,7 +349,7 @@
       return;
     }
     if (f.dataset.k === 'chat-channel') {
-      scene().chat = { channel: f.value.trim().toLowerCase().replace(/^.*twitch\.tv\//, '').replace(/[^a-z0-9_]/g, '').slice(0, 25) };
+      scene().chat = { ...scene().chat, channel: f.value.trim().toLowerCase().replace(/^.*twitch\.tv\//, '').replace(/[^a-z0-9_]/g, '').slice(0, 25) };
       if (e.type === 'change') { f.value = scene().chat.channel; SC.save(); }
       return;
     }
@@ -735,7 +735,10 @@
       const { type, ...rest } = msg;
       const first = !statusSeen;
       statusSeen = true;
+      if (rest.second !== status.second || rest.home !== status.home) emoteCache = null; // the emote list covers both channels
       status = rest;
+      SC.S.twitchHome = rest.home || '';
+      SC.updatePreviewPanel();
       renderPanels(false);
       if (first) loadLive();
       return;

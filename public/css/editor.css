@@ -1118,3 +1118,11 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .wg-fold[open] > summary svg { transform: none; }
 .wg-fold > summary small { margin-left: auto; color: var(--muted); font-weight: 500; }
 .wg-fold[open] > summary { margin-bottom: 4px; }
+
+/* Channel switch (one canvas, two Twitch channels) */
+.seg { display: inline-flex; height: 30px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg[hidden] { display: none; }
+.seg button { background: transparent; border: 0; color: var(--muted, #9a9aae); padding: 0 10px; cursor: pointer; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:hover { background: var(--panel-2); color: var(--text); }
+.seg button.on { background: var(--accent-soft); color: var(--text); }

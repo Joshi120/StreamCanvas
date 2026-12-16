@@ -482,7 +482,11 @@ function sanitizeScene(s, uid) {
   };
   // Which Twitch chat to read. Twitch accounts always use their own channel; this is for local accounts.
   const ch = s.chat && typeof s.chat === 'object' ? s.chat : {};
-  out.chat = { channel: str(ch.channel, '', 25).toLowerCase().replace(/[^a-z0-9_]/g, '') };
+  const login = (v) => str(v, '', 25).toLowerCase().replace(/[^a-z0-9_]/g, '');
+  // A second channel (a collab partner, a second account): its emotes are added, and the editor can switch to it.
+  // Only the active channel's chat and events fire triggers.
+  out.chat = { channel: login(ch.channel), second: login(ch.second) };
+  out.chat.useSecond = !!out.chat.second && bool(ch.useSecond, false);
   // Scenes: only the list lives here. The layouts are in scenes.json (see lib/scenes.js).
   out.scenes = [];
   const scseen = new Set();
@@ -990,13 +994,22 @@ function serverChange(uid, mutate) {
 // ---------------------------------------------------------------- Twitch: chat, emotes, triggers
 // A canvas reads its Twitch chat while someone has it open or an OBS overlay is connected,
 // and only if it uses chat (emotes on stream or triggers).
-const channelFor = (uid) => {
+// The canvas's own channel.
+const homeChannel = (uid) => {
   const u = users[uid];
   if (!u) return '';
   if (u.provider === 'twitch') return loginOf(u);
   const sc = getScene(uid);
   return sc.chat.channel || (sc.preview.source === 'twitch' ? sc.preview.channel.toLowerCase() : '');
 };
+// The channel whose chat and events count right now: the second channel while it is switched on.
+const channelFor = (uid) => {
+  if (!users[uid]) return '';
+  const c = getScene(uid).chat;
+  return c.useSecond && c.second ? c.second : homeChannel(uid);
+};
+// Every channel the canvas uses, for emotes.
+const channelsOf = (uid) => [...new Set([channelFor(uid), homeChannel(uid), getScene(uid).chat.second].filter(Boolean))];
 const activeCanvases = () => new Set([...rooms.keys(), ...overlaySockets.keys(), ...overlayStreams.keys()].filter((uid) => (rooms.get(uid)?.size || overlayCount(uid)) && users[uid] && isApproved(users[uid])));
 const chatLastWanted = new Map(); // channel -> time it was last needed (we leave a channel 90 s after that)
 let chatSyncTimer = null;
@@ -1014,7 +1027,7 @@ setInterval(syncChat, 30e3).unref();
 function twitchStatus(uid) {
   const u = users[uid] || {}, ch = channelFor(uid);
   return {
-    channel: ch, ownChannel: u.provider === 'twitch',
+    channel: ch, ownChannel: u.provider === 'twitch', home: homeChannel(uid), second: getScene(uid).chat.second, useSecond: ch !== homeChannel(uid),
     chat: !ch ? 'nochannel' : twitch.chat.isJoined(ch) ? 'live' : 'connecting',
     events: { possible: eventSubPossible && u.provider === 'twitch', connected: !!(u.eventsub && !u.eventsub.revoked),
       votes: !!(u.eventsub && !u.eventsub.revoked && ['channel.poll.begin', 'channel.prediction.begin'].every((t) => (u.eventsub.results || []).some((r) => r.type === t && r.ok))), revoked: !!(u.eventsub && u.eventsub.revoked), results: (u.eventsub && u.eventsub.results) || [] },
@@ -1674,7 +1687,7 @@ async function handleTwitchEvent(uid, ev, simulated = false) {
   if (ev.kind === 'message' && sc.emoteFx.enabled && (overlayCount(uid) || simulated)) {
     const fx = sc.emoteFx;
     const needMap = fx.sources['7tv'] || fx.sources.bttv || fx.sources.ffz;
-    const map = needMap ? await twitch.wordMap(channelFor(uid) || ev.channel).catch(() => null) : null;
+    const map = needMap ? await twitch.wordMap(channelsOf(uid).length ? channelsOf(uid) : [ev.channel]).catch(() => null) : null;
     const found = twitch.emotesInMessage(ev, map, fx.sources).slice(0, fx.perMessage);
     if (found.length) toOverlays(uid, { type: 'emotes', list: found.map((e) => e.url) });
   }
@@ -1762,7 +1775,7 @@ async function feedWidgets(uid, sc, ev, simulated) {
   if (ev.kind === 'message') {
     const chatWidgets = widgetsOf(sc, 'chat');
     if (chatWidgets.length || rooms.get(uid)?.size) {
-      const map = await twitch.wordMap(channelFor(uid) || ev.channel).catch(() => null);
+      const map = await twitch.wordMap(channelsOf(uid).length ? channelsOf(uid) : [ev.channel]).catch(() => null);
       const line = {
         id: ev.id || newKey(6), login: ev.user.login, name: ev.user.name || ev.user.login, color: ev.user.color || '',
         parts: twitch.messageParts(ev, map), action: !!ev.action, at: Date.now(),
@@ -2300,6 +2313,8 @@ async function handle(req, res) {
     if (type !== 'notification' || seenEventIds.has(mid)) return;
     seenEventIds.add(mid);
     if (seenEventIds.size > 5000) seenEventIds.clear();
+    // While the canvas is switched to its second channel, events from its own channel don't count.
+    if (channelFor(owner.id) !== homeChannel(owner.id)) return;
     const vote = twitch.eventSubToVote(body);
     if (vote) { if (isApproved(owner)) setVote(owner.id, vote); return; }
     const ev = twitch.eventSubToEvent(body);
@@ -2501,8 +2516,8 @@ async function handle(req, res) {
     }
     // Twitch: emote list for the picker, connection status, and testing triggers without going live.
     if (sub === '/emotes' && method === 'GET') {
-      const ch = channelFor(ownerId);
-      return sendJson(res, 200, await twitch.emotesFor(ch));
+      const [ch, ...more] = channelsOf(ownerId);
+      return sendJson(res, 200, await twitch.emotesFor(ch || '', more));
     }
     if (sub === '/twitch' && method === 'GET') return sendJson(res, 200, twitchStatus(ownerId));
     if (sub === '/activity' && method === 'GET') return sendJson(res, 200, { entries: getActivity(ownerId).slice(-150) });

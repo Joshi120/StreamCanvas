@@ -1,5 +1,14 @@
 [
   {
+    "id": "secondchannel",
+    "title": "One canvas, two channels",
+    "items": [
+      "Add a second Twitch channel under 2nd channel in the Preview menu (the arrow next to Preview), for example a collab partner. Its emotes are added to yours.",
+      "A switch next to Preview picks which channel is active: its stream shows in the preview, and only its chat fires your triggers and fills the chat box.",
+      "Channel points, follows, polls and predictions still come only from your own channel, and pause while the second channel is active."
+    ]
+  },
+  {
     "id": "timerstudio",
     "title": "Run timers from the Studio",
     "items": [

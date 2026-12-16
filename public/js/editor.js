@@ -2882,9 +2882,53 @@
     $('#pv-capture').textContent = live ? 'Stop' : p.source === 'screen' ? 'Choose window…' : 'Start camera';
     $('#pv-capture-state').textContent = live ? '● live' : '';
     $('#pv-tip').textContent = PREVIEW_TIPS[p.source] || '';
+    if (document.activeElement !== $('#pv-second')) $('#pv-second').value = (S.scene.chat && S.scene.chat.second) || '';
+    updateChannelSwitch();
     $('#btn-preview').classList.toggle('on', p.visible);
     renderPlayerPop();
   }
+  // Second channel: one canvas for two Twitch channels. Only the active one's chat and events count.
+  const chanName = (v) => String(v || '').trim().toLowerCase().replace(/^.*twitch\.tv\//, '').replace(/[^a-z0-9_]/g, '').slice(0, 25);
+  function homeChannel() {
+    const c = S.scene.chat || {}, p = S.scene.preview;
+    return S.twitchHome || c.channel || (p.source === 'twitch' ? p.channel.toLowerCase() : '');
+  }
+  function setChannel(useSecond) {
+    const c = S.scene.chat;
+    if (!c || (useSecond && !c.second)) return;
+    const home = homeChannel();
+    if (!c.channel && home) c.channel = home; // so the canvas still knows its own channel while the preview shows the other one
+    c.useSecond = !!useSecond;
+    if (S.scene.preview.source === 'twitch') S.scene.preview.channel = useSecond ? c.second : home;
+    save();
+    updatePreview();
+    updatePreviewPanel();
+  }
+  function updateChannelSwitch() {
+    const c = S.scene.chat || {}, sw = $('#ch-switch');
+    sw.hidden = !c.second;
+    if (!c.second) return;
+    const html = [[false, homeChannel() || 'Your channel'], [true, c.second]]
+      .map(([v, n]) => `<button class="${!!c.useSecond === v ? 'on' : ''}" data-second="${v ? 1 : 0}">${esc(n)}</button>`).join('');
+    if (sw.innerHTML !== html) sw.innerHTML = html;
+  }
+  $('#ch-switch').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-second]');
+    if (b) setChannel(b.dataset.second === '1');
+  });
+  $('#pv-second').addEventListener('change', (e) => {
+    const c = S.scene.chat || (S.scene.chat = { channel: '' });
+    const v = chanName(e.target.value);
+    if (v && v === homeChannel()) { e.target.value = c.second || ''; toast('That is already your channel', 'warn'); return; }
+    if (c.useSecond) {
+      if (v) { c.second = v; setChannel(true); } else { setChannel(false); c.second = ''; save(); }
+    } else { c.second = v; save(); }
+    e.target.value = v;
+    updatePreviewPanel();
+    if (window.SC && SC.onRender) SC.onRender();
+  });
+  $('#pv-second').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+
   function setPreview(patch) {
     Object.assign(S.scene.preview, patch);
     if (S.capture && S.capture.source !== S.scene.preview.source) stopCapture();
@@ -3302,6 +3346,7 @@
 
   // ------------------------------------------------------------------ shared with studio.js
   window.SC = {
+    updatePreviewPanel: () => updatePreviewPanel(),
     flush: () => flushSave(),
     refreshProps: () => renderProps(),
     clearHistory: () => { S.history = []; S.future = []; updateUndoButtons(); },

@@ -20,6 +20,7 @@
       <button class="btn toggle" id="btn-preview" title="Show / hide the stream preview (H)"><i data-icon="eye"></i><span>Preview</span></button>
       <button class="btn icon toggle-caret" id="btn-preview-menu" title="Preview source (Twitch, screen capture, camera)"><i data-icon="chevron"></i></button>
     </div>
+    <div class="seg" id="ch-switch" hidden title="Which channel counts right now: its chat and events fire triggers, and its stream shows in the preview"></div>
     <button class="btn" id="btn-player" title="Player controls: play, sound, quality, reload"><i data-icon="play"></i><span>Player</span></button>
   </div>
 
@@ -123,6 +124,7 @@
         </select>
       </label>
       <label class="row" id="pv-channel-row"><span>Channel</span><input type="text" id="pv-channel" placeholder="channel name" spellcheck="false"></label>
+      <label class="row" id="pv-second-row" title="A second Twitch channel, like a collab partner. Its emotes are added, and you can switch to it in the top bar."><span>2nd channel</span><input type="text" id="pv-second" placeholder="none" spellcheck="false" maxlength="25"></label>
       <label class="row" id="pv-device-row"><span>Camera</span><select id="pv-device"><option value="">Default camera</option></select></label>
       <div class="row" id="pv-capture-row">
         <button class="btn small" id="pv-capture">Start capture</button>
