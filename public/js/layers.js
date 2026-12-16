@@ -49,7 +49,7 @@
   function render(force) {
     btn.classList.toggle('on', open);
     panel.hidden = !open;
-    if (!open) return;
+    if (!open || !S.scene) return; // the canvas is still loading
     const sig = JSON.stringify([S.scene.items.map((i) => [i.id, i.name, i.visible, i.locked, i.groupId, i.type, SC.offStage(i), i.pinned]), S.scene.groups, S.sel, query, renaming]);
     if (!force && sig === lastSig) return;
     lastSig = sig;

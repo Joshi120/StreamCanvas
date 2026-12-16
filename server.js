@@ -197,6 +197,7 @@ function sanitizeItem(it, uid) {
   o.fxSpeed = num(it.fxSpeed, 1, 0.1, 10);
   o.fxSolo = bool(it.fxSolo, false); // in a group: move on its own instead of with the group
   // DVD bounce corner hit: the built-in sparks, your own "DVD corner hit" triggers, both, or nothing.
+  o.cornerLuck = oneOf(it.cornerLuck, ['real', 'some', 'often'], 'some'); // how often it heads for a corner by itself
   o.cornerMode = oneOf(it.cornerMode, ['both', 'sparks', 'trigger', 'none'], it.fxCorner === false ? 'trigger' : 'both');
   o.fxHue = bool(it.fxHue, true); // plain DVD bounce: new colour on every bounce
   // How it comes in and goes out when something shows or hides it.

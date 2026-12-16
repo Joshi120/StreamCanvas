@@ -420,8 +420,9 @@
         for (const it of items) {
           if (!isDvd(it.fx) || !it.visible) continue;
           const key = (!it.fxSolo && it.groupId) || it.id;
-          const g = groups.get(key) || { ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false, rainbow: false, corner: false };
+          const g = groups.get(key) || { ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false, rainbow: false, corner: false, aim: 0 };
           if (['both', 'sparks'].includes(it.cornerMode || 'both')) g.corner = true;
+          g.aim = Math.max(g.aim, AIM[it.cornerLuck] ?? AIM.some);
           if (it.fx === 'dvdrainbow') g.rainbow = true;
           g.ids.push(it.id);
           g.l = Math.min(g.l, it.x); g.t = Math.min(g.t, it.y); g.r = Math.max(g.r, it.x + it.w); g.b = Math.max(g.b, it.y + it.h);
@@ -435,13 +436,12 @@
           // New, or moved/resized in the editor: start again from where it is placed.
           const old = m;
           const v = 180 * g.speed;
-          m = { ...g, x: g.l, y: g.t, vx: old ? Math.sign(old.vx) * v : v, vy: old ? Math.sign(old.vy) * v : v * 0.75, hueDeg: old ? old.hueDeg : 0 };
+          m = { ...g, x: g.l, y: g.t, vx: old ? Math.sign(old.vx) * v : v, vy: old ? Math.sign(old.vy) * v * 0.75 : v * 0.75, hueDeg: old ? old.hueDeg : 0 };
           if (old) for (const id of old.ids) if (!g.ids.includes(id)) this.clearDvd(id);
           this.movers.set(key, m);
         } else {
-          m.ids = g.ids; m.hue = g.hue; m.rainbow = g.rainbow; m.corner = g.corner;
-          const v = 180 * g.speed;
-          m.vx = Math.sign(m.vx) * v; m.vy = Math.sign(m.vy) * v * 0.75;
+          m.ids = g.ids; m.hue = g.hue; m.rainbow = g.rainbow; m.corner = g.corner; m.aim = g.aim;
+          if (m.speed !== g.speed) { const v = 180 * g.speed; m.speed = g.speed; m.vx = Math.sign(m.vx) * v; m.vy = Math.sign(m.vy) * v * 0.75; }
         }
       }
       if (this.movers.size && !this.fxRaf) { this.fxLast = performance.now(); this.fxRaf = requestAnimationFrame((t) => this.fxTick(t)); }
@@ -462,27 +462,7 @@
       this.fxLast = now;
       const W = this.stageW, H = this.stageH, moved = [];
       for (const m of this.movers.values()) {
-        const bw = m.r - m.l, bh = m.b - m.t;
-        let bx = false, by = false;
-        if (bw < W) {
-          m.x += m.vx * dt;
-          if (m.x < 0) { m.x = -m.x; m.vx = Math.abs(m.vx); bx = true; }
-          if (m.x > W - bw) { m.x = 2 * (W - bw) - m.x; m.vx = -Math.abs(m.vx); bx = true; }
-        }
-        if (bh < H) {
-          m.y += m.vy * dt;
-          if (m.y < 0) { m.y = -m.y; m.vy = Math.abs(m.vy); by = true; }
-          if (m.y > H - bh) { m.y = 2 * (H - bh) - m.y; m.vy = -Math.abs(m.vy); by = true; }
-        }
-        const bounced = bx || by;
-        // A corner hit: bouncing off one wall while touching the other one (within 1.5% of the stream).
-        if (bounced && bw < W && bh < H) {
-          const tol = Math.max(8, 0.015 * Math.min(W, H)), nearX = m.x < tol || m.x > W - bw - tol, nearY = m.y < tol || m.y > H - bh - tol;
-          if ((bx || nearX) && (by || nearY)) {
-            if (m.corner) this.cornerBurst(m.x < W / 2 - bw / 2 ? 0 : W, m.y < H / 2 - bh / 2 ? 0 : H);
-            if (this.onCorner) this.onCorner(m.ids); // the overlay tells the server: triggers can react
-          }
-        }
+        const bounced = this.dvdStep(m, dt, W, H);
         moved.push(...m.ids);
         if (m.rainbow) m.hueDeg = (m.hueDeg + 90 * dt * m.speed) % 360;
         else if (bounced && m.hue) m.hueDeg = (m.hueDeg + 70 + Math.random() * 140) % 360;
@@ -496,6 +476,47 @@
       }
       this.fxRaf = requestAnimationFrame((t) => this.fxTick(t));
       if (this.onFrame && moved.length) this.onFrame(moved);
+    },
+    // Moves one bouncer by dt seconds, wall hit by wall hit, at the exact moment of each hit (not per frame).
+    // A corner hit is both walls at the same moment, to the pixel. Returns whether it bounced.
+    dvdStep(m, dt, W, H) {
+      const Lx = W - (m.r - m.l), Ly = H - (m.b - m.t), fx = Lx > 0, fy = Ly > 0;
+      let left = dt, bounced = false;
+      for (let n = 0; n < 8 && left > 0; n++) {
+        const tx = fx && m.vx ? (m.vx > 0 ? Lx - m.x : -m.x) / m.vx : Infinity;
+        const ty = fy && m.vy ? (m.vy > 0 ? Ly - m.y : -m.y) / m.vy : Infinity;
+        const t = Math.max(0, Math.min(left, tx, ty));
+        if (fx) m.x += m.vx * t;
+        if (fy) m.y += m.vy * t;
+        left -= t;
+        // At a wall, and the other one less than half a pixel away (moving into it): that is the corner.
+        const atX = fx && t >= tx - 1e-9, atY = fy && t >= ty - 1e-9;
+        if (!atX && !atY) break;
+        const hitX = atX || (fy && atY && fx && Math.abs(m.vx * (tx - t)) < 0.5);
+        const hitY = atY || (fx && atX && fy && Math.abs(m.vy * (ty - t)) < 0.5);
+        if (hitX) { m.x = m.vx > 0 ? Lx : 0; m.vx = -m.vx; }
+        if (hitY) { m.y = m.vy > 0 ? Ly : 0; m.vy = -m.vy; }
+        bounced = true;
+        if (hitX && hitY) {
+          if (m.corner) this.cornerBurst(m.x ? W : 0, m.y ? H : 0);
+          if (this.onCorner) this.onCorner(m.ids); // the overlay tells the server: triggers can react
+          m.vy = Math.sign(m.vy) * Math.abs(m.vx) * 0.75; // back to its normal angle
+        } else if (hitX && fy) this.aimCorner(m, Lx, Ly);
+      }
+      return bounced;
+    },
+    // Now and then (how often: the item's "Corner hits" setting) the bounce sets its angle so that it reaches the
+    // far wall exactly in a corner. Otherwise it keeps its normal angle, and corners are as rare as on TV.
+    aimCorner(m, Lx, Ly) {
+      const ax = Math.abs(m.vx), norm = ax * 0.75, sy = Math.sign(m.vy) || 1;
+      if (!(m.aim > 0) || Math.random() >= m.aim) { m.vy = sy * norm; return; }
+      const time = Lx / ax, wall = sy > 0 ? Ly - m.y : m.y;
+      let best = 0;
+      for (let k = 0; k < 6; k++) { // reach a wall after k bounces off the others, at an angle close to the normal one
+        const v = (wall + k * Ly) / time;
+        if (v >= ax * 0.45 && v <= ax * 1.15 && (!best || Math.abs(v - norm) < Math.abs(best - norm))) best = v;
+      }
+      m.vy = sy * (best || norm);
     },
     // Corner hit: a flash and a burst of colourful sparks out of the corner (x, y: 0 or the stream size).
     cornerBurst(x, y) {
@@ -540,6 +561,7 @@
     drop: { in: (u) => ({ y: Math.min(0, -u.b) }), out: (u, W, H) => ({ y: Math.max(0, H - u.t) }) },
     spin: { in: () => ({ o: 0, s: 0.05, r: -270 }), out: () => ({ o: 0, s: 0.05, r: 270 }) },
   };
+  const AIM = { real: 0, some: 0.12, often: 0.4 }; // chance per bounce off a side wall to head for a corner
   const DROP = [[0, 1], [0.42, 0], [0.6, 0.16], [0.76, 0], [0.88, 0.04], [1, 0]]; // [time, how far up]: lands and bounces twice
   Object.assign(SceneRenderer.prototype, {
     // Finds what was just shown or hidden. Returns the items to draw.

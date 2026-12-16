@@ -1169,7 +1169,7 @@
 
   // ------------------------------------------------------------------ commands
   function newItem(fields) {
-    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, fx: 'none', fxSpeed: 1, fxHue: true, cornerMode: 'both', showIn: 'none', showOut: 'none', showTime: 0.6, ...fields };
+    return { id: rid(), x: 0, y: 0, w: 100, h: 100, rotation: 0, opacity: 1, visible: true, locked: false, flipX: false, flipY: false, fx: 'none', fxSpeed: 1, fxHue: true, cornerMode: 'both', cornerLuck: 'some', showIn: 'none', showOut: 'none', showTime: 0.6, ...fields };
   }
   function addItem(it, zone) {
     mutate(() => S.scene.items.push(it));
@@ -2451,6 +2451,7 @@
         if (fxv.startsWith('dvd')) {
           const cm = it.cornerMode || 'both', mine = (S.scene.triggers || []).some((t) => t.on === 'corner' && (!t.match || t.match === 'item:' + it.id || (it.groupId && t.match === 'group:' + it.groupId)));
           h += `<label class="row"><span>Corner hit</span><select data-key="cornerMode" data-kind="text">${[['both', 'Sparks and my triggers'], ['sparks', 'Sparks only'], ['trigger', 'My triggers only'], ['none', 'Nothing']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
+          h += `<label class="row"><span>Corners</span><select data-key="cornerLuck" data-kind="text">${[['real', 'As rare as on TV'], ['some', 'Now and then'], ['often', 'Often']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
           if (cm !== 'sparks' && cm !== 'none') h += mine ? '<p class="tip">Your “DVD corner hit” triggers run on a corner hit. Change them in Studio → Triggers.</p>'
             : `<p class="tip">No trigger reacts to this yet.</p><div class="btnrow">${btn('cornerTrigger', 'plus', 'Make a trigger in Studio → Triggers for when this hits a corner', 'Make a corner trigger')}</div>`;
           if (cm === 'both' || cm === 'sparks') h += `<div class="btnrow">${btn('cornerDemo', 'play', 'Show the sparks here once', 'Try the sparks')}</div>`;
