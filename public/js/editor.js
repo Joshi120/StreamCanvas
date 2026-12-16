@@ -1150,15 +1150,16 @@
     return { dx: sx ? sx.d : 0, dy: sy ? sy.d : 0, guides };
   }
 
+  const zoomStep = () => clamp(Number(localStorage.getItem('sc-zoom-step')) || 10, 2, 50); // % per wheel notch, per person
   viewport.addEventListener('wheel', (e) => {
     e.preventDefault();
     const r = viewport.getBoundingClientRect();
     const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
     if (e.shiftKey && !e.ctrlKey) { S.panX -= dy; applyView(); return; }
-    // A mouse wheel notch is one even step of 10% (browsers and Windows scaling send 100, 120, 150… per notch).
+    // A mouse wheel notch is one even step, 10% unless you set it in Settings → Mouse and zoom (browsers and Windows scaling send 100, 120, 150… per notch).
     // Touchpads send many small amounts: those zoom smoothly, and a pinch (Ctrl) faster.
     const notch = !e.ctrlKey && Math.abs(dy) >= 40 && Number.isInteger(dy);
-    const factor = notch ? Math.pow(1.1, -Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy) / 120))) : Math.pow(2, -dy * (e.ctrlKey ? 0.01 : 0.0025));
+    const factor = notch ? Math.pow(1 + zoomStep() / 100, -Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy) / 120))) : Math.pow(2, -dy * (e.ctrlKey ? 0.01 : 0.0025));
     zoomAt(e.clientX - r.left, e.clientY - r.top, factor);
   }, { passive: false });
 
@@ -3107,6 +3108,12 @@
         <div id="set-custom"><div class="st-line st-gap"><label>Width <input type="number" id="set-w" min="16" max="8192"></label><label>Height <input type="number" id="set-h" min="16" max="8192"></label></div></div>
         <label class="st-check"><input type="checkbox" id="set-scale" checked><span><b>Scale everything to match</b><small>Keeps your layout. Without it, things stay where they are.</small></span></label>
         <div class="st-line"><button class="btn primary" id="set-apply">Change size</button><span class="st-hint" id="set-state"></span></div>`],
+      ['mouse', 'sliders', 'Mouse and zoom', `
+        <h3>Mouse and zoom</h3>
+        <p class="st-lead">How far one notch of the scroll wheel zooms. Only for you, on this computer. Touchpads zoom smoothly either way.</p>
+        <label class="st-label" for="set-zstep">Zoom per notch</label>
+        <div class="st-line"><input type="range" id="set-zstep" min="2" max="50" step="1" value="${zoomStep()}"><output id="set-zstep-out" class="st-out">${zoomStep()}%</output><button class="btn" id="set-zstep-reset">Reset</button></div>
+        <p class="st-hint">Smaller is finer, larger gets around faster. 10% is the default.</p>`],
       ['keys', 'list', 'Shortcuts', `
         <h3>Shortcuts</h3>
         <div class="st-keys">${keys.map(([t, l]) => `<section><h4>${t}</h4><dl>${l.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></section>`).join('')}</div>`],
@@ -3133,6 +3140,10 @@
       if (!b) return;
       if (b.dataset.page) go(b.dataset.page); else { root._close(null); $('#' + b.dataset.go).click(); }
     });
+    const zs = q('#set-zstep');
+    const zset = (v) => { localStorage.setItem('sc-zoom-step', v); zs.value = v; q('#set-zstep-out').textContent = v + '%'; };
+    zs.addEventListener('input', () => zset(zs.value));
+    q('#set-zstep-reset').addEventListener('click', () => zset(10));
     // Enter in a field does that field's button, it never closes the window.
     root.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;

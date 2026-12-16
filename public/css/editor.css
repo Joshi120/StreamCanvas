@@ -1105,3 +1105,6 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .wg-list .ibtn.go { background: var(--accent); color: #fff; }
 .wg-list .ibtn.go:hover { background: var(--accent-2, #a970ff); color: #fff; }
 .wg-list .ibtn.go.on { background: var(--line); color: var(--text); }
+
+#set-zstep { flex: 1; accent-color: var(--accent); }
+.st-out { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }

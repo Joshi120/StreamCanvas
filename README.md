@@ -77,7 +77,7 @@ The whole middle of the page is the canvas. The purple frame is your stream: any
 
 | Action | How |
 |---|---|
-| Zoom | Mouse wheel (10% per notch; touchpads zoom smoothly), as far out or in as you like. **F** = zoom to the stream, **Shift+F** = show everything including storage |
+| Zoom | Mouse wheel (10% per notch, change it under **Settings → Mouse and zoom**; touchpads zoom smoothly), as far out or in as you like. **F** = zoom to the stream, **Shift+F** = show everything including storage |
 | Pan | Right or middle drag, or Space + drag |
 | Add media | Drag and drop files, paste with Ctrl+V, use **Import**, or **From URL** for a web link. Sound files go to the Studio |
 | Library | **Library** in the toolbar holds everything you ever uploaded (images, GIFs, videos, sounds), used or not. Search, filter, click to put it in New media (sounds go to the Studio) or drag it onto the canvas. Rename and delete there; deleting something that is still used asks first and removes it from the canvas too. Files are only deleted from storage in the Library |
