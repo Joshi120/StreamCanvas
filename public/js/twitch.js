@@ -619,14 +619,18 @@
     if (e.key === 'Escape') { e.target.blur(); renderPanels(true); }
   });
   $('#panel-widgets').addEventListener('change', (e) => { if (e.target.matches('.wg-len')) setLength(e.target); });
+  // The list of widgets to add folds away. Open until you have one, then the way you last left it.
+  const addOpen = (list) => { const v = localStorage.getItem('sc-widgets-add-open'); return v === null ? !list.length : v === '1'; };
+  $('#panel-widgets').addEventListener('toggle', (e) => { if (e.target.matches('.wg-fold')) localStorage.setItem('sc-widgets-add-open', e.target.open ? '1' : '0'); }, true);
   function renderWidgets() {
     const list = scene().items.filter((i) => i.type === 'widget');
     const sel = new Set(SC.S.sel || []);
     $('#panel-widgets').innerHTML = `
       <div class="studio-head">${chatLine()}<p class="tw-note" style="margin:0">Widgets are fed live from your chat and Twitch events. Like everything else they land in New media: drag them into the stream frame.</p></div>
       <div class="tw-scroll">
+        <details class="wg-fold" ${addOpen(list) ? 'open' : ''}><summary>${I('chevronDown', 14)}<span>Add a widget</span><small>${Object.keys(WIDGETS).length}</small></summary>
         <div class="wg-add">${Object.entries(WIDGETS).map(([k, w]) => `<button class="wg-card" data-add="${k}">
-          <span class="wg-ic">${I(w.icon, 18)}</span><span class="wg-tx"><b>${w.title}</b><small>${w.text}</small></span><span class="wg-plus">${I('plus', 16)}</span></button>`).join('')}</div>
+          <span class="wg-ic">${I(w.icon, 18)}</span><span class="wg-tx"><b>${w.title}</b><small>${w.text}</small></span><span class="wg-plus">${I('plus', 16)}</span></button>`).join('')}</div></details>
         <div class="trig-actions-head">On your canvas</div>
         ${list.length ? `<ul class="wg-list">${list.map((it) => `<li class="${sel.has(it.id) ? 'sel' : ''}" data-id="${it.id}">
           <span class="kind">${I(WIDGETS[it.widget].icon, 14)}</span>

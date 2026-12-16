@@ -1109,3 +1109,12 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 
 #set-zstep { flex: 1; accent-color: var(--accent); }
 .st-out { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+.wg-fold { margin-bottom: 6px; }
+.wg-fold > summary { display: flex; align-items: center; gap: 8px; padding: 8px 6px; border-radius: 8px; cursor: pointer; list-style: none; font-weight: 600; user-select: none; }
+.wg-fold > summary::-webkit-details-marker { display: none; }
+.wg-fold > summary:hover { background: var(--panel-2); }
+.wg-fold > summary svg { color: var(--muted); transition: transform .15s; transform: rotate(-90deg); }
+.wg-fold[open] > summary svg { transform: none; }
+.wg-fold > summary small { margin-left: auto; color: var(--muted); font-weight: 500; }
+.wg-fold[open] > summary { margin-bottom: 4px; }
