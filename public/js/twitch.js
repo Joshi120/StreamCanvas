@@ -392,7 +392,7 @@
   for (const p of ['#panel-triggers', '#panel-emotes', '#panel-widgets', '#panel-live']) $(p).addEventListener('keydown', (e) => { if (e.target.matches('input, select, textarea')) e.stopPropagation(); });
 
   // ------------------------------------------------------------ emotes tab
-  const STYLES = { rise: 'Float up', rain: 'Rain down', bounce: 'Bounce around', pop: 'Pop in place' };
+  const STYLES = { rise: 'Float up', rain: 'Rain down', bounce: 'Bounce around', pop: 'Pop in place', slide: 'Slide along the bottom' };
   const SOURCES = { twitch: 'Twitch', '7tv': '7TV', bttv: 'BetterTTV', ffz: 'FrankerFaceZ' };
   function renderEmotes() {
     const f = fx();
@@ -404,8 +404,12 @@
       </div>
       <div class="tw-scroll fx-body">
         <label class="row"><span>Style</span><select data-f="style">${Object.entries(STYLES).map(([v, l]) => opt(v, l, f.style)).join('')}</select></label>
+        <div class="fx-slide" ${f.style === 'slide' ? '' : 'hidden'}>
+          <label class="row"><span>Direction</span><select data-f="slideDir">${opt('rtl', 'Right to left', f.slideDir)}${opt('ltr', 'Left to right', f.slideDir)}</select></label>
+          <label class="row" title="How far above the bottom edge the line runs"><span>Height</span><input type="range" data-f="slideBottom" min="0" max="60" step="1" value="${f.slideBottom || 0}"><output>${f.slideBottom || 0}%</output></label>
+        </div>
         <label class="row"><span>Size</span><input type="range" data-f="size" min="24" max="320" step="4" value="${f.size}"><output>${f.size}px</output></label>
-        <label class="row"><span>Duration</span><input type="range" data-f="duration" min="1" max="20" step="0.5" value="${f.duration}"><output>${f.duration}s</output></label>
+        <label class="row" title="${f.style === 'slide' ? 'How long one emote takes to cross the stream' : 'How long each emote stays'}"><span>Duration</span><input type="range" data-f="duration" min="1" max="20" step="0.5" value="${f.duration}"><output>${f.duration}s</output></label>
         <label class="row" title="Most emotes shown from one chat message"><span>Per message</span><input type="range" data-f="perMessage" min="1" max="15" step="1" value="${f.perMessage}"><output>${f.perMessage}</output></label>
         <label class="row" title="Never more than this many on screen at once"><span>On screen</span><input type="range" data-f="maxOnScreen" min="5" max="200" step="5" value="${f.maxOnScreen}"><output>${f.maxOnScreen}</output></label>
         <div class="trig-actions-head">Emotes from</div>
@@ -422,10 +426,10 @@
     if (el.dataset.f) {
       const k = el.dataset.f;
       if (k === 'enabled') f.enabled = el.checked;
-      else if (k === 'style') f.style = el.value;
+      else if (k === 'style' || k === 'slideDir') { f[k] = el.value; if (k === 'style') ePanel.querySelector('.fx-slide').hidden = el.value !== 'slide'; }
       else f[k] = Number(el.value);
       const out = el.parentElement.querySelector('output');
-      if (out) out.textContent = f[k] + (k === 'size' ? 'px' : k === 'duration' ? 's' : '');
+      if (out) out.textContent = f[k] + (k === 'size' ? 'px' : k === 'duration' ? 's' : k === 'slideBottom' ? '%' : '');
     } else if (el.dataset.src) f.sources[el.dataset.src] = el.checked;
     else return;
     SC.save();
@@ -445,7 +449,11 @@
         // Prefer the channel's own emotes.
         const own = src.filter((x) => x.scope === 'channel');
         const from = own.length >= 3 ? own : src;
-        const pick = Array.from({ length: Math.min(8, f.maxOnScreen) }, () => from[Math.floor(Math.random() * from.length)].url);
+        const solid = from.filter((x) => !x.zw), zw = src.filter((x) => x.zw);
+        const pool2 = solid.length ? solid : from;
+        const pick = Array.from({ length: Math.min(8, f.maxOnScreen) }, () => pool2[Math.floor(Math.random() * pool2.length)].url);
+        // Show a combined emote too, if the channel has a zero-width one.
+        if (zw.length) pick[1] = [pick[1] || pick[0], zw[Math.floor(Math.random() * zw.length)].url];
         const r = await api('/emotes/test', { method: 'POST', body: { list: pick } });
         if (!r.overlays) SC.toast('No OBS overlay is open, so nothing shows right now', 'warn', 3000);
       } catch (err) { SC.toast(err.message, 'error'); }
@@ -468,7 +476,7 @@
     const conv = (set, scope) => ((set && set.emotes) || []).map((e) => {
       const d = e.data || {};
       const host = d.host && d.host.url ? 'https:' + d.host.url : `https://cdn.7tv.app/emote/${e.id}`;
-      return { provider: '7tv', scope, code: e.name, url: host + '/4x.webp', thumb: host + '/1x.webp', animated: !!d.animated };
+      return { provider: '7tv', scope, code: e.name, url: host + '/4x.webp', thumb: host + '/1x.webp', animated: !!d.animated, ...(((e.flags || 0) & 1) || ((d.flags || 0) & 256) ? { zw: true } : {}) };
     });
     const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const [ch, gl] = await Promise.all([j.twitchId ? get('https://7tv.io/v3/users/twitch/' + j.twitchId) : null, get('https://7tv.io/v3/emote-sets/global')]);
@@ -667,7 +675,7 @@
     return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
   function lineHtml(l) {
-    const body = l.parts.map((p) => (p.e ? `<img class="lc-emote" src="${esc(p.e)}" alt="${esc(p.c)}" title="${esc(p.c)}">` : esc(p.t))).join('');
+    const body = l.parts.map((p) => (p.e ? (p.o && p.o.length ? `<span class="sc-stack" title="${esc(p.c)}"><img class="lc-emote" src="${esc(p.e)}" alt="${esc(p.c)}">${p.o.map((u) => `<img class="lc-emote" src="${esc(u)}" alt="">`).join('')}</span>` : `<img class="lc-emote" src="${esc(p.e)}" alt="${esc(p.c)}" title="${esc(p.c)}">`) : esc(p.t))).join('');
     const badge = l.badges && l.badges.includes('broadcaster') ? '<span class="lc-b bc" title="Streamer">●</span>' : l.badges && l.badges.includes('moderator') ? '<span class="lc-b md" title="Moderator">●</span>' : l.badges && l.badges.includes('vip') ? '<span class="lc-b vp" title="VIP">●</span>' : '';
     return `<div class="lc-line" data-id="${esc(l.id)}">${badge}<b style="color:${esc(l.color || '#a970ff')}">${esc(l.name)}</b>${l.action ? ' ' : ': '}<span${l.action ? ' class="lc-act"' : ''}>${body}</span></div>`;
   }

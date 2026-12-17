@@ -133,7 +133,7 @@ The **Widgets** tab adds built-in widgets to your canvas. Like other new items t
 
 | Widget | What it does |
 |---|---|
-| Chat box | Your Twitch chat on stream, with Twitch, 7TV, BetterTTV and FrankerFaceZ emotes as images. Set the number of lines and an optional fade-out; hides !commands and bots (list them under **Hide**). Deleted messages and timed-out or banned viewers disappear |
+| Chat box | Your Twitch chat on stream, with Twitch, 7TV, BetterTTV and FrankerFaceZ emotes as images. Zero-width emotes are stacked on the emote before them. Set the number of lines and an optional fade-out; hides !commands and bots (list them under **Hide**). Deleted messages and timed-out or banned viewers disappear |
 | Alerts | Follows, subs, gift subs, raids, cheers and channel points (each can be switched off), one after another. Write your own text with {name}, {amount} and {reward}. **Set up alerts…** gives each kind its own picture, GIF or video, sound, volume and length, plus special alerts from an amount (bits, gifts, raid viewers, sub months) or for one channel point reward. The highest amount that fits wins; what a special alert leaves empty comes from the normal one. Sounds play through the overlay and follow the Studio's Master volume |
 | Shoutouts | A mod or you types `!so name` (the command can be changed): the channel's avatar, name and last game appear for a few seconds |
 | Goal bar | A follower, sub (gift subs count) or bits goal that fills up by itself, or a manual one with +, − and Reset |
@@ -169,7 +169,9 @@ Triggers run on the server, so they work while the editor is closed, as long as 
 
 ### Emotes on stream
 
-The **Emotes** tab makes emotes your viewers post in chat (Twitch, 7TV, BetterTTV, FrankerFaceZ) fly across the stream: float up, rain down, bounce around or pop in place. Set the size, duration, how many per message and the most on screen at once, and which emote sources count. **Test on stream** sends a few to the overlay even while it is switched off.
+The **Emotes** tab makes emotes your viewers post in chat (Twitch, 7TV, BetterTTV, FrankerFaceZ) fly across the stream: float up, rain down, bounce around, pop in place or **slide along the bottom**. Slide runs them in a line, one after the other without overlapping, right to left or left to right, at a **Height** above the bottom edge (percent of the stream); **Duration** is then how long one emote takes to cross. Set the size, duration, how many per message and the most on screen at once, and which emote sources count. **Test on stream** sends a few to the overlay even while it is switched off, with a combined emote if your channel has one.
+
+Zero-width emotes (7TV zero-width emotes, FrankerFaceZ overlay emotes and BetterTTV's cvMask, cvHazmat, SoSnowy, IceCold, SantaHat, TopHat, ReinDeer and CandyCane) sit on top of the emote right before them, like `catJAM SnowTime`: they move as one on stream and show stacked in the chat box and the Live tab. Up to four can sit on one emote. On their own they show as a normal emote.
 
 Content types on the canvas: images (PNG, JPG, WebP, SVG, AVIF), animated GIF/APNG/WebP, videos (MP4, WebM, including WebM with transparency; each has its own volume), text (any Google Font name works), shapes, and browser sources (alert boxes, chat widgets).
 

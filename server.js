@@ -475,7 +475,9 @@ function sanitizeScene(s, uid) {
   const fx = s.emoteFx && typeof s.emoteFx === 'object' ? s.emoteFx : {};
   const src = fx.sources && typeof fx.sources === 'object' ? fx.sources : {};
   out.emoteFx = {
-    enabled: bool(fx.enabled, false), style: oneOf(fx.style, ['rise', 'rain', 'bounce', 'pop'], 'rise'),
+    enabled: bool(fx.enabled, false), style: oneOf(fx.style, ['rise', 'rain', 'bounce', 'pop', 'slide'], 'rise'),
+    // Slide: a line of emotes along the bottom, this way, this far up (percent of the stream's height).
+    slideDir: oneOf(fx.slideDir, ['ltr', 'rtl'], 'rtl'), slideBottom: Math.round(num(fx.slideBottom, 3, 0, 90)),
     size: Math.round(num(fx.size, 96, 16, 512)), duration: num(fx.duration, 6, 1, 60),
     perMessage: Math.round(num(fx.perMessage, 5, 1, 30)), maxOnScreen: Math.round(num(fx.maxOnScreen, 60, 1, 400)),
     sources: { twitch: bool(src.twitch, true), '7tv': bool(src['7tv'], true), bttv: bool(src.bttv, true), ffz: bool(src.ffz, true) },
@@ -1689,7 +1691,7 @@ async function handleTwitchEvent(uid, ev, simulated = false) {
     const needMap = fx.sources['7tv'] || fx.sources.bttv || fx.sources.ffz;
     const map = needMap ? await twitch.wordMap(channelsOf(uid).length ? channelsOf(uid) : [ev.channel]).catch(() => null) : null;
     const found = twitch.emotesInMessage(ev, map, fx.sources).slice(0, fx.perMessage);
-    if (found.length) toOverlays(uid, { type: 'emotes', list: found.map((e) => e.url) });
+    if (found.length) toOverlays(uid, { type: 'emotes', list: found.map((e) => (e.over.length ? [e.url, ...e.over] : e.url)) });
   }
   return fired;
 }
@@ -2642,7 +2644,9 @@ async function handle(req, res) {
     }
     if (sub === '/emotes/test' && method === 'POST') {
       const b = await readJsonBody(req, 64 * 1024);
-      const list = (Array.isArray(b.list) ? b.list : []).map(httpUrl).filter(Boolean).slice(0, 30);
+      // An entry is an emote's address, or a list: the emote and the zero-width emotes on top of it.
+      const list = (Array.isArray(b.list) ? b.list : []).map((x) => (Array.isArray(x) ? x.slice(0, 5).map(httpUrl).filter(Boolean) : httpUrl(x)))
+        .filter((x) => x && x.length).map((x) => (Array.isArray(x) && x.length === 1 ? x[0] : x)).slice(0, 30);
       if (list.length) toOverlays(ownerId, { type: 'emotes', list });
       return sendJson(res, 200, { ok: true, overlays: overlayCount(ownerId) });
     }

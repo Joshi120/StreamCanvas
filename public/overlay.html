@@ -12,7 +12,9 @@
   #status { position: fixed; left: 8px; bottom: 8px; font: 12px system-ui; color: #fff; background: rgba(0,0,0,.6); padding: 4px 8px; border-radius: 4px; display: none; }
   body.debug #status { display: block; }
   #fx { position: absolute; inset: 0; pointer-events: none; z-index: 2147483000; }
-  #fx img { position: absolute; left: 0; top: 0; will-change: transform, opacity; user-select: none; }
+  #fx .fx-e { position: absolute; left: 0; top: 0; will-change: transform, opacity; user-select: none; }
+  /* The emote, with any zero-width emotes stacked on top, centred */
+  #fx .fx-e img { position: absolute; left: 50%; top: 0; height: 100%; transform: translateX(-50%); }
 </style>
 </head>
 <body>
@@ -87,20 +89,39 @@
 
   // ---- Chat emotes flying across the stream (Studio → Emotes).
   const rnd = (a, b) => a + Math.random() * (b - a);
-  function spawnEmote(url) {
+  let slideFree = 0; // slide: when the entrance edge is free for the next emote in line
+  // entry: an emote's address, or [emote, zero-width emotes on top of it…]
+  function spawnEmote(entry) {
     const fx = emoteFx;
     if (!fx || fxLayer.childElementCount >= fx.maxOnScreen) return;
+    const urls = Array.isArray(entry) ? entry : [entry];
+    const el = document.createElement('div');
+    el.className = 'fx-e';
     const img = new Image();
     img.alt = '';
-    img.onerror = () => img.remove();
+    img.onerror = () => el.remove();
     img.onload = () => {
-      const size = fx.size, ms = fx.duration * 1000;
+      const size = fx.size;
+      let ms = fx.duration * 1000, delay = 0;
       const ratio = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1;
       const w = ratio >= 1 ? size : size * ratio, h = ratio >= 1 ? size / ratio : size;
-      img.style.width = w + 'px';
-      img.style.height = h + 'px';
+      el.style.width = w + 'px';
+      el.style.height = h + 'px';
+      el.appendChild(img);
+      for (const u of urls.slice(1)) { const o = new Image(); o.alt = ''; o.onerror = () => o.remove(); o.src = u; el.appendChild(o); }
       let frames;
-      if (fx.style === 'rain') {
+      if (fx.style === 'slide') {
+        // A line along the bottom: every emote crosses the stream in the set time, one after the other, never on top of each other.
+        const ltr = fx.slideDir === 'ltr';
+        const y = H - size - H * (fx.slideBottom || 0) / 100 + (size - h) / 2;
+        const speed = (W + size) / fx.duration; // px per second
+        const now = performance.now(), start = Math.max(now, slideFree);
+        if (start - now > 20000) return; // the line is very long already: skip this one
+        slideFree = start + ((w + size * 0.25) / speed) * 1000;
+        delay = start - now;
+        ms = ((W + w) / speed) * 1000;
+        frames = [{ transform: `translate(${ltr ? -w : W}px, ${y}px)` }, { transform: `translate(${ltr ? W : -w}px, ${y}px)` }];
+      } else if (fx.style === 'rain') {
         const x = rnd(0, W - w), r = rnd(-40, 40);
         frames = [{ transform: `translate(${x}px, ${-h}px) rotate(0deg)`, opacity: 1 }, { offset: 0.85, opacity: 1 },
           { transform: `translate(${x + rnd(-80, 80)}px, ${H}px) rotate(${r * 4}deg)`, opacity: 0 }];
@@ -135,11 +156,11 @@
           { offset: 0.5, transform: `translate(${x + sway}px, ${H * 0.45}px) scale(1)` }, { offset: 0.8, opacity: 1 },
           { transform: `translate(${x - sway / 2}px, ${-h}px) scale(1)`, opacity: 0 }];
       }
-      fxLayer.appendChild(img);
-      const anim = img.animate(frames, { duration: ms, easing: fx.style === 'rain' ? 'ease-in' : 'linear', fill: 'forwards' });
-      anim.onfinish = () => img.remove();
+      fxLayer.appendChild(el);
+      const anim = el.animate(frames, { duration: ms, delay, easing: fx.style === 'rain' ? 'ease-in' : 'linear', fill: 'both' });
+      anim.onfinish = () => el.remove();
     };
-    img.src = url;
+    img.src = urls[0];
   }
   function burst(list) {
     list.forEach((url, n) => setTimeout(() => spawnEmote(url), n * 120));
@@ -184,7 +205,8 @@
     } else if (msg.type === 'widget') {
       renderer.feed(msg); // chat lines, alerts, shoutouts for the widgets
     } else if (msg.type === 'emotes' && Array.isArray(msg.list)) {
-      burst(msg.list.filter((u) => typeof u === 'string' && /^https:\/\//.test(u)));
+      const ok = (u) => typeof u === 'string' && /^https:\/\//.test(u);
+      burst(msg.list.map((x) => (Array.isArray(x) ? x.filter(ok) : ok(x) ? x : null)).filter((x) => x && x.length));
     }
   }
 

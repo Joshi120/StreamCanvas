@@ -891,7 +891,7 @@
           return;
         }
         el.innerHTML = lines.map((l) => {
-          const body = l.parts.map((p) => (p.e ? (it.showEmotes ? `<img class="sc-emote" src="${escHtml(p.e)}" alt="${escHtml(p.c)}">` : escHtml(p.c)) : escHtml(p.t))).join('');
+          const body = l.parts.map((p) => (p.e ? (it.showEmotes ? (p.o && p.o.length ? `<span class="sc-stack"><img class="sc-emote" src="${escHtml(p.e)}" alt="${escHtml(p.c)}">${p.o.map((u) => `<img class="sc-emote" src="${escHtml(u)}" alt="">`).join('')}</span>` : `<img class="sc-emote" src="${escHtml(p.e)}" alt="${escHtml(p.c)}">`) : escHtml(p.c)) : escHtml(p.t))).join('');
           const fade = it.fadeAfter > 0 && !editor ? ` style="animation-delay:${Math.max(0, (l.at + it.fadeAfter * 1000 - now) / 1000).toFixed(2)}s"` : '';
           return `<div class="sc-line${fade ? ' sc-fading' : ''}"${fade}><span class="sc-name" style="color:${escHtml(l.color || nameColor(l.login))}">${escHtml(l.name)}</span>${l.action ? ' ' : '<span class="sc-colon">:</span> '}<span class="sc-msg${l.action ? ' sc-action' : ''}">${body}</span></div>`;
         }).join('');

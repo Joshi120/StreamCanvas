@@ -123,3 +123,6 @@ iframe.sc-inner { background: transparent; color-scheme: normal; }
 .sc-corner-flash { background: radial-gradient(circle, rgba(255,255,255,.95), rgba(255,214,120,.55) 22%, rgba(255,90,200,.25) 45%, transparent 70%); }
 .sc-corner > .sc-spark { border-radius: 30%; box-shadow: 0 0 .6em currentColor; }
 .sc-corner > .sc-spark.star { clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%); border-radius: 0; }
+/* An emote with zero-width emotes (rain, hats…) on top of it */
+.sc-stack { display: inline-grid; vertical-align: middle; margin: -.25em .05em; }
+.sc-stack > img { grid-area: 1 / 1; justify-self: center; align-self: center; margin: 0; }

@@ -1,5 +1,14 @@
 [
   {
+    "id": "emoteslide",
+    "title": "Emotes slide, and combined emotes",
+    "items": [
+      "New style for chat emotes on stream: Slide along the bottom. Emotes run in a line, right to left or left to right, at the height you set (Studio → Emotes).",
+      "Combined emotes: zero-width emotes like 7TV’s SnowTime or PETPET now sit on top of the emote before them, in every style, in the chat box and in the Live tab.",
+      "Test on stream shows a combined emote too, if your channel has a zero-width one."
+    ]
+  },
+  {
     "id": "secondchannel",
     "title": "One canvas, two channels",
     "items": [
