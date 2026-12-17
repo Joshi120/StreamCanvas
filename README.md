@@ -140,6 +140,7 @@ The **Widgets** tab adds built-in widgets to your canvas. Like other new items t
 | Timer | **Countdown** ("Starting in 5:00", length like 5:00, 1:30:00, 90s or 10m), **Until a time** (counts down to e.g. 20:00), **Stopwatch**, **Stream uptime** (starts by itself when you go live; needs the Twitch app keys) or **Subathon** (a countdown that gains time per sub, gift sub, 100 bits and follow, with an optional maximum). Start, Pause, Reset and ±1 min in its settings; a text when it is done, optionally hidden from stream then. Each timer has its own controls in **Studio → Widgets**: the time as it runs, a box to type a new length (Enter), start or pause, reset and ±1 minute. Pulling the selection box makes the numbers bigger or smaller with it; the size goes up to 500 px in the panel. |
 | Now playing | The song you are listening to, with cover and artist; hides while paused. The streamer's **Stream Deck plugin** (1.1+) reads it from Windows, so it works with Spotify, Apple Music and most players without any login. It only reads while the canvas has this widget, and only the streamer's plugin counts, never a moderator's. Web browsers are ignored unless you turn them on, because any tab's video title could then show up. Windows only |
 | Polls and predictions | Shows a Twitch poll or prediction while it runs, with live bars and the time left, then highlights the result and disappears after the seconds you set. Start them on Twitch as usual (`/poll`, `/prediction` or the dashboard). Optionally stays up while a prediction waits for its result. **Test** takes turns between the two |
+| Bauble tree | A Christmas tree viewers decorate. Every **Bits per token** bits a viewer cheers (500 by default; smaller cheers add up) is one bauble token. With it they open the **viewer link**, log in with Twitch (only their name, no permissions) and pick a free spot and one of your baubles; it pops onto the tree on stream right away. See **Bauble tree** below |
 
 Follows and channel points for alerts, and polls and predictions, need **Connect** in the Triggers tab. Canvases connected before polls existed show **Update** there: Twitch asks once more because of the two new read-only permissions (`channel:read:polls`, `channel:read:predictions`). Avatars and games in shoutouts need the Twitch app keys (set on Render).
 
@@ -166,6 +167,18 @@ Each trigger has a cooldown, and chat or reward triggers also have a per-viewer 
 **Move to zone** moves an item or a whole group into the middle of a zone you drew (for example an "Alert spot" zone on the stream), sliding or jumping there, and back to where it was after the seconds you set (0 = it stays). Triggering it again while it is out keeps it out longer. With **Play its videos** (on by default) its videos and Twitch clips start from the beginning when it arrives and stop when it goes back.
 
 Triggers run on the server, so they work while the editor is closed, as long as the OBS overlay is open. Chat is read while the editor or the OBS overlay is open. Chat, cheers, subs, gift subs and raids come from reading your chat, which needs no permission. **Channel points, follows, polls and predictions** need a one-time OK: the canvas owner clicks **Connect** in the Triggers tab (hosted version with Twitch login only, because Twitch delivers these events to a public https address). Horizyx doesn't store the token; **Disconnect** stops it again. A local account picks the channel to read under **Channel**.
+
+### Bauble tree
+
+Add it under Studio → **Widgets**. It comes with a built-in tree, 23 spots and eight baubles; select it to change them:
+
+- **Edit spots**: click the tree to add a spot, drag one to move it, right-click one to remove it (or take off the bauble hanging there). **Default spots** puts back the built-in tree's spots. The spots are where baubles go, as a share of the widget's box, so they stay right when you resize it.
+- **Baubles…**: the baubles viewers can pick from: the built-in ones, your own pictures (uploaded) or any emote of your channel (by name). **Tree picture…** swaps in your own tree.
+- **Bauble size**, **Bits per token**, and **Viewers can hang baubles** (untick it to close the tree).
+- **Viewer link** copies the link for your viewers (`…/tree/<key>`). It shows only the tree: free spots, the baubles to choose from and the viewer's tokens. Nobody's name is shown, on the page or on stream. **New link** makes the old one stop working.
+- The panel lists who has tokens and bits towards one. **Give tokens…** adds or takes away tokens by hand ("name 3", "name -1"); **Take all baubles off…** clears the tree. To take one bauble off, use **Edit spots** and right-click its spot.
+
+**Chat messages** (optional): press **Allow posting in my chat** once (Twitch asks for permission to send chat messages as you). Then Horizyx posts in your chat when someone gets a token (`@{name} you got {tokens} bauble token! Hang it on the tree: {link}`) and when someone hangs one; both texts can be changed or emptied. `!tree` (the command can be changed) answers with the viewer's tokens and the link. Messages go only into your own channel, and not while the second channel is switched on. Tokens are kept in `tree.json` in your data folder.
 
 ### Emotes on stream
 

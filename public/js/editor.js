@@ -340,6 +340,7 @@
   const groupBgEl = $('#group-bg');
   function renderUI() {
     if (!S.scene) return;
+    if (window.SC && SC.onRenderUI) SC.onRenderUI(); // tree.js: the spot editor follows pan and zoom
     const z = S.zoom, px = S.panX, py = S.panY;
     const box = (o) => { const it = V(o); return `left:${it.x * z + px}px;top:${it.y * z + py}px;width:${it.w * z}px;height:${it.h * z}px;transform:rotate(${it.rotation}deg)`; };
     let html = `<div class="stage-outline" style="left:${px}px;top:${py}px;width:${stageW() * z}px;height:${stageH() * z}px">` +
@@ -2071,6 +2072,11 @@
       durationSec: 300, remainingSec: 300, running: false, endsAt: 0, startedAt: 0, elapsedSec: 0, untilTime: '20:00', hideWhenDone: false,
       addSub: 60, addGift: 60, addBits: 10, addFollow: 0, maxSec: 0 },
     music: { name: 'Now playing', w: 640, h: 150, fontSize: 38, bgAlpha: 0.85, showArt: true, showArtist: true, hidePaused: true, browser: false },
+    // Bauble tree: the built-in tree comes with spots; the colours are the built-in baubles.
+    tree: { name: 'Bauble tree', w: 640, h: 800, fontSize: 30, bgAlpha: 0, treeSrc: '', spots: [{"id":"s1","x":0.372,"y":0.3},{"id":"s2","x":0.628,"y":0.3},{"id":"s3","x":0.369,"y":0.4},{"id":"s4","x":0.631,"y":0.4},{"id":"s5","x":0.299,"y":0.49},{"id":"s6","x":0.5,"y":0.49},{"id":"s7","x":0.701,"y":0.49},{"id":"s8","x":0.325,"y":0.59},{"id":"s9","x":0.5,"y":0.59},{"id":"s10","x":0.676,"y":0.59},{"id":"s11","x":0.227,"y":0.69},{"id":"s12","x":0.409,"y":0.69},{"id":"s13","x":0.591,"y":0.69},{"id":"s14","x":0.773,"y":0.69},{"id":"s15","x":0.272,"y":0.785},{"id":"s16","x":0.424,"y":0.785},{"id":"s17","x":0.576,"y":0.785},{"id":"s18","x":0.728,"y":0.785},{"id":"s19","x":0.167,"y":0.87},{"id":"s20","x":0.333,"y":0.87},{"id":"s21","x":0.5,"y":0.87},{"id":"s22","x":0.667,"y":0.87},{"id":"s23","x":0.833,"y":0.87}],
+      baubles: ['red', 'gold', 'blue', 'green', 'purple', 'pink', 'silver', 'teal'].map((c) => ({ id: c, src: '/img/tree/bauble-' + c + '.svg' })),
+      baubleSize: 0.1, bitsPerToken: 500, open: true, command: '!tree',
+      msgToken: '@{name} you got {tokens} bauble token! Hang it on the tree: {link}', msgPlaced: '{name} hung a bauble on the tree!' },
     poll: { name: 'Polls', w: 640, h: 420, fontSize: 36, bgAlpha: 0.85, showPolls: true, showPredictions: true, showCounts: true, duration: 15, keepLocked: false },
   };
   // "1:30:00", "5:00", "90" (seconds) or "10m" → seconds
@@ -2125,7 +2131,23 @@
   }
   function widgetProps(it) {
     const tpl = (key, label, ph) => `<label class="row"><span>${label}</span><input type="text" data-key="${key}" data-kind="text" maxlength="200" placeholder="${ph || ''}" spellcheck="false"></label>`;
-    let h = `<div class="subhead">${{ chat: 'Chat box', alerts: 'Alerts', shoutout: 'Shoutouts', goal: 'Goal bar', timer: 'Timer', poll: 'Polls and predictions', music: 'Now playing' }[it.widget]}</div>`;
+    let h = `<div class="subhead">${{ chat: 'Chat box', alerts: 'Alerts', shoutout: 'Shoutouts', goal: 'Goal bar', timer: 'Timer', poll: 'Polls and predictions', music: 'Now playing', tree: 'Bauble tree' }[it.widget]}</div>`;
+    if (it.widget === 'tree') {
+      // Spots, baubles and the picture are edited with the buttons; tree.js fills in the link, tokens and chat.
+      return h + `<div class="btnrow pp-main">${btn('treeLink', 'link', 'Copy the link for your viewers', 'Viewer link')}${btn('treeSpots', 'target', 'Add, move and remove the spots where baubles can go', S.spotEdit === it.id ? 'Done' : 'Edit spots')}</div>
+        <div class="btnrow">${btn('treeBaubles', 'star', 'Which baubles viewers can pick', 'Baubles…')}${btn('treePicture', 'image', 'Use your own picture of a tree', 'Tree picture…')}</div>
+        <p class="pp-sum">${it.spots.length} spot${it.spots.length === 1 ? '' : 's'} · ${it.baubles.length} bauble${it.baubles.length === 1 ? '' : 's'} to pick from</p>`
+        + rangeField('baubleSize', 'Bauble size', 2, 40, 1, 'pct', '%')
+        + `<div class="grid2">${numField('bitsPerToken', 'Bits per token')}</div>`
+        + checkField('open', 'Viewers can hang baubles')
+        + `<p class="tip">Every ${it.bitsPerToken} bits a viewer cheers is one bauble token; smaller cheers add up. With a token they open the viewer link, log in with Twitch and pick a free spot and a bauble.</p>`
+        + `<div id="tree-info" data-item="${esc(it.id)}"></div>`
+        + `<div class="subhead">Chat messages</div>
+        <label class="row"><span>Command</span><input type="text" data-key="command" data-kind="text" maxlength="30" spellcheck="false"></label>
+        <label class="row"><span>Token</span><input type="text" data-key="msgToken" data-kind="text" maxlength="300" placeholder="empty: no message" spellcheck="false"></label>
+        <label class="row"><span>Hung</span><input type="text" data-key="msgPlaced" data-kind="text" maxlength="300" placeholder="empty: no message" spellcheck="false"></label>
+        <p class="tip">Sent in your chat once you allow it below. {name} is the viewer, {tokens} the tokens they just got, {total} all they have, {link} the viewer link. The command answers with their tokens and the link.</p>`;
+    }
     if (it.widget !== 'goal' && it.widget !== 'timer') h += `<div class="btnrow pp-main">${it.widget === 'alerts' ? btn('alertLooks', 'star', 'Texts, pictures, sounds and special alerts for big moments', 'Set up alerts…') : ''}${btn('wtest', 'play', 'Show sample content here and on stream', 'Test')}</div>`;
     if (it.widget === 'chat') {
       h += rangeField('maxLines', 'Lines', 1, 60, 1, 'int', '')
@@ -2692,6 +2714,7 @@
       logout: async () => { await fetch(SC_BASE + '/auth/logout', { method: 'POST' }); location.href = SC_BASE + '/login'; },
     };
     if (C[cmd]) C[cmd]();
+    else if (/^tree/.test(cmd) && window.SC && SC.treeCmd) SC.treeCmd(cmd);
   }
 
   // ------------------------------------------------------------------ stream preview
@@ -3354,7 +3377,8 @@
     sendNow: (obj) => { if (!wsReady) return false; flushSave(); ws.send(JSON.stringify(obj)); return true; },
     waitForView: () => { changingView = true; setTimeout(() => { changingView = false; }, 3000); },
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
-    placeMedia, addClip, setSel, timerCmd, togglePin, parseDuration, offStage, groupById, pickFromCanvas,
+    placeMedia, addClip, setSel, timerCmd, togglePin, parseDuration, offStage, groupById, pickFromCanvas, selItems: () => selItems(), promptModal,
+    renderAll: () => renderAll(), V: (it) => V(it),
     setHover: (id) => { if (S.hover !== id) { S.hover = id; renderUI(); } },
     onSelect: null, // layers.js: highlight the selection
     overlayUrl: () => overlayUrl(), stageW: () => stageW(), stageH: () => stageH(), openSettings: () => openSettings(), byId: (id) => byId(id),

@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bauble tree</title>
+<link rel="icon" href="/img/tree/bauble-red.svg">
+<style>
+  :root { --bg: #10131a; --panel: #1a1f2a; --line: #2b3242; --text: #eef1f6; --muted: #9aa3b5; --accent: #9146ff; --gold: #f2b632; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 50% -10%, #23324a, var(--bg) 60%); color: var(--text); font: 15px/1.45 system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  h1 { font-size: 22px; margin: 0; flex: 1; min-width: 200px; }
+  .me { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
+  .me b { color: var(--text); }
+  .tokens { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(242, 182, 50, .15); color: var(--gold); font-weight: 600; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; text-decoration: none; }
+  .btn:hover { border-color: #3d4659; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:disabled { opacity: .4; cursor: default; }
+  .btn.small { height: 28px; padding: 0 10px; font-size: 13px; }
+  .note { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 0 0 14px; color: var(--muted); }
+  .note b { color: var(--text); }
+  .note.err { border-color: #7a2b36; color: #ffb3bd; }
+  .tree { position: relative; margin: 0 auto 16px; width: min(100%, 520px); user-select: none; -webkit-user-select: none; }
+  .tree > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+  .spot { position: absolute; transform: translate(-50%, -50%); aspect-ratio: 1; border-radius: 50%; padding: 0; border: 0; background: none; }
+  .spot img { width: 100%; height: auto; display: block; pointer-events: none; filter: drop-shadow(0 3px 4px rgba(0,0,0,.4)); }
+  .spot.free { border: 2px dashed rgba(255,255,255,.6); background: rgba(255,255,255,.12); cursor: pointer; }
+  .spot.free:hover { background: rgba(255,255,255,.3); }
+  .spot.free.locked { cursor: default; opacity: .5; }
+  .spot.free.locked:hover { background: rgba(255,255,255,.12); }
+  .spot.sel { border: 3px solid var(--gold); background: rgba(242,182,50,.25); box-shadow: 0 0 0 4px rgba(242,182,50,.25); }
+  .spot.sel img { opacity: .75; }
+  .spot.mine { animation: pop .9s cubic-bezier(.2,1.6,.4,1) both; }
+  @keyframes pop { from { transform: translate(-50%, -160%) scale(.2); opacity: 0; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+  .pick { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .pick h2 { font-size: 15px; margin: 0 0 8px; }
+  .baubles { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .baubles button { width: 58px; height: 58px; border-radius: 10px; border: 2px solid var(--line); background: #11151d; cursor: pointer; display: grid; place-items: center; padding: 4px; }
+  .baubles button img { max-width: 100%; max-height: 100%; }
+  .baubles button.sel { border-color: var(--gold); background: rgba(242,182,50,.12); }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #23293a; border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  .toast[hidden] { display: none; }
+  footer { margin-top: 28px; text-align: center; font-size: 12px; color: var(--muted); }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="title">Bauble tree</h1><div class="me" id="me"></div></header>
+  <p class="note err" id="err" hidden></p>
+  <p class="note" id="how" hidden></p>
+  <div id="trees"></div>
+  <footer>Made with <a href="/" target="_blank" rel="noopener">Horizyx</a></footer>
+</main>
+<div class="toast" id="toast" hidden></div>
+<script>
+(() => {
+  'use strict';
+  const BASE = window.SC_BASE || '';
+  const key = (location.pathname.match(/\/tree\/([A-Za-z0-9_-]+)/) || [])[1] || '';
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const pic = (src) => (src.startsWith('/') ? BASE + src : src);
+  let data = null, sel = { item: '', spot: '', bauble: '' }, mine = '';
+
+  const err = new URLSearchParams(location.search).get('error');
+  if (err) { $('#err').textContent = err; $('#err').hidden = false; history.replaceState(null, '', location.pathname); }
+  let toastTimer = null;
+  function toast(text) { const t = $('#toast'); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3500); }
+
+  async function load() {
+    const r = await fetch(`${BASE}/api/tree/${key}`, { cache: 'no-store' }).catch(() => null);
+    if (!r) return;
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j) { $('#err').textContent = (j && j.error) || 'This tree does not exist.'; $('#err').hidden = false; return; }
+    data = j;
+    draw();
+  }
+  function draw() {
+    const d = data, me = d.me;
+    document.title = `${d.streamer}'s bauble tree`;
+    $('#title').textContent = `${d.streamer}'s bauble tree`;
+    const login = d.login === 'twitch' || d.login === 'local';
+    $('#me').innerHTML = me
+      ? `<span>Hi <b>${esc(me.name)}</b></span><span class="tokens" title="Bauble tokens">● ${me.tokens} token${me.tokens === 1 ? '' : 's'}</span><a class="btn small" href="${BASE}/tree/${key}/logout">Log out</a>`
+      : login ? `<a class="btn primary" id="login" href="${BASE}/tree/${key}/login">Log in with Twitch</a>` : '';
+    const how = !me ? `Cheer <b>${d.cost} bits</b> in <b>${esc(d.channel || d.streamer)}</b>'s chat to get a bauble token, then log in with Twitch here to hang it on the tree. Logging in only tells this page your Twitch name.`
+      : !me.tokens ? `You have no bauble token right now. Cheer <b>${d.cost} bits</b> in <b>${esc(d.channel || d.streamer)}</b>'s chat for one${me.bits ? ` (you have ${me.bits} bits towards the next)` : ''}.`
+        : `Pick a free spot on the tree and a bauble, then press <b>Hang it</b>.`;
+    $('#how').innerHTML = how;
+    $('#how').hidden = false;
+    if (!d.trees.length) { $('#trees').innerHTML = '<p class="note">There is no tree up right now.</p>'; return; }
+    const can = me && me.tokens > 0;
+    $('#trees').innerHTML = d.trees.map((t) => {
+      const size = (t.size * 100).toFixed(2);
+      const spots = t.spots.map((sp) => {
+        const on = t.placed[sp.id], isSel = sel.item === t.id && sel.spot === sp.id;
+        const st = `left:${sp.x * 100}%;top:${sp.y * 100}%;width:${size}%`;
+        if (on) return `<span class="spot${mine === t.id + '|' + sp.id ? ' mine' : ''}" style="${st}"><img src="${esc(pic(on))}" alt=""></span>`;
+        const ghost = isSel && sel.bauble ? t.baubles.find((b) => b.id === sel.bauble) : null;
+        return `<button class="spot free${isSel ? ' sel' : ''}${can && t.open ? '' : ' locked'}" style="${st}" data-item="${esc(t.id)}" data-spot="${esc(sp.id)}" title="${can ? 'Hang a bauble here' : 'Free spot'}">${ghost ? `<img src="${esc(pic(ghost.src))}" alt="">` : ''}</button>`;
+      }).join('');
+      const free = t.spots.filter((sp) => !t.placed[sp.id]).length;
+      const pick = can && t.open ? `<div class="pick"><h2>Choose a bauble</h2>
+          <div class="baubles">${t.baubles.map((b) => `<button class="${sel.item === t.id && sel.bauble === b.id ? 'sel' : ''}" data-item="${esc(t.id)}" data-bauble="${esc(b.id)}"><img src="${esc(pic(b.src))}" alt=""></button>`).join('')}</div>
+          <div class="row"><button class="btn primary" id="hang" data-item="${esc(t.id)}" ${sel.item === t.id && sel.spot && sel.bauble ? '' : 'disabled'}>Hang it</button>
+          <span class="muted">${sel.item === t.id && sel.spot ? 'Spot picked.' : 'Click a free spot on the tree.'} ${free} free spot${free === 1 ? '' : 's'} left.</span></div></div>`
+        : !t.open ? '<p class="note">The tree is closed right now.</p>' : '';
+      return `<section><div class="tree" style="aspect-ratio:${t.w} / ${t.h}"><img src="${esc(pic(t.src))}" alt="">${spots}</div>${pick}</section>`;
+    }).join('');
+  }
+  document.addEventListener('click', async (e) => {
+    const sp = e.target.closest('.spot.free'), b = e.target.closest('[data-bauble]'), hang = e.target.closest('#hang');
+    if (e.target.closest('#login') && data && data.login === 'local') {
+      // Running locally without Twitch keys: pretend to be a viewer (this computer only).
+      e.preventDefault();
+      const as = prompt('Test viewer name (this computer only)', 'tester');
+      if (as) location.href = `${BASE}/tree/${key}/login?as=${encodeURIComponent(as.trim().toLowerCase())}`;
+      return;
+    }
+    if (sp && !sp.classList.contains('locked')) {
+      if (sel.item !== sp.dataset.item) sel = { item: sp.dataset.item, spot: '', bauble: '' };
+      sel.spot = sp.dataset.spot;
+      draw();
+    } else if (b) {
+      if (sel.item !== b.dataset.item) sel = { item: b.dataset.item, spot: '', bauble: '' };
+      sel.bauble = b.dataset.bauble;
+      draw();
+    } else if (hang && !hang.disabled) {
+      hang.disabled = true;
+      const r = await fetch(`${BASE}/api/tree/${key}/place`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sel) }).catch(() => null);
+      const j = r ? await r.json().catch(() => ({})) : { error: 'Could not reach the server' };
+      if (j.trees) data = j;
+      if (r && r.ok) { mine = sel.item + '|' + sel.spot; setTimeout(() => { mine = ''; }, 1500); sel = { item: '', spot: '', bauble: '' }; toast('Your bauble is on the tree!'); }
+      else toast(j.error || 'That did not work');
+      draw();
+    }
+  });
+  load();
+  // Keep it fresh: other viewers hang baubles too.
+  setInterval(() => { if (!document.hidden) load(); }, 6000);
+})();
+</script>
+</body>
+</html>

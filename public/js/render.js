@@ -753,6 +753,11 @@
         for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'poll') this.drawVote(rec);
         return;
       }
+      if (msg.widget === 'tree') {
+        this.trees = msg.placed || {};
+        for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'tree') this.drawTree(rec);
+        return;
+      }
       if (msg.widget === 'music') {
         this.song = msg.song;
         for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'music') this.drawSong(rec);
@@ -774,6 +779,22 @@
           this.nextCard(rec);
         }
       }
+    },
+    // Bauble tree: the tree picture, and a bauble on every spot someone hung one on. The editor also shows the free spots.
+    drawTree(rec) {
+      const it = rec.w.it, el = rec.inner, editor = this.mode === 'editor';
+      const placed = (this.trees && this.trees[it.id]) || {};
+      const sig = JSON.stringify([it.treeSrc, it.spots, it.baubleSize, placed, editor]);
+      if (rec.w.sig === sig) return;
+      rec.w.sig = sig;
+      const before = rec.w.placed; // undefined on the first draw: nothing pops then
+      rec.w.placed = placed;
+      const size = (it.baubleSize * 100).toFixed(2);
+      const at = (sp) => `left:${(sp.x * 100).toFixed(2)}%;top:${(sp.y * 100).toFixed(2)}%;width:${size}%`;
+      el.innerHTML = `<img class="sc-tree-img" src="${escHtml(it.treeSrc || '/img/tree/tree.svg')}" alt="" draggable="false">`
+        + it.spots.map((sp) => (placed[sp.id]
+          ? `<img class="sc-bauble${before && !before[sp.id] ? ' sc-bauble-new' : ''}" src="${escHtml(placed[sp.id])}" style="${at(sp)}" alt="" draggable="false">`
+          : editor ? `<i class="sc-spot" style="${at(sp)}"></i>` : '')).join('');
     },
     redrawChat() {
       for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'chat') this.drawWidget(rec);
@@ -893,6 +914,7 @@
     drawWidget(rec) {
       const it = rec.w.it, el = rec.inner, editor = this.mode === 'editor';
       if (it.widget === 'music') { this.drawSong(rec); return; }
+      if (it.widget === 'tree') { this.drawTree(rec); return; }
       if (it.widget === 'poll') { this.drawVote(rec); this.ensureTimerTick(); return; }
       const sig = JSON.stringify([{ ...it, x: 0, y: 0, w: 0, h: 0, rotation: 0, opacity: 1, glide: 0, visible: true, name: '' }, rec.w.showing, it.widget === 'chat' ? this.chat.length && this.chat[this.chat.length - 1].id + this.chat.length : 0]);
       if (rec.w.sig === sig) return;

@@ -141,6 +141,8 @@ const newKey = (bytes = 18) => crypto.randomBytes(bytes).toString('base64url');
 const SECRETS_FILE = path.join(DATA_DIR, 'secrets.json');
 const secrets = readJson(SECRETS_FILE, {});
 if (!secrets.eventSub) { secrets.eventSub = crypto.randomBytes(24).toString('hex'); fs.mkdirSync(DATA_DIR, { recursive: true }); atomicWrite(SECRETS_FILE, JSON.stringify(secrets)); }
+// Signs the cookie that says which Twitch viewer is on a bauble tree page.
+if (!secrets.viewer) { secrets.viewer = crypto.randomBytes(24).toString('hex'); fs.mkdirSync(DATA_DIR, { recursive: true }); atomicWrite(SECRETS_FILE, JSON.stringify(secrets)); }
 function safeEqual(a, b) {
   const A = Buffer.from(String(a)), B = Buffer.from(String(b));
   return A.length === B.length && crypto.timingSafeEqual(A, B);
@@ -304,6 +306,29 @@ function sanitizeItem(it, uid) {
         command: str(it.command, '!so', 30).trim().toLowerCase() || '!so', duration: num(it.duration, 12, 2, 120),
         soTitle: str(it.soTitle, 'Go follow {name}!', 200), soText: str(it.soText, 'Last seen playing {game}', 200),
       });
+    } else if (w === 'tree') {
+      // Bauble tree: spots (0..1 of the widget's box) where viewers can hang one of the preset baubles.
+      const id = (v) => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(v);
+      const r4 = (v) => Math.round(v * 10000) / 10000;
+      const spots = [], sseen = new Set();
+      for (const sp of Array.isArray(it.spots) ? it.spots.slice(0, 300) : []) {
+        if (!sp || !id(sp.id) || sseen.has(sp.id)) continue;
+        sseen.add(sp.id);
+        spots.push({ id: sp.id, x: r4(num(sp.x, 0.5, 0, 1)), y: r4(num(sp.y, 0.5, 0, 1)) });
+      }
+      const baubles = [], bseen = new Set();
+      for (const b of Array.isArray(it.baubles) ? it.baubles.slice(0, 60) : []) {
+        const src = b && treeMedia(b.src, uid);
+        if (!b || !id(b.id) || bseen.has(b.id) || !src) continue;
+        bseen.add(b.id);
+        baubles.push({ id: b.id, src });
+      }
+      Object.assign(o, {
+        treeSrc: treeMedia(it.treeSrc, uid), spots, baubles, baubleSize: num(it.baubleSize, 0.1, 0.02, 0.4),
+        bitsPerToken: Math.round(num(it.bitsPerToken, 500, 1, 1e6)), open: bool(it.open, true),
+        command: (str(it.command, '!tree', 30).trim().toLowerCase().split(/\s/)[0]) || '!tree',
+        msgToken: str(it.msgToken, TREE_MSG.token, 300), msgPlaced: str(it.msgPlaced, TREE_MSG.placed, 300),
+      });
     } else if (w === 'music') {
       Object.assign(o, { showArt: bool(it.showArt, true), showArtist: bool(it.showArtist, true), hidePaused: bool(it.hidePaused, true), browser: bool(it.browser, false) });
     } else if (w === 'poll') {
@@ -361,11 +386,24 @@ function sanitizeLooks(list, uid) {
   return out;
 }
 // Every uploaded file a canvas points to: items, Studio sounds and alert looks. fn(src) returns what to store instead.
+// A picture for the bauble tree: a built-in one, one of this canvas's uploads, or a web address (emotes).
+function treeMedia(v, uid) {
+  const src = str(v, '', 4000);
+  if (/^\/img\/tree\/[a-z0-9-]+\.svg$/.test(src)) return src;
+  if (src.startsWith('/media/' + uid + '/') && /^\/media\/[a-z0-9_]+\/[a-f0-9]+\.[a-z0-9]+$/i.test(src)) return MEDIA_EXT[src.split('.').pop().toLowerCase()] === 'image' ? src : '';
+  return /^https:\/\//i.test(src) ? httpUrl(src) : '';
+}
+const TREE_MSG = {
+  token: '@{name} you got {tokens} bauble token! Hang it on the tree: {link}',
+  placed: '{name} hung a bauble on the tree!',
+};
 function eachMedia(sc, fn) {
   for (const x of [...(sc.items || []), ...(Array.isArray(sc.sounds) ? sc.sounds : [])]) {
     if (!x || typeof x !== 'object') continue;
     if (typeof x.src === 'string') x.src = fn(x.src, x.name);
     for (const l of Array.isArray(x.looks) ? x.looks : []) for (const k of ['img', 'snd']) if (l && typeof l[k] === 'string' && l[k]) l[k] = fn(l[k], '');
+    if (typeof x.treeSrc === 'string' && x.treeSrc) x.treeSrc = fn(x.treeSrc, '');
+    for (const b of Array.isArray(x.baubles) ? x.baubles : []) if (b && typeof b.src === 'string' && b.src) b.src = fn(b.src, '');
   }
 }
 
@@ -503,7 +541,7 @@ function sanitizeScene(s, uid) {
 const MAX_SCENES = 50;
 const FX_KINDS = ['none', 'dvd', 'dvdrainbow', 'spin', 'pulse', 'float', 'wiggle', 'rainbow', 'blink'];
 const SHOW_KINDS = ['none', 'fade', 'pop', 'left', 'right', 'top', 'bottom', 'drop', 'spin'];
-const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer', 'poll', 'music'];
+const WIDGET_KINDS = ['chat', 'alerts', 'shoutout', 'goal', 'timer', 'poll', 'music', 'tree'];
 const TRIGGER_KINDS = ['command', 'keyword', 'redeem', 'cheer', 'sub', 'gift', 'raid', 'follow', 'corner'];
 
 // Default "New media" zone: right of the stream with a gap, so new things never land on stream.
@@ -764,6 +802,7 @@ function joinRoom(ws, user, ownerId, role, cid, offair) {
   });
   ws.send(votesMsg(ownerId));
   ws.send(musicMsg(ownerId));
+  ws.send(treeMsg(ownerId));
   sendPeers(ownerId);
   syncChatSoon();
   ws.onmessage = (text) => {
@@ -1667,6 +1706,7 @@ async function handleTwitchEvent(uid, ev, simulated = false) {
   const now = Date.now();
   if (ev.kind === 'clear') { clearChat(uid, ev); return []; }
   if (!simulated) countStats(uid, ev);
+  if (!simulated && ev.kind === 'message') { if (ev.bits) treeBits(uid, ev); treeCommand(uid, ev); }
   feedWidgets(uid, sc, ev, simulated).catch((e) => console.error('Widget update failed:', e.message));
   const fired = [];
   for (const t of sc.triggers) {
@@ -1705,6 +1745,155 @@ function toWidgets(uid, msg, overlaysToo = true) {
   toRoom(uid, msg);
   if (overlaysToo) toOverlays(uid, msg);
 }
+// ---------------------------------------------------------------- bauble tree
+// Viewers earn tokens with bits (bitsPerToken each, leftover bits carry over) and spend them on a public page:
+// pick a free spot on the tree and one of the streamer's baubles. Stored in tree.json next to the scene:
+// { viewers: { login: { name, tokens, bits } }, placed: { itemId: { spotId: { src, by, at } } } }
+const treeFile = (uid) => path.join(userDir(uid), 'tree.json');
+const treeStores = new Map();
+function treeStore(uid) {
+  let t = treeStores.get(uid);
+  if (!t) {
+    t = readJson(treeFile(uid), {});
+    if (!t.viewers || typeof t.viewers !== 'object') t.viewers = {};
+    if (!t.placed || typeof t.placed !== 'object') t.placed = {};
+    treeStores.set(uid, t);
+  }
+  return t;
+}
+const saveTree = (uid) => writeSoon(treeFile(uid), () => JSON.stringify(treeStore(uid)));
+function treeKeyOf(u) {
+  if (!u.treeKey) { u.treeKey = newKey(12); saveUsers(); }
+  return u.treeKey;
+}
+function ownerByTreeKey(key) {
+  if (!key) return null;
+  for (const u of Object.values(users)) if (u.treeKey && safeEqual(u.treeKey, key)) return u;
+  return null;
+}
+const treeLink = (uid) => `${cfg.baseUrl}/tree/${treeKeyOf(users[uid])}`;
+const treesOf = (uid) => widgetsOf(getScene(uid), 'tree');
+// What hangs on the trees, for the overlay and the editors: pictures only, no names.
+function treeMsg(uid) {
+  const placed = {};
+  for (const [item, spots] of Object.entries(treeStore(uid).placed)) {
+    placed[item] = {};
+    for (const [spot, p] of Object.entries(spots)) placed[item][spot] = p.src;
+  }
+  return { type: 'widget', widget: 'tree', placed };
+}
+const fillMsg = (tpl, v) => String(tpl || '').replace(/\{(\w+)\}/g, (all, k) => (Object.hasOwn(v, k) ? String(v[k]) : all));
+
+// Cheers give tokens: every bitsPerToken bits (of the first tree) is one token. Bits below that wait for the next cheer.
+function treeBits(uid, ev) {
+  const tree = treesOf(uid)[0];
+  const login = String(ev.user.login || '').toLowerCase();
+  if (!tree || !login || login === 'ananonymouscheerer' || !(ev.bits > 0)) return;
+  const st = treeStore(uid);
+  const v = st.viewers[login] || (st.viewers[login] = { name: login, tokens: 0, bits: 0 });
+  v.name = ev.user.name || v.name;
+  v.bits += ev.bits;
+  const got = Math.floor(v.bits / tree.bitsPerToken);
+  v.bits -= got * tree.bitsPerToken;
+  v.tokens += got;
+  saveTree(uid);
+  toRoom(uid, { type: 'tree-viewers' });
+  if (got) treeChat(uid, tree.msgToken, { name: v.name, login, tokens: got, total: v.tokens, link: treeLink(uid) });
+}
+// Hang a bauble. Returns an error message, or '' when it worked.
+function treePlace(uid, login, itemId, spotId, baubleId) {
+  const tree = treesOf(uid).find((t) => t.id === itemId);
+  if (!tree) return 'This tree is gone.';
+  if (!tree.open) return 'The tree is closed right now.';
+  const spot = tree.spots.find((s) => s.id === spotId), bauble = tree.baubles.find((b) => b.id === baubleId);
+  if (!spot) return 'That spot is gone.';
+  if (!bauble) return 'Pick one of the baubles.';
+  const st = treeStore(uid), v = st.viewers[login];
+  if (!v || v.tokens < 1) return 'You have no bauble token. Cheer bits on stream to get one.';
+  const on = st.placed[itemId] || (st.placed[itemId] = {});
+  if (on[spotId]) return 'Someone was faster: that spot is taken. Pick another one.';
+  on[spotId] = { src: bauble.src, by: login, at: Date.now() };
+  v.tokens -= 1;
+  saveTree(uid);
+  toWidgets(uid, treeMsg(uid));
+  toRoom(uid, { type: 'tree-viewers' });
+  treeChat(uid, tree.msgPlaced, { name: v.name, login, tokens: v.tokens, total: v.tokens, link: treeLink(uid) });
+  return '';
+}
+// Posting in chat: the streamer allows it once (Connect in the tree's settings). Messages go out as the streamer's
+// account through the app's own token, so no token of theirs is stored. Only into their own channel.
+async function sendChat(uid, text) {
+  const u = users[uid];
+  text = String(text || '').trim().slice(0, 500);
+  if (!text || !u || u.provider !== 'twitch' || !u.chatBot || u.chatBot.revoked || !twitchEnabled) return false;
+  if (channelFor(uid) !== homeChannel(uid)) return false; // switched to the second channel: not ours to post in
+  const id = uid.replace(/^tw_/, '');
+  try {
+    const j = await twitch.helix('/chat/messages', { method: 'POST', body: { broadcaster_id: id, sender_id: id, message: text } });
+    const r = j.data && j.data[0];
+    if (r && r.is_sent === false) console.error('Chat message dropped:', r.drop_reason && r.drop_reason.message);
+    return !!(r && r.is_sent);
+  } catch (e) {
+    console.error('Chat message failed:', e.message);
+    if (e.status === 401 || e.status === 403) { u.chatBot = { ...u.chatBot, revoked: true }; saveUsers(); toRoom(uid, { type: 'tree-viewers' }); }
+    return false;
+  }
+}
+const chatSent = new Map(); // uid -> last time, so a burst of cheers doesn't flood chat
+function treeChat(uid, tpl, vars) {
+  const text = fillMsg(tpl, vars);
+  if (!text.trim()) return;
+  const now = Date.now(), last = chatSent.get(uid) || 0;
+  chatSent.set(uid, Math.max(now, last + 1200));
+  setTimeout(() => sendChat(uid, text), Math.max(0, last + 1200 - now));
+}
+// "!tree" in chat: how many tokens you have, and the link.
+const treeAsked = new Map(); // uid|login -> time
+function treeCommand(uid, ev) {
+  const tree = treesOf(uid)[0];
+  if (!tree || !users[uid] || !users[uid].chatBot) return;
+  if (String(ev.text || '').trim().toLowerCase().split(/\s/)[0] !== tree.command) return;
+  const login = String(ev.user.login || '').toLowerCase(), key = uid + '|' + login, now = Date.now();
+  if (now - (treeAsked.get(key) || 0) < 20e3) return;
+  treeAsked.set(key, now);
+  if (treeAsked.size > 5000) treeAsked.clear();
+  const v = treeStore(uid).viewers[login];
+  const name = ev.user.name || login;
+  treeChat(uid, v && v.tokens
+    ? `@${name} you have ${v.tokens} bauble token${v.tokens === 1 ? '' : 's'}. Hang ${v.tokens === 1 ? 'it' : 'them'} on the tree: {link}`
+    : `@${name} cheer ${tree.bitsPerToken} bits for a bauble token, then hang it on the tree: {link}`, { link: treeLink(uid) });
+}
+
+// The viewer's identity on the tree page: a signed cookie, set after logging in with Twitch (identity only, no scopes).
+function viewerCookieValue(v) {
+  const body = Buffer.from(JSON.stringify({ login: v.login, name: v.name, exp: Date.now() + 30 * 864e5 })).toString('base64url');
+  return body + '.' + crypto.createHmac('sha256', secrets.viewer).update(body).digest('base64url');
+}
+function currentViewer(req) {
+  const c = parseCookies(req).sc_viewer || '';
+  const [body, sig] = c.split('.');
+  if (!body || !sig || !safeEqual(sig, crypto.createHmac('sha256', secrets.viewer).update(body).digest('base64url'))) return null;
+  try {
+    const v = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    return v && v.exp > Date.now() && LOGIN_RE.test(v.login) ? v : null;
+  } catch { return null; }
+}
+// Everything the viewer page needs: the trees (picture, spots, baubles, what hangs where) and the viewer's tokens.
+function treePage(uid, viewer) {
+  const u = users[uid], st = treeStore(uid);
+  const trees = treesOf(uid).map((t) => ({
+    id: t.id, name: t.name, src: t.treeSrc || '/img/tree/tree.svg', w: t.w, h: t.h, open: t.open, size: t.baubleSize,
+    spots: t.spots, baubles: t.baubles, placed: Object.fromEntries(Object.entries(st.placed[t.id] || {}).map(([k, p]) => [k, p.src])),
+  }));
+  const v = viewer && st.viewers[viewer.login];
+  const cost = trees.length ? treesOf(uid)[0].bitsPerToken : 0;
+  return {
+    streamer: u.displayName || u.login || 'the streamer', channel: homeChannel(uid), trees, cost,
+    me: viewer ? { login: viewer.login, name: viewer.name, tokens: v ? v.tokens : 0, bits: v ? v.bits : 0 } : null,
+    login: twitchEnabled ? 'twitch' : cfg.allowLocalLogin ? 'local' : '',
+  };
+}
+
 function newStats() { return { since: Date.now(), follows: 0, subs: 0, gifts: 0, bits: 0, raids: 0, redeems: 0, messages: 0, chatters: new Set() }; }
 const statsView = (st) => st && ({ since: st.since, follows: st.follows, subs: st.subs, gifts: st.gifts, bits: st.bits, raids: st.raids, redeems: st.redeems, messages: st.messages, chatters: st.chatters.size });
 let statsTimers = new Map();
@@ -2150,12 +2339,15 @@ async function twitchCallback(req, res, url) {
   const cookies = parseCookies(req);
   const state = url.searchParams.get('state');
   const clearState = [cookie('sc_state', '', 0), cookie('sc_flow', '', 0), cookie('sc_next', '', 0)];
-  const flow = cookies.sc_flow === 'events' ? 'events' : 'login';
+  const flow = ['events', 'chat', 'viewer'].includes(cookies.sc_flow) ? cookies.sc_flow : 'login';
+  // A viewer logging in on a bauble tree page goes back to that page, also when something went wrong.
+  const treeKey = flow === 'viewer' && /^[A-Za-z0-9_-]{1,40}$/.test(cookies.sc_next || '') ? cookies.sc_next : '';
+  const failTo = (msg) => (flow === 'viewer' ? `/tree/${treeKey}?error=` : '/login?error=') + encodeURIComponent(msg);
   if (url.searchParams.get('error')) {
-    return redirect(res, '/login?error=' + encodeURIComponent(url.searchParams.get('error_description') || 'Login cancelled'), { 'Set-Cookie': clearState });
+    return redirect(res, failTo(url.searchParams.get('error_description') || 'Login cancelled'), { 'Set-Cookie': clearState });
   }
   if (!state || !cookies.sc_state || !safeEqual(state, cookies.sc_state)) {
-    return redirect(res, '/login?error=' + encodeURIComponent('Login expired, please try again'), { 'Set-Cookie': clearState });
+    return redirect(res, failTo('Login expired, please try again'), { 'Set-Cookie': clearState });
   }
   const code = url.searchParams.get('code');
   try {
@@ -2178,6 +2370,25 @@ async function twitchCallback(req, res, url) {
     const data = await userRes.json();
     const tw = data && data.data && data.data[0];
     if (!userRes.ok || !tw) throw new Error('Could not read Twitch profile');
+    if (flow === 'viewer') {
+      // Only who they are: no scopes, and the token is thrown away right after reading the profile.
+      fetch('https://id.twitch.tv/oauth2/revoke', {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ client_id: cfg.twitchClientId, token: token.access_token }),
+      }).catch(() => {});
+      const v = { login: tw.login.toLowerCase(), name: tw.display_name || tw.login };
+      return redirect(res, `/tree/${treeKey}`, { 'Set-Cookie': [...clearState, cookie('sc_viewer', viewerCookieValue(v), 30 * 86400)] });
+    }
+    if (flow === 'chat') {
+      // Posting in chat for the bauble tree: must be the canvas owner's own account. Twitch keeps the consent;
+      // messages go out with the app's token, so this token is not kept.
+      const me = currentUser(req);
+      if (!me || me.id !== `tw_${tw.id}`) return redirect(res, '/editor?twitch=wrongaccount', { 'Set-Cookie': clearState });
+      me.chatBot = { at: Date.now(), revoked: false };
+      saveUsers();
+      toRoom(me.id, { type: 'tree-viewers' });
+      return redirect(res, '/editor?twitch=chat', { 'Set-Cookie': clearState });
+    }
     if (flow === 'events') {
       // Connecting channel points / follows: must be the logged-in canvas owner's own Twitch account.
       const me = currentUser(req);
@@ -2219,7 +2430,7 @@ async function handle(req, res) {
     if (p === basePath) return redirect(res, '/' + url.search);
     if (p.startsWith(basePath + '/')) p = p.slice(basePath.length);
     else if (p === '/') return serveHtml(req, res, path.join(PUBLIC_DIR, 'landing.html'), {}, Landing.html(landing(), basePath));
-    else if (PAGE_ROUTES.includes(p) || p === '/auth/twitch' || /^\/overlay\/[A-Za-z0-9_-]+\/?$/.test(p)) return redirect(res, p + url.search);
+    else if (PAGE_ROUTES.includes(p) || p === '/auth/twitch' || /^\/overlay\/[A-Za-z0-9_-]+\/?$/.test(p) || /^\/tree\/[A-Za-z0-9_-]+\/?$/.test(p)) return redirect(res, p + url.search);
   }
 
   // Keep login on one host so cookies and the OAuth redirect match.
@@ -2291,7 +2502,59 @@ async function handle(req, res) {
     });
     return redirect(res, `https://id.twitch.tv/oauth2/authorize?${q}`, { 'Set-Cookie': [cookie('sc_state', state, 600), cookie('sc_flow', 'events', 600)] });
   }
+  if (p === '/auth/twitch/chat' && method === 'GET') {
+    // A canvas owner lets Horizyx post in their chat (bauble tree messages). One-time consent.
+    const user = currentUser(req);
+    if (!user) return redirect(res, '/login');
+    if (!twitchEnabled || user.provider !== 'twitch' || !isApproved(user)) return redirect(res, '/editor?twitch=unavailable');
+    const state = newKey(24);
+    const q = new URLSearchParams({
+      client_id: cfg.twitchClientId, redirect_uri: `${cfg.baseUrl}/auth/twitch/callback`, response_type: 'code',
+      scope: 'user:write:chat user:bot channel:bot', state,
+    });
+    return redirect(res, `https://id.twitch.tv/oauth2/authorize?${q}`, { 'Set-Cookie': [cookie('sc_state', state, 600), cookie('sc_flow', 'chat', 600)] });
+  }
   if (p === '/auth/twitch/callback' && method === 'GET') return twitchCallback(req, res, url);
+
+  // ---- bauble tree: the public page for viewers
+  let tm = /^\/tree\/([A-Za-z0-9_-]{1,40})(\/login|\/logout)?\/?$/.exec(p);
+  if (tm && method === 'GET') {
+    const owner = ownerByTreeKey(tm[1]);
+    if (!owner || !isApproved(owner)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('This tree does not exist (any more).'); return; }
+    if (tm[2] === '/logout') return redirect(res, `/tree/${tm[1]}`, { 'Set-Cookie': cookie('sc_viewer', '', 0) });
+    if (tm[2] === '/login') {
+      if (twitchEnabled) {
+        const state = newKey(24);
+        const q = new URLSearchParams({ client_id: cfg.twitchClientId, redirect_uri: `${cfg.baseUrl}/auth/twitch/callback`, response_type: 'code', scope: '', state });
+        return redirect(res, `https://id.twitch.tv/oauth2/authorize?${q}`, { 'Set-Cookie': [cookie('sc_state', state, 600), cookie('sc_flow', 'viewer', 600), cookie('sc_next', tm[1], 600)] });
+      }
+      // Without Twitch keys (running locally), this computer may pretend to be any viewer, for testing.
+      const as = String(url.searchParams.get('as') || '').toLowerCase();
+      if (cfg.allowLocalLogin && isLoopback(req) && LOGIN_RE.test(as)) {
+        return redirect(res, `/tree/${tm[1]}`, { 'Set-Cookie': cookie('sc_viewer', viewerCookieValue({ login: as, name: as }), 30 * 86400) });
+      }
+      return redirect(res, `/tree/${tm[1]}?error=` + encodeURIComponent('Twitch login is not set up on this server.'));
+    }
+    return serveHtml(req, res, path.join(PUBLIC_DIR, 'tree.html'), { 'Referrer-Policy': 'no-referrer' });
+  }
+  tm = /^\/api\/tree\/([A-Za-z0-9_-]{1,40})(\/place)?$/.exec(p);
+  if (tm) {
+    const owner = ownerByTreeKey(tm[1]);
+    if (!owner || !isApproved(owner)) return sendJson(res, 404, { error: 'This tree does not exist (any more).' });
+    const viewer = currentViewer(req);
+    if (!tm[2] && method === 'GET') return sendJson(res, 200, treePage(owner.id, viewer));
+    if (tm[2] && method === 'POST') {
+      if (!viewer) return sendJson(res, 401, { error: 'Log in with Twitch first.' });
+      const b = await readJsonBody(req, 4096);
+      const k = owner.id + '|' + viewer.login, now = Date.now();
+      if (now - (treeAsked.get('p' + k) || 0) < 800) return sendJson(res, 429, { error: 'One moment…' });
+      treeAsked.set('p' + k, now);
+      const err = treePlace(owner.id, viewer.login, String(b.item || ''), String(b.spot || ''), String(b.bauble || ''));
+      if (err) return sendJson(res, 409, { error: err, ...treePage(owner.id, viewer) });
+      return sendJson(res, 200, { ok: true, ...treePage(owner.id, viewer) });
+    }
+    return sendJson(res, 405, { error: 'Not allowed' });
+  }
   // Twitch EventSub webhook: signed by Twitch with our secret.
   if (p === '/eventsub' && method === 'POST') {
     const raw = await readBody(req, 512 * 1024);
@@ -2348,6 +2611,7 @@ async function handle(req, res) {
     res.write(sse({ type: 'widget', widget: 'chat-history', lines: chatBuffers.get(owner.id) || [] }));
     res.write(sse(votesMsg(owner.id)));
     res.write(sse(musicMsg(owner.id)));
+    res.write(sse(treeMsg(owner.id)));
     return;
   }
 
@@ -2642,6 +2906,50 @@ async function handle(req, res) {
       const mine = [...(deckSockets.get(ownerId) || [])].filter((c) => c.key === key);
       return sendJson(res, 200, { link: `${cfg.baseUrl}/deck/${key}`, connected: mine.length, outdated: mine.some((c) => c.version !== DECK_VERSION), version: DECK_VERSION });
     }
+    // Bauble tree: the viewer link, tokens, and taking baubles off.
+    if (sub === '/tree' && method === 'GET') {
+      const st = treeStore(ownerId);
+      const viewers = Object.entries(st.viewers).map(([login, v]) => ({ login, name: v.name, tokens: v.tokens, bits: v.bits }))
+        .filter((v) => v.tokens || v.bits).sort((a, b) => b.tokens - a.tokens || b.bits - a.bits).slice(0, 200);
+      const placed = Object.values(st.placed).reduce((n, o) => n + Object.keys(o).length, 0);
+      return sendJson(res, 200, {
+        link: treeLink(ownerId), viewers, placed, role,
+        chat: { possible: twitchEnabled && owner.provider === 'twitch', connected: !!(owner.chatBot && !owner.chatBot.revoked), revoked: !!(owner.chatBot && owner.chatBot.revoked) },
+      });
+    }
+    if (sub.startsWith('/tree/') && method === 'POST') {
+      const b = await readJsonBody(req, 8192);
+      const st = treeStore(ownerId), what = sub.slice(6);
+      if (what === 'give') {
+        const login = String(b.login || '').trim().toLowerCase().replace(/^@/, '');
+        if (!LOGIN_RE.test(login)) return sendJson(res, 400, { error: 'That is not a Twitch name' });
+        const v = st.viewers[login] || (st.viewers[login] = { name: login, tokens: 0, bits: 0 });
+        v.tokens = Math.max(0, Math.min(10000, v.tokens + Math.round(num(b.tokens, 1, -10000, 10000))));
+        saveTree(ownerId);
+        logActivity(ownerId, whoUser(ownerId, user), 'gave', `${login} bauble tokens (now ${v.tokens})`);
+        toRoom(ownerId, { type: 'tree-viewers' });
+        return sendJson(res, 200, { ok: true, tokens: v.tokens });
+      }
+      if (what === 'remove' || what === 'clear') {
+        const item = String(b.item || ''), on = st.placed[item];
+        if (on) {
+          if (what === 'clear') delete st.placed[item];
+          else if (typeof b.spot === 'string') delete on[b.spot];
+          saveTree(ownerId);
+          toWidgets(ownerId, treeMsg(ownerId));
+          logActivity(ownerId, whoUser(ownerId, user), what === 'clear' ? 'cleared' : 'removed', what === 'clear' ? 'the bauble tree' : 'a bauble from the tree');
+        }
+        return sendJson(res, 200, { ok: true });
+      }
+      if (what === 'link' || what === 'chat-test' || what === 'chat-off') {
+        if (role !== 'owner') return sendJson(res, 403, { error: 'Only the streamer can do this' });
+        if (what === 'link') { owner.treeKey = newKey(12); saveUsers(); return sendJson(res, 200, { link: treeLink(ownerId) }); }
+        if (what === 'chat-off') { owner.chatBot = null; saveUsers(); return sendJson(res, 200, { ok: true }); }
+        const ok = await sendChat(ownerId, 'The bauble tree can post in chat now. Hang a bauble: ' + treeLink(ownerId));
+        return sendJson(res, ok ? 200 : 502, ok ? { ok: true } : { error: 'Twitch did not take the message. Try Connect again.' });
+      }
+      return sendJson(res, 404, { error: 'Not found' });
+    }
     if (sub === '/emotes/test' && method === 'POST') {
       const b = await readJsonBody(req, 64 * 1024);
       // An entry is an emote's address, or a list: the emote and the zero-width emotes on top of it.
@@ -2734,6 +3042,7 @@ server.on('upgrade', (req, socket) => {
     ows.send({ type: 'widget', widget: 'chat-history', lines: chatBuffers.get(owner.id) || [] });
     ows.send(votesMsg(owner.id));
     ows.send(musicMsg(owner.id));
+    ows.send(treeMsg(owner.id));
     notifyOverlayCount(owner.id);
     // The overlay reports how it runs (size, inside OBS, blocked sound, broken media) for the Stream check.
     ows.onmessage = (text) => {

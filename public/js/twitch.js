@@ -597,6 +597,7 @@
     timer: { icon: 'clock', title: 'Timer', text: 'Countdown (“Starting in 5:00” or until a time), stopwatch, stream uptime or a subathon timer.' },
     music: { icon: 'music', title: 'Now playing', text: 'The song you are listening to, with its cover. Needs the Stream Deck plugin, Windows only.' },
     poll: { icon: 'list', title: 'Polls and predictions', text: 'Shows your Twitch polls and predictions live, then the result.' },
+    tree: { icon: 'gift', title: 'Bauble tree', text: 'Viewers cheer bits for tokens, then hang a bauble on your tree from a link.' },
   };
   // A timer runs from here like a sound: see it count, set a new time, start, pause, reset.
   const fmt = (s) => SceneRendererTimer.fmtTime(s);
@@ -775,13 +776,14 @@
     const msgs = {
       connected: ['Channel points, follows, polls and predictions are connected', 'info'],
       partial: ['Connected, but Twitch refused part of it. Try again later.', 'warn'],
+      chat: ['Horizyx may post in your chat now (bauble tree messages)', 'info'],
       wrongaccount: ['That was a different Twitch account than the one you are logged in with', 'error'],
       unavailable: ['Channel points & follows only work on the hosted version with Twitch login', 'warn'],
     };
     const [text, kind] = msgs[q] || ['', ''];
     if (text) setTimeout(() => SC.toast(text, kind, 6000), 800);
     history.replaceState(null, '', location.pathname + location.search.replace(/[?&]twitch=[^&]*/, '').replace(/^&/, '?'));
-    current = 'triggers';
+    if (q !== 'chat') current = 'triggers';
   }
   showTab(current);
 })();

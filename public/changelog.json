@@ -1,5 +1,15 @@
 [
   {
+    "id": "baubletree",
+    "title": "Bauble tree",
+    "items": [
+      "New widget: Bauble tree (Studio → Widgets). Viewers cheer bits for bauble tokens (500 bits each by default, smaller cheers add up).",
+      "With a token they open your viewer link, log in with Twitch and hang a bauble on a free spot. It pops onto the tree on stream right away.",
+      "Select the tree to edit its spots (click to add, drag to move, right-click to remove), pick the baubles (built-in ones, your own pictures or emotes) or use your own tree picture.",
+      "Optional: let Horizyx post in your chat when someone gets a token or hangs a bauble, and answer !tree with the link."
+    ]
+  },
+  {
     "id": "smoothdrag",
     "title": "Smooth moves on stream",
     "items": [
