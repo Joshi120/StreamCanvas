@@ -179,7 +179,7 @@ Add it under Studio → **Widgets**. It starts empty: everything on it is your o
 Nothing shows on stream or on the viewer page until the tree has a picture. Then:
 - **Bauble size**, **Bits per token**, **Gifts per token** and **Viewers can hang baubles** (untick it to close the tree).
 - **Viewer link** copies the link for your viewers (`…/tree/<key>`). It shows only the tree: free spots, the baubles to choose from and the viewer's tokens. Nobody's name is shown, on the page or on stream. **New link** makes the old one stop working.
-- The panel lists who has tokens and bits towards one. **Give tokens…** adds or takes away tokens by hand ("name 3", "name -1"); **Take all baubles off…** clears the tree. To take one bauble off, use **Edit spots** and right-click its spot.
+- The panel shows how many viewers have tokens and the top five. **Who has tokens…** lists everyone with tokens, bits or gifted subs towards the next one, and how many baubles each hung, with a search and − / + buttons per viewer. **Give tokens…** adds or takes away tokens for any name ("name 3", "name -1"); **Take all baubles off…** clears the tree. To take one bauble off, use **Edit spots** and right-click its spot.
 
 **Chat messages** (optional): press **Allow posting in my chat** once (Twitch asks for permission to send chat messages as you). Then Horizyx posts in your chat when someone gets a token (`@{name} you got {tokens} bauble token! Hang it on the tree: {link}`) and when someone hangs one; both texts can be changed or emptied. `!tree` (the command can be changed) answers with the viewer's tokens and the link. Messages go only into your own channel, and not while the second channel is switched on. Tokens are kept in `tree.json` in your data folder.
 

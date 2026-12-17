@@ -237,15 +237,17 @@
     const j = await loadInfo();
     if (!j || !$('#tree-info')) return;
     const owner = j.role === 'owner';
-    const v = j.viewers.slice(0, 12);
+    const v = j.viewers.filter((x) => x.tokens).slice(0, 5);
+    const holders = j.viewers.filter((x) => x.tokens), total = holders.reduce((n, x) => n + x.tokens, 0);
     const chat = !j.chat.possible ? '<p class="tip">Chat messages need Twitch login (as on Render).</p>'
       : j.chat.connected ? `<p class="pp-sum">Chat messages: <b>on</b></p>${owner ? '<div class="btnrow"><button class="btn small" data-t="chat-test">Send a test message</button><button class="btn small" data-t="chat-off">Turn off</button></div>' : ''}`
         : `<p class="pp-sum">Chat messages: <b>off</b>${j.chat.revoked ? ' (Twitch took the permission back)' : ''}</p>${owner ? '<div class="btnrow"><button class="btn small primary" data-t="chat-on">Allow posting in my chat</button></div><p class="tip">Messages go out as your account, only into your own channel.</p>' : ''}`;
     el.innerHTML = `<div class="subhead">Viewers</div>
       <div class="tree-link"><input type="text" readonly value="${esc(j.link)}"><button class="btn small" data-t="copy">Copy</button></div>
       <p class="pp-sum">${j.placed} bauble${j.placed === 1 ? '' : 's'} hung</p>
-      ${v.length ? `<div class="tree-viewers">${v.map((x) => `<div><span>${esc(x.name)}</span><b>${x.tokens} token${x.tokens === 1 ? '' : 's'}</b>${x.bits ? `<small>+${x.bits} bits</small>` : ''}${x.gifts ? `<small>+${x.gifts} gift${x.gifts === 1 ? '' : 's'}</small>` : ''}</div>`).join('')}</div>` : '<p class="tip">Nobody has a token yet.</p>'}
-      <div class="btnrow"><button class="btn small" data-t="give">Give tokens…</button><button class="btn small" data-t="clear">Take all baubles off…</button>${owner ? '<button class="btn small" data-t="newlink" title="The old link stops working">New link</button>' : ''}</div>
+      <p class="pp-sum">${holders.length ? `<b>${holders.length}</b> viewer${holders.length === 1 ? ' has' : 's have'} <b>${total}</b> token${total === 1 ? '' : 's'} to spend` : 'Nobody has a token right now'}</p>
+      ${v.length ? `<div class="tree-viewers">${v.map((x) => `<div><span>${esc(x.name)}</span><b>${x.tokens} token${x.tokens === 1 ? '' : 's'}</b></div>`).join('')}</div>` : ''}
+      <div class="btnrow"><button class="btn small primary" data-t="who">Who has tokens…</button><button class="btn small" data-t="give">Give tokens…</button><button class="btn small" data-t="clear">Take all baubles off…</button>${owner ? '<button class="btn small" data-t="newlink" title="The old link stops working">New link</button>' : ''}</div>
       ${chat}`;
   }
   document.addEventListener('click', async (e) => {
@@ -254,6 +256,7 @@
     const it = selTree(), t = b.dataset.t;
     try {
       if (t === 'copy') { await navigator.clipboard.writeText(info.link); toast('Link copied', 'info', 1200); return; }
+      if (t === 'who') { tokensModal(); return; }
       if (t === 'give') {
         const who = await SC.promptModal({ title: 'Give bauble tokens', label: 'Twitch name', placeholder: 'viewer_name', note: 'Gives one token. Type “name 3” for three, or “name -1” to take one away.' });
         if (!who || !who.trim()) return;
@@ -276,6 +279,42 @@
       fillInfo();
     } catch (err) { toast(err.message, 'error'); }
   });
+
+  // Everyone with tokens (or bits and gifts towards one, or baubles on the tree), with a search and +/− per viewer.
+  async function tokensModal() {
+    const j = await loadInfo(true);
+    if (!j) { toast('Could not reach the server', 'error'); return; }
+    let list = j.viewers, q = '';
+    const toward = (x) => [x.bits ? `${x.bits} bits` : '', x.gifts ? `${x.gifts} gift${x.gifts === 1 ? '' : 's'}` : ''].filter(Boolean).join(' + ');
+    const rows = () => {
+      const shown = list.filter((x) => !q || x.login.includes(q) || x.name.toLowerCase().includes(q));
+      return shown.length ? shown.map((x) => `<tr data-login="${esc(x.login)}"><td class="tt-name" title="${esc(x.login)}">${esc(x.name)}</td>
+        <td class="tt-n"><button class="ibtn" data-d="-1" title="One token less" ${x.tokens ? '' : 'disabled'}>−</button><b>${x.tokens}</b><button class="ibtn" data-d="1" title="One token more">+</button></td>
+        <td class="tt-m">${esc(toward(x)) || '–'}</td><td class="tt-m">${x.hung || '–'}</td></tr>`).join('')
+        : `<tr><td colspan="4" class="tt-m">${list.length ? 'Nobody with that name.' : 'Nobody has tokens yet. They come from cheers and gifted subs while chat is read.'}</td></tr>`;
+    };
+    const sum = () => { const h = list.filter((x) => x.tokens); const t = h.reduce((n, x) => n + x.tokens, 0); return `${h.length} viewer${h.length === 1 ? '' : 's'} with ${t} token${t === 1 ? '' : 's'} to spend · ${list.reduce((n, x) => n + x.hung, 0)} baubles hung`; };
+    const p = modal({ title: 'Who has tokens', body: `<p class="pp-sum" id="tt-sum">${sum()}</p>
+      <input type="search" id="tt-q" placeholder="Search a name" spellcheck="false" class="tt-q">
+      <div class="tt-wrap"><table class="tt"><thead><tr><th>Viewer</th><th>Tokens</th><th>Towards the next</th><th>Hung</th></tr></thead><tbody id="tt-rows">${rows()}</tbody></table></div>`,
+    buttons: [{ label: 'Close', primary: true, value: () => 1 }] });
+    const root = $('#modal-root .modal-back:last-child');
+    $('#tt-q', root).addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase().replace(/^@/, ''); $('#tt-rows', root).innerHTML = rows(); });
+    root.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-d]'), tr = b && b.closest('[data-login]');
+      if (!tr) return;
+      b.disabled = true;
+      try {
+        const r = await api('/tree/give', { login: tr.dataset.login, tokens: Number(b.dataset.d) });
+        const x = list.find((v) => v.login === tr.dataset.login);
+        if (x) x.tokens = r.tokens;
+        $('#tt-rows', root).innerHTML = rows();
+        $('#tt-sum', root).textContent = sum();
+      } catch (err) { toast(err.message, 'error'); b.disabled = false; }
+    });
+    $('#tt-q', root).focus();
+    return p;
+  }
 
   // Commands from the properties panel (editor.js passes on anything starting with "tree").
   SC.treeCmd = async (cmd) => {

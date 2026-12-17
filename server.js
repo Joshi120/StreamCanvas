@@ -2958,8 +2958,11 @@ async function handle(req, res) {
     // Bauble tree: the viewer link, tokens, and taking baubles off.
     if (sub === '/tree' && method === 'GET') {
       const st = treeStore(ownerId);
-      const viewers = Object.entries(st.viewers).map(([login, v]) => ({ login, name: v.name, tokens: v.tokens, bits: v.bits, gifts: v.gifts || 0 }))
-        .filter((v) => v.tokens || v.bits || v.gifts).sort((a, b) => b.tokens - a.tokens || b.bits - a.bits).slice(0, 200);
+      // Everyone with tokens, bits or gifts towards one, or baubles on a tree (how many each hung).
+      const hung = {};
+      for (const spots of Object.values(st.placed)) for (const p of Object.values(spots)) hung[p.by] = (hung[p.by] || 0) + 1;
+      const viewers = Object.entries(st.viewers).map(([login, v]) => ({ login, name: v.name, tokens: v.tokens, bits: v.bits, gifts: v.gifts || 0, hung: hung[login] || 0 }))
+        .filter((v) => v.tokens || v.bits || v.gifts || v.hung).sort((a, b) => b.tokens - a.tokens || b.hung - a.hung || b.bits - a.bits).slice(0, 2000);
       const placed = Object.values(st.placed).reduce((n, o) => n + Object.keys(o).length, 0);
       return sendJson(res, 200, {
         link: treeLink(ownerId), viewers, placed, role,

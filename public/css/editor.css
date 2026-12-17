@@ -1160,3 +1160,14 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .tb-g > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-gp { width: 64px; height: 64px; display: grid; place-items: center; }
 .tb-gp > svg { width: 64px !important; height: 64px !important; }
+.tt-q { width: 100%; margin: 4px 0 8px; }
+.tt-wrap { max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+.tt { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tt th { position: sticky; top: 0; background: var(--panel-2); text-align: left; font-weight: 600; font-size: 11.5px; color: var(--muted); padding: 6px 10px; }
+.tt td { padding: 5px 10px; border-top: 1px solid var(--line); }
+.tt-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-n { white-space: nowrap; }
+.tt-n b { display: inline-block; min-width: 26px; text-align: center; }
+.tt-n .ibtn { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); cursor: pointer; }
+.tt-n .ibtn:disabled { opacity: .35; cursor: default; }
+.tt-m { color: var(--muted); }
