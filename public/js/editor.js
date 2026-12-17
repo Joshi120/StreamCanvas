@@ -2142,7 +2142,8 @@
         <div class="btnrow">${btn('treeBaubles', 'star', 'Upload the baubles viewers can pick from', 'Baubles…')}${btn('treeLink', 'link', 'Copy the link for your viewers', 'Viewer link')}</div>
         <p class="pp-sum">${it.spots.length} spot${it.spots.length === 1 ? '' : 's'} · ${it.baubles.length} bauble${it.baubles.length === 1 ? '' : 's'} to pick from</p>`
         + rangeField('baubleSize', 'Bauble size', 2, 40, 1, 'pct', '%')
-        + `<div class="grid2">${numField('bitsPerToken', 'Bits per token')}${numField('giftsPerToken', 'Gifts per token')}</div>`
+        + `<label class="row" title="Bits for one token"><span>Bits / token</span><input type="number" data-key="bitsPerToken" data-kind="int" min="1" step="50"></label>`
+        + `<label class="row" title="Gifted subs for one token. 0: gifted subs don't count"><span>Gifts / token</span><input type="number" data-key="giftsPerToken" data-kind="int" min="0" step="1"></label>`
         + checkField('open', 'Viewers can hang baubles')
         + `<p class="tip">Every ${it.bitsPerToken} bits a viewer cheers${it.giftsPerToken ? `, and every ${it.giftsPerToken} sub${it.giftsPerToken === 1 ? '' : 's'} they gift,` : ''} is one bauble token; smaller amounts add up.${it.giftsPerToken ? '' : ' Gifts per token 0: gifted subs don’t count.'} With a token they open the viewer link, log in with Twitch and pick a free spot and a bauble.</p>`
         + `<div id="tree-info" data-item="${esc(it.id)}"></div>`
