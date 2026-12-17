@@ -1,5 +1,12 @@
 [
   {
+    "id": "smoothdrag",
+    "title": "Smooth moves on stream",
+    "items": [
+      "Dragging or resizing something while you are live now looks smooth on stream: the overlay glides between the updates from the editor instead of jumping from one to the next."
+    ]
+  },
+  {
     "id": "emoteslide",
     "title": "Emotes slide, and combined emotes",
     "items": [

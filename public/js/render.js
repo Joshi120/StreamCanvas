@@ -205,7 +205,24 @@
       const s = rec.wrap.style;
       const L = rec.last;
       // A trigger moving it to a zone can ask for a smooth slide instead of a jump.
-      s.transition = it.glide ? `left ${it.glide}ms cubic-bezier(.2,.8,.2,1), top ${it.glide}ms cubic-bezier(.2,.8,.2,1)` : '';
+      const moved = L.x !== it.x || L.y !== it.y || L.w !== it.w || L.h !== it.h;
+      if (it.glide) s.transition = `left ${it.glide}ms cubic-bezier(.2,.8,.2,1), top ${it.glide}ms cubic-bezier(.2,.8,.2,1)`;
+      else if (moved || L.glide) {
+        // Someone dragging or resizing in the editor sends about 30 updates a second. On stream, glide from one to the
+        // next over the time between them, so it moves smoothly instead of in steps. A single change (or the first
+        // of a drag) still lands at once. Leave the transition alone otherwise: resetting it would cut a glide short.
+        let t = '';
+        if (this.mode === 'overlay' && moved && L.x != null) {
+          const now = performance.now(), gap = now - (L.movedAt || -1e9);
+          L.movedAt = now;
+          if (gap < 250) {
+            const d = Math.round(Math.min(120, Math.max(30, gap * 1.25)));
+            t = ['left', 'top', 'width', 'height'].map((p) => `${p} ${d}ms linear`).join(', ');
+          }
+        }
+        s.transition = t;
+      }
+      L.glide = it.glide; L.x = it.x; L.y = it.y; L.w = it.w; L.h = it.h;
       s.left = it.x + 'px';
       s.top = it.y + 'px';
       s.width = it.w + 'px';
