@@ -27,6 +27,11 @@
   // Add ?debug to the URL to see the stage frame and connection status in a normal browser.
   if (new URLSearchParams(location.search).has('debug')) document.body.classList.add('debug');
   const key = (location.pathname.match(/\/overlay\/([^/]+)/) || [])[1] || '';
+  // ?layer=tree: only the bauble trees that have their own layer, so OBS can put them behind the streamer.
+  // That layer plays no sounds and shows no chat emotes (the main overlay does). The main overlay leaves those trees out.
+  const LAYER = new URLSearchParams(location.search).get('layer') === 'tree' ? 'tree' : '';
+  const ownLayer = (it) => it.type === 'widget' && it.widget === 'tree' && it.ownLayer !== false;
+  const layerItems = (items) => items.filter((it) => (LAYER ? ownLayer(it) : !ownLayer(it)));
   const stage = document.getElementById('stage');
   const status = document.getElementById('status');
   const root = document.createElement('div');
@@ -172,7 +177,7 @@
     clearTimeout(infoTimer);
     infoTimer = setTimeout(() => {
       if (!ws || ws.readyState !== 1) return;
-      ws.send(JSON.stringify({ type: 'info', w: innerWidth, h: innerHeight, obs: !!window.obsstudio,
+      ws.send(JSON.stringify({ type: 'info', w: innerWidth, h: innerHeight, obs: !!window.obsstudio, layer: LAYER,
         audioBlocked: renderer.audioBlocked, broken: [...renderer.broken].slice(0, 50) }));
     }, 300);
   }
@@ -194,10 +199,12 @@
       H = msg.scene.stage.height;
       fit();
       renderer.setStage(W, H); // DVD bounce stays inside the stream frame
-      renderer.render(msg.scene.items);
-      syncSounds(msg.scene);
-      emoteFx = msg.scene.emoteFx || null;
+      renderer.render(layerItems(msg.scene.items));
+      if (!LAYER) syncSounds(msg.scene);
+      emoteFx = LAYER ? null : msg.scene.emoteFx || null;
       if (!emoteFx || !emoteFx.enabled) fxLayer.textContent = '';
+    } else if (LAYER && (msg.type === 'sound' || msg.type === 'sounds' || msg.type === 'emotes')) {
+      // the tree layer stays silent
     } else if (msg.type === 'sound') {
       applySound(msg.id, msg);
     } else if (msg.type === 'sounds') {

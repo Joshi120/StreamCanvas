@@ -2075,7 +2075,7 @@
     // Bauble tree: starts empty. The streamer uploads their tree and baubles and places the spots.
     tree: { name: 'Bauble tree', w: 640, h: 800, fontSize: 30, bgAlpha: 0, treeSrc: '', spots: [],
       baubles: [],
-      baubleSize: 0.1, bitsPerToken: 500, giftsPerToken: 5, open: true, command: '!tree',
+      baubleSize: 0.1, bitsPerToken: 500, giftsPerToken: 5, open: true, ownLayer: true, command: '!tree',
       msgToken: '@{name} you got {tokens} bauble token! Hang it on the tree: {link}', msgPlaced: '{name} hung a bauble on the tree!' },
     poll: { name: 'Polls', w: 640, h: 420, fontSize: 36, bgAlpha: 0.85, showPolls: true, showPredictions: true, showCounts: true, duration: 15, keepLocked: false },
   };
@@ -2145,6 +2145,10 @@
         + `<label class="row" title="Bits for one token"><span>Bits / token</span><input type="number" data-key="bitsPerToken" data-kind="int" min="1" step="50"></label>`
         + `<label class="row" title="Gifted subs for one token. 0: gifted subs don't count"><span>Gifts / token</span><input type="number" data-key="giftsPerToken" data-kind="int" min="0" step="1"></label>`
         + checkField('open', 'Viewers can hang baubles')
+        + `<div class="subhead">In OBS</div>` + checkField('ownLayer', 'Own layer, behind me')
+        + (it.ownLayer ? `<div class="btnrow"><a class="btn small primary tree-obs" draggable="true" href="#" title="Drag me into OBS">${icon('obs', 14)}<span>Drag tree layer into OBS</span></a><button class="btn small" data-cmd="treeLayerCopy">Copy link</button></div>
+          <p class="tip">The tree gets its own browser source: put it below your camera or avatar in OBS. Your normal overlay leaves the tree out. This layer plays no sounds.</p>`
+          : `<p class="tip">The tree is part of your normal overlay, in front of you like everything else.</p>`)
         + `<p class="tip">Every ${it.bitsPerToken} bits a viewer cheers${it.giftsPerToken ? `, and every ${it.giftsPerToken} sub${it.giftsPerToken === 1 ? '' : 's'} they gift,` : ''} is one bauble token; smaller amounts add up.${it.giftsPerToken ? '' : ' Gifts per token 0: gifted subs don’t count.'} With a token they open the viewer link, log in with Twitch and pick a free spot and a bauble.</p>`
         + `<div id="tree-info" data-item="${esc(it.id)}"></div>`
         + `<div class="subhead">Chat messages</div>

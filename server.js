@@ -328,6 +328,7 @@ function sanitizeItem(it, uid) {
       Object.assign(o, {
         treeSrc: treeMedia(it.treeSrc, uid), spots, baubles, baubleSize: num(it.baubleSize, 0.1, 0.02, 0.4),
         bitsPerToken: Math.round(num(it.bitsPerToken, 500, 1, 1e6)), giftsPerToken: Math.round(num(it.giftsPerToken, 5, 0, 1000)), open: bool(it.open, true),
+        ownLayer: bool(it.ownLayer, true), // shown only by the tree's own overlay link (behind the streamer in OBS)
         command: (str(it.command, '!tree', 30).trim().toLowerCase().split(/\s/)[0]) || '!tree',
         msgToken: str(it.msgToken, TREE_MSG.token, 300), msgPlaced: str(it.msgPlaced, TREE_MSG.placed, 300),
       });
@@ -3103,7 +3104,7 @@ server.on('upgrade', (req, socket) => {
       if (m && m.type === 'corner') { cornerHit(owner.id, m.ids); return; }
       if (!m || m.type !== 'info') return;
       ows.info = {
-        w: Math.round(num(m.w, 0, 0, 1e5)), h: Math.round(num(m.h, 0, 0, 1e5)), obs: m.obs === true, audioBlocked: m.audioBlocked === true,
+        w: Math.round(num(m.w, 0, 0, 1e5)), h: Math.round(num(m.h, 0, 0, 1e5)), obs: m.obs === true, audioBlocked: m.audioBlocked === true, layer: m.layer === 'tree' ? 'tree' : '',
         broken: (Array.isArray(m.broken) ? m.broken : []).filter((x) => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 50),
       };
       notifyOverlayCount(owner.id);

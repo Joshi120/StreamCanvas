@@ -176,7 +176,11 @@ Add it under Studio → **Widgets**. It starts empty: everything on it is your o
 2. **Edit spots**: click the tree to add a spot where a bauble can go, drag one to move it, right-click one to remove it (or take off the bauble hanging there). **Remove all** starts over. Spots are stored as a share of the widget's box, so they stay right when you resize it.
 3. **Baubles…**: upload the baubles viewers can pick from (several at once is fine), add an emote of your channel by name, or use **From a group…**: design a bauble on the canvas from pictures, GIFs, shapes, text and drawings, group it (Ctrl+G), and pick the group. It is copied as it looks then (later changes to the group don't change the bauble; add it again for that), and GIFs keep moving. Videos, browser sources and widgets in the group are left out.
 
-Nothing shows on stream or on the viewer page until the tree has a picture. Then:
+Nothing shows on stream or on the viewer page until the tree has a picture.
+
+**Own layer, behind me** (on by default): the tree gets its own OBS browser source, so it can sit behind your camera or avatar while everything else stays in front. Drag **Drag tree layer into OBS** into your OBS scene (or **Copy link**: your overlay link with `?layer=tree`) and put it below your camera. Your normal overlay then leaves the tree out, and the tree layer plays no sounds and shows no chat emotes, so nothing doubles. Untick it to keep the tree in the normal overlay. Both layers use the same stream size, so the tree stays exactly where you placed it.
+
+Then:
 - **Bauble size**, **Bits / token**, **Gifts / token** and **Viewers can hang baubles** (untick it to close the tree).
 - **Viewer link** copies the link for your viewers (`…/tree/<key>`). It shows only the tree: free spots, the baubles to choose from and the viewer's tokens. Nobody's name is shown, on the page or on stream. **New link** makes the old one stop working.
 - The panel shows how many viewers have tokens and the top five. **Who has tokens…** lists everyone with tokens, bits or gifted subs towards the next one, and how many baubles each hung, with a search and − / + buttons per viewer. **Give tokens…** adds or takes away tokens for any name ("name 3", "name -1"); **Take all baubles off…** clears the tree. To take one bauble off, use **Edit spots** and right-click its spot.

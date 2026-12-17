@@ -31,7 +31,7 @@
     const W = SC.stageW(), H = SC.stageH();
     if (!overlays.count) return `<div class="obs-live wait"><span class="dot"></span><div><b>Waiting for OBS…</b><small>As soon as the browser source loads, it shows up here.</small></div></div>`;
     const rows = d.map((o, n) => {
-      const where = o.sse ? 'Overlay (fallback connection)' : o.obs ? 'OBS browser source' : 'Browser tab (not OBS)';
+      const where = (o.sse ? 'Overlay (fallback connection)' : o.obs ? 'OBS browser source' : 'Browser tab (not OBS)') + (o.layer === 'tree' ? ' · bauble tree layer' : '');
       const size = o.w ? `${o.w} × ${o.h}` : '';
       const bad = !o.current ? 'Old version: right-click it in OBS → Refresh'
         : o.obs && o.w && (o.w !== W || o.h !== H) ? `Size is ${size}, set it to ${W} × ${H}` : '';

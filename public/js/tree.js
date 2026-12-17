@@ -316,6 +316,25 @@
     return p;
   }
 
+  // The tree's own OBS layer: the overlay link with ?layer=tree (plus name and size hints for dropping into OBS).
+  function layerLink(hints) {
+    const u = new URL(SC.overlayUrl());
+    u.searchParams.set('layer', 'tree');
+    if (hints) { u.searchParams.set('layer-name', 'Horizyx tree'); u.searchParams.set('layer-width', SC.stageW()); u.searchParams.set('layer-height', SC.stageH()); }
+    return u.toString();
+  }
+  document.addEventListener('dragstart', (e) => {
+    if (!e.target.closest || !e.target.closest('.tree-obs')) return;
+    e.dataTransfer.setData('text/uri-list', layerLink(true));
+    e.dataTransfer.setData('text/plain', layerLink(true));
+    e.dataTransfer.effectAllowed = 'copyLink';
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.tree-obs')) return;
+    e.preventDefault();
+    toast('Drag this button into OBS, below your camera or avatar', 'info', 3500);
+  });
+
   // Commands from the properties panel (editor.js passes on anything starting with "tree").
   SC.treeCmd = async (cmd) => {
     const it = selTree();
@@ -323,6 +342,10 @@
     if (cmd === 'treeSpots') setSpotEdit(S.spotEdit === it.id ? null : it.id);
     if (cmd === 'treeBaubles') baubleModal(it);
     if (cmd === 'treePicture') pictureUpload(it);
+    if (cmd === 'treeLayerCopy') {
+      try { await navigator.clipboard.writeText(layerLink(false)); toast('Tree layer link copied. Add it in OBS as a browser source below your camera.', 'info', 3500); }
+      catch { toast(layerLink(false), 'info', 8000); }
+    }
     if (cmd === 'treeLink') {
       const j = await loadInfo();
       if (!j) { toast('Could not reach the server', 'error'); return; }
