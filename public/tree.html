@@ -94,8 +94,10 @@
     $('#me').innerHTML = me
       ? `<span>Hi <b>${esc(me.name)}</b></span><span class="tokens" title="Bauble tokens">● ${me.tokens} token${me.tokens === 1 ? '' : 's'}</span><a class="btn small" href="${BASE}/tree/${key}/logout">Log out</a>`
       : login ? `<a class="btn primary" id="login" href="${BASE}/tree/${key}/login">Log in with Twitch</a>` : '';
-    const how = !me ? `Cheer <b>${d.cost} bits</b> in <b>${esc(d.channel || d.streamer)}</b>'s chat to get a bauble token, then log in with Twitch here to hang it on the tree. Logging in only tells this page your Twitch name.`
-      : !me.tokens ? `You have no bauble token right now. Cheer <b>${d.cost} bits</b> in <b>${esc(d.channel || d.streamer)}</b>'s chat for one${me.bits ? ` (you have ${me.bits} bits towards the next)` : ''}.`
+    const earn = `cheer <b>${d.cost} bits</b>${d.gifts ? ` or gift <b>${d.gifts} sub${d.gifts === 1 ? '' : 's'}</b>` : ''}`;
+    const toward = me ? [me.bits ? `${me.bits} bits` : '', me.gifts ? `${me.gifts} gifted sub${me.gifts === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ') : '';
+    const how = !me ? `To get a bauble token, ${earn} in <b>${esc(d.channel || d.streamer)}</b>'s chat, then log in with Twitch here to hang it on the tree. Logging in only tells this page your Twitch name.`
+      : !me.tokens ? `You have no bauble token right now. To get one, ${earn} in <b>${esc(d.channel || d.streamer)}</b>'s chat${toward ? ` (you have ${toward} towards the next)` : ''}.`
         : `Pick a free spot on the tree and a bauble, then press <b>Hang it</b>.`;
     $('#how').innerHTML = how;
     $('#how').hidden = false;

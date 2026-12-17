@@ -244,7 +244,7 @@
     el.innerHTML = `<div class="subhead">Viewers</div>
       <div class="tree-link"><input type="text" readonly value="${esc(j.link)}"><button class="btn small" data-t="copy">Copy</button></div>
       <p class="pp-sum">${j.placed} bauble${j.placed === 1 ? '' : 's'} hung</p>
-      ${v.length ? `<div class="tree-viewers">${v.map((x) => `<div><span>${esc(x.name)}</span><b>${x.tokens} token${x.tokens === 1 ? '' : 's'}</b>${x.bits ? `<small>+${x.bits} bits</small>` : ''}</div>`).join('')}</div>` : '<p class="tip">Nobody has a token yet.</p>'}
+      ${v.length ? `<div class="tree-viewers">${v.map((x) => `<div><span>${esc(x.name)}</span><b>${x.tokens} token${x.tokens === 1 ? '' : 's'}</b>${x.bits ? `<small>+${x.bits} bits</small>` : ''}${x.gifts ? `<small>+${x.gifts} gift${x.gifts === 1 ? '' : 's'}</small>` : ''}</div>`).join('')}</div>` : '<p class="tip">Nobody has a token yet.</p>'}
       <div class="btnrow"><button class="btn small" data-t="give">Give tokens…</button><button class="btn small" data-t="clear">Take all baubles off…</button>${owner ? '<button class="btn small" data-t="newlink" title="The old link stops working">New link</button>' : ''}</div>
       ${chat}`;
   }

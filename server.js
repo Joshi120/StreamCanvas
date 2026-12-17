@@ -327,7 +327,7 @@ function sanitizeItem(it, uid) {
       }
       Object.assign(o, {
         treeSrc: treeMedia(it.treeSrc, uid), spots, baubles, baubleSize: num(it.baubleSize, 0.1, 0.02, 0.4),
-        bitsPerToken: Math.round(num(it.bitsPerToken, 500, 1, 1e6)), open: bool(it.open, true),
+        bitsPerToken: Math.round(num(it.bitsPerToken, 500, 1, 1e6)), giftsPerToken: Math.round(num(it.giftsPerToken, 5, 0, 1000)), open: bool(it.open, true),
         command: (str(it.command, '!tree', 30).trim().toLowerCase().split(/\s/)[0]) || '!tree',
         msgToken: str(it.msgToken, TREE_MSG.token, 300), msgPlaced: str(it.msgPlaced, TREE_MSG.placed, 300),
       });
@@ -1752,7 +1752,8 @@ async function handleTwitchEvent(uid, ev, simulated = false) {
   const now = Date.now();
   if (ev.kind === 'clear') { clearChat(uid, ev); return []; }
   if (!simulated) countStats(uid, ev);
-  if (!simulated && ev.kind === 'message') { if (ev.bits) treeBits(uid, ev); treeCommand(uid, ev); }
+  if (!simulated && ev.kind === 'message') { if (ev.bits) treeEarn(uid, ev, 'bits', ev.bits); treeCommand(uid, ev); }
+  if (!simulated && ev.kind === 'gift') treeEarn(uid, ev, 'gifts', ev.count || 1);
   feedWidgets(uid, sc, ev, simulated).catch((e) => console.error('Widget update failed:', e.message));
   const fired = [];
   for (const t of sc.triggers) {
@@ -1830,17 +1831,19 @@ function treeMsg(uid) {
 }
 const fillMsg = (tpl, v) => String(tpl || '').replace(/\{(\w+)\}/g, (all, k) => (Object.hasOwn(v, k) ? String(v[k]) : all));
 
-// Cheers give tokens: every bitsPerToken bits (of the first tree) is one token. Bits below that wait for the next cheer.
-function treeBits(uid, ev) {
+// Cheers and gifted subs give tokens (settings of the first tree): every bitsPerToken bits, and every giftsPerToken
+// gifted subs (0 = gifts don't count), is one token. What is left over waits for the next cheer or gift.
+function treeEarn(uid, ev, kind, amount) {
   const tree = treesOf(uid)[0];
   const login = String(ev.user.login || '').toLowerCase();
-  if (!tree || !login || login === 'ananonymouscheerer' || !(ev.bits > 0)) return;
+  const per = kind === 'gifts' ? tree && tree.giftsPerToken : tree && tree.bitsPerToken;
+  if (!tree || !per || !login || /^ananonymous(cheerer|gifter)$/.test(login) || !(amount > 0)) return;
   const st = treeStore(uid);
   const v = st.viewers[login] || (st.viewers[login] = { name: login, tokens: 0, bits: 0 });
   v.name = ev.user.name || v.name;
-  v.bits += ev.bits;
-  const got = Math.floor(v.bits / tree.bitsPerToken);
-  v.bits -= got * tree.bitsPerToken;
+  v[kind] = (v[kind] || 0) + amount;
+  const got = Math.floor(v[kind] / per);
+  v[kind] -= got * per;
   v.tokens += got;
   saveTree(uid);
   toRoom(uid, { type: 'tree-viewers' });
@@ -1907,7 +1910,7 @@ function treeCommand(uid, ev) {
   const name = ev.user.name || login;
   treeChat(uid, v && v.tokens
     ? `@${name} you have ${v.tokens} bauble token${v.tokens === 1 ? '' : 's'}. Hang ${v.tokens === 1 ? 'it' : 'them'} on the tree: {link}`
-    : `@${name} cheer ${tree.bitsPerToken} bits for a bauble token, then hang it on the tree: {link}`, { link: treeLink(uid) });
+    : `@${name} cheer ${tree.bitsPerToken} bits${tree.giftsPerToken ? ` or gift ${tree.giftsPerToken} sub${tree.giftsPerToken === 1 ? '' : 's'}` : ''} for a bauble token, then hang it on the tree: {link}`, { link: treeLink(uid) });
 }
 
 // The viewer's identity on the tree page: a signed cookie, set after logging in with Twitch (identity only, no scopes).
@@ -1932,10 +1935,10 @@ function treePage(uid, viewer) {
     spots: t.spots, baubles: t.baubles, placed: Object.fromEntries(Object.entries(st.placed[t.id] || {}).map(([k, p]) => [k, p.src])),
   }));
   const v = viewer && st.viewers[viewer.login];
-  const cost = trees.length ? treesOf(uid)[0].bitsPerToken : 0;
+  const first = treesOf(uid)[0], cost = first ? first.bitsPerToken : 0, gifts = first ? first.giftsPerToken : 0;
   return {
-    streamer: u.displayName || u.login || 'the streamer', channel: homeChannel(uid), trees, cost,
-    me: viewer ? { login: viewer.login, name: viewer.name, tokens: v ? v.tokens : 0, bits: v ? v.bits : 0 } : null,
+    streamer: u.displayName || u.login || 'the streamer', channel: homeChannel(uid), trees, cost, gifts,
+    me: viewer ? { login: viewer.login, name: viewer.name, tokens: v ? v.tokens : 0, bits: v ? v.bits : 0, gifts: v ? v.gifts || 0 : 0 } : null,
     login: twitchEnabled ? 'twitch' : cfg.allowLocalLogin ? 'local' : '',
   };
 }
@@ -2955,8 +2958,8 @@ async function handle(req, res) {
     // Bauble tree: the viewer link, tokens, and taking baubles off.
     if (sub === '/tree' && method === 'GET') {
       const st = treeStore(ownerId);
-      const viewers = Object.entries(st.viewers).map(([login, v]) => ({ login, name: v.name, tokens: v.tokens, bits: v.bits }))
-        .filter((v) => v.tokens || v.bits).sort((a, b) => b.tokens - a.tokens || b.bits - a.bits).slice(0, 200);
+      const viewers = Object.entries(st.viewers).map(([login, v]) => ({ login, name: v.name, tokens: v.tokens, bits: v.bits, gifts: v.gifts || 0 }))
+        .filter((v) => v.tokens || v.bits || v.gifts).sort((a, b) => b.tokens - a.tokens || b.bits - a.bits).slice(0, 200);
       const placed = Object.values(st.placed).reduce((n, o) => n + Object.keys(o).length, 0);
       return sendJson(res, 200, {
         link: treeLink(ownerId), viewers, placed, role,

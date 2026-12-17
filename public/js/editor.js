@@ -2075,7 +2075,7 @@
     // Bauble tree: starts empty. The streamer uploads their tree and baubles and places the spots.
     tree: { name: 'Bauble tree', w: 640, h: 800, fontSize: 30, bgAlpha: 0, treeSrc: '', spots: [],
       baubles: [],
-      baubleSize: 0.1, bitsPerToken: 500, open: true, command: '!tree',
+      baubleSize: 0.1, bitsPerToken: 500, giftsPerToken: 5, open: true, command: '!tree',
       msgToken: '@{name} you got {tokens} bauble token! Hang it on the tree: {link}', msgPlaced: '{name} hung a bauble on the tree!' },
     poll: { name: 'Polls', w: 640, h: 420, fontSize: 36, bgAlpha: 0.85, showPolls: true, showPredictions: true, showCounts: true, duration: 15, keepLocked: false },
   };
@@ -2142,9 +2142,9 @@
         <div class="btnrow">${btn('treeBaubles', 'star', 'Upload the baubles viewers can pick from', 'Baubles…')}${btn('treeLink', 'link', 'Copy the link for your viewers', 'Viewer link')}</div>
         <p class="pp-sum">${it.spots.length} spot${it.spots.length === 1 ? '' : 's'} · ${it.baubles.length} bauble${it.baubles.length === 1 ? '' : 's'} to pick from</p>`
         + rangeField('baubleSize', 'Bauble size', 2, 40, 1, 'pct', '%')
-        + `<div class="grid2">${numField('bitsPerToken', 'Bits per token')}</div>`
+        + `<div class="grid2">${numField('bitsPerToken', 'Bits per token')}${numField('giftsPerToken', 'Gifts per token')}</div>`
         + checkField('open', 'Viewers can hang baubles')
-        + `<p class="tip">Every ${it.bitsPerToken} bits a viewer cheers is one bauble token; smaller cheers add up. With a token they open the viewer link, log in with Twitch and pick a free spot and a bauble.</p>`
+        + `<p class="tip">Every ${it.bitsPerToken} bits a viewer cheers${it.giftsPerToken ? `, and every ${it.giftsPerToken} sub${it.giftsPerToken === 1 ? '' : 's'} they gift,` : ''} is one bauble token; smaller amounts add up.${it.giftsPerToken ? '' : ' Gifts per token 0: gifted subs don’t count.'} With a token they open the viewer link, log in with Twitch and pick a free spot and a bauble.</p>`
         + `<div id="tree-info" data-item="${esc(it.id)}"></div>`
         + `<div class="subhead">Chat messages</div>
         <label class="row"><span>Command</span><input type="text" data-key="command" data-kind="text" maxlength="30" spellcheck="false"></label>
