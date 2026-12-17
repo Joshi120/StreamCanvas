@@ -4,9 +4,8 @@
   const SC = window.SC;
   const { S, esc, toast, mutate, modal, apiBase } = SC;
   const $ = (sel, root = document) => root.querySelector(sel);
-  const BUILTIN = ['red', 'gold', 'blue', 'green', 'purple', 'pink', 'silver', 'teal'].map((c) => ({ id: c, src: '/img/tree/bauble-' + c + '.svg' }));
   const base = window.SC_BASE || '';
-  const pic = (src) => (src.startsWith('/') ? base + src : src); // built-in and uploaded pictures live under the app's path
+  const pic = (src) => (src.startsWith('/') ? base + src : src); // uploaded pictures live under the app's path
   const newId = () => Math.random().toString(36).slice(2, 10);
   const tree = () => { const it = SC.byId(S.spotEdit); return it && it.type === 'widget' && it.widget === 'tree' ? it : null; };
   const selTree = () => { const s = SC.selItems(); return s.length === 1 && s[0].widget === 'tree' ? s[0] : null; };
@@ -23,7 +22,7 @@
   const bar = document.createElement('div');
   bar.id = 'spot-bar';
   bar.hidden = true;
-  bar.innerHTML = '<span>Click the tree to add a spot · drag a spot to move it · right-click one to remove it or its bauble</span><button class="btn small" data-x="reset" title="Put back the spots of the built-in tree">Default spots</button><button class="btn small" data-x="none">Remove all</button><button class="btn small primary" data-x="done">Done</button>';
+  bar.innerHTML = '<span>Click the tree to add a spot · drag a spot to move it · right-click one to remove it or its bauble</span><button class="btn small" data-x="none">Remove all</button><button class="btn small primary" data-x="done">Done</button>';
   viewport.appendChild(bar);
 
   function setSpotEdit(id) {
@@ -110,34 +109,29 @@
     if (!x) return;
     if (x.dataset.x === 'done' || !it) { setSpotEdit(null); return; }
     if (x.dataset.x === 'none') mutate(() => { it.spots = []; });
-    if (x.dataset.x === 'reset') mutate(() => { it.spots = JSON.parse(JSON.stringify(DEFAULT_SPOTS)); });
   });
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.spotEdit) setSpotEdit(null); });
   // Selecting something else ends it.
   const prevSelect = SC.onSelect;
   SC.onSelect = () => { if (prevSelect) prevSelect(); if (S.spotEdit && !SC.selItems().some((i) => i.id === S.spotEdit)) setSpotEdit(null); };
-  let DEFAULT_SPOTS = [];
 
   // ------------------------------------------------------------ baubles and picture
   function baubleModal(it) {
     const row = (b) => `<div class="tb-b" data-id="${esc(b.id)}"><img src="${esc(pic(b.src))}" alt=""><button class="ibtn" data-rm="${esc(b.id)}" title="Remove">×</button></div>`;
     const draw = (root) => {
-      $('#tb-list', root).innerHTML = it.baubles.map(row).join('') || '<p class="tip">None yet: add some below.</p>';
-      $('#tb-builtin', root).innerHTML = BUILTIN.map((b) => `<button class="tb-add${it.baubles.some((x) => x.src === b.src) ? ' on' : ''}" data-src="${esc(b.src)}" title="Add"><img src="${esc(pic(b.src))}" alt=""></button>`).join('');
+      $('#tb-list', root).innerHTML = it.baubles.map(row).join('') || '<p class="tip">None yet: upload your own below.</p>';
     };
-    const body = `<p class="tip">Viewers pick one of these when they hang a bauble. Transparent PNGs, GIFs or emotes work best.</p>
+    const body = `<p class="tip">Viewers pick one of these when they hang a bauble. Upload your own (PNGs with a see-through background or GIFs work best; you can pick several at once), or use an emote.</p>
       <div id="tb-list" class="tb-list"></div>
-      <div class="subhead">Built in</div><div id="tb-builtin" class="tb-builtin"></div>
-      <div class="btnrow"><button class="btn" data-up="1">Upload a picture…</button><button class="btn" data-emote="1">Add an emote…</button></div>
+      <div class="btnrow"><button class="btn primary" data-up="1">Upload baubles…</button><button class="btn" data-emote="1">Add an emote…</button></div>
       <input type="file" id="tb-file" accept="image/*" multiple hidden>`;
     const p = modal({ title: 'Baubles', body, buttons: [{ label: 'Done', primary: true, value: () => 1 }] });
     const root = $('#modal-root .modal-back:last-child');
     draw(root);
     const add = (src) => { if (it.baubles.some((b) => b.src === src)) return; mutate(() => { it.baubles.push({ id: 'b' + newId(), src }); }); draw(root); };
     root.addEventListener('click', async (e) => {
-      const rm = e.target.closest('[data-rm]'), bi = e.target.closest('[data-src]');
+      const rm = e.target.closest('[data-rm]');
       if (rm) { mutate(() => { it.baubles = it.baubles.filter((b) => b.id !== rm.dataset.rm); }); draw(root); }
-      else if (bi) add(bi.dataset.src);
       else if (e.target.closest('[data-up]')) $('#tb-file', root).click();
       else if (e.target.closest('[data-emote]')) {
         const name = await SC.promptModal({ title: 'Add an emote', label: 'Emote name', placeholder: 'for example catJAM', note: 'Any emote of your channel or a global one (Twitch, 7TV, BetterTTV, FrankerFaceZ).' });
@@ -157,24 +151,30 @@
     });
     return p;
   }
-  function pictureModal(it) {
-    const body = `<p class="tip">The built-in tree, or your own picture (a PNG with a see-through background works best). The spots stay where they are, so check them after changing it.</p>
-      <div class="btnrow"><button class="btn" data-up="1">Upload a picture…</button><button class="btn" data-def="1">Built-in tree</button></div>
-      <input type="file" id="tp-file" accept="image/*" hidden>`;
-    const p = modal({ title: 'Tree picture', body, buttons: [{ label: 'Close', value: () => 1 }] });
-    const root = $('#modal-root .modal-back:last-child');
-    root.addEventListener('click', (e) => {
-      if (e.target.closest('[data-up]')) $('#tp-file', root).click();
-      if (e.target.closest('[data-def]')) { mutate(() => { it.treeSrc = ''; }); toast('Back to the built-in tree', 'info', 1500); }
-    });
-    $('#tp-file', root).addEventListener('change', async (e) => {
-      const f = e.target.files[0];
-      e.target.value = '';
-      if (!f) return;
-      try { const r = await SC.upload(f); if (r && r.src) { mutate(() => { it.treeSrc = r.src; }); toast('Tree picture changed', 'info', 1500); } } catch (err) { toast(err.message || 'Upload failed', 'error'); }
-    });
-    return p;
-  }
+  // Your own tree: upload it, and the widget takes the picture's shape (same width, matching height).
+  const treeFile = document.createElement('input');
+  treeFile.type = 'file';
+  treeFile.accept = 'image/*';
+  treeFile.hidden = true;
+  document.body.appendChild(treeFile);
+  let pictureFor = null;
+  function pictureUpload(it) { pictureFor = it.id; treeFile.click(); }
+  treeFile.addEventListener('change', async () => {
+    const f = treeFile.files[0];
+    treeFile.value = '';
+    const it = SC.byId(pictureFor);
+    if (!f || !it) return;
+    try {
+      const r = await SC.upload(f);
+      if (!r || !r.src) return;
+      const size = await new Promise((res) => { const im = new Image(); im.onload = () => res([im.naturalWidth, im.naturalHeight]); im.onerror = () => res(null); im.src = pic(r.src); });
+      mutate(() => {
+        it.treeSrc = r.src;
+        if (size && size[0] && size[1]) { const cy = it.y + it.h / 2; it.h = Math.max(1, Math.round(it.w * size[1] / size[0])); it.y = Math.round(cy - it.h / 2); }
+      });
+      toast(it.spots.length ? 'Tree picture changed. Check that the spots still sit right.' : 'Now add the spots: press Edit spots and click on the tree.', 'info', 4000);
+    } catch (err) { toast(err.message || 'Upload failed', 'error'); }
+  });
 
   // ------------------------------------------------------------ link, tokens, chat (in the properties panel)
   let info = null, infoAt = 0;
@@ -236,7 +236,7 @@
     if (!it) return;
     if (cmd === 'treeSpots') setSpotEdit(S.spotEdit === it.id ? null : it.id);
     if (cmd === 'treeBaubles') baubleModal(it);
-    if (cmd === 'treePicture') pictureModal(it);
+    if (cmd === 'treePicture') pictureUpload(it);
     if (cmd === 'treeLink') {
       const j = await loadInfo();
       if (!j) { toast('Could not reach the server', 'error'); return; }
@@ -253,8 +253,4 @@
     if (prevEvent) prevEvent(msg);
   };
 
-  // The built-in tree's spots, for "Default spots".
-  DEFAULT_SPOTS = [[0.372, 0.3], [0.628, 0.3], [0.369, 0.4], [0.631, 0.4], [0.299, 0.49], [0.5, 0.49], [0.701, 0.49], [0.325, 0.59], [0.5, 0.59], [0.676, 0.59],
-    [0.227, 0.69], [0.409, 0.69], [0.591, 0.69], [0.773, 0.69], [0.272, 0.785], [0.424, 0.785], [0.576, 0.785], [0.728, 0.785],
-    [0.167, 0.87], [0.333, 0.87], [0.5, 0.87], [0.667, 0.87], [0.833, 0.87]].map(([x, y], n) => ({ id: 's' + (n + 1), x, y }));
 })();

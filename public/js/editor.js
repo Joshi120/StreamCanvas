@@ -2072,9 +2072,9 @@
       durationSec: 300, remainingSec: 300, running: false, endsAt: 0, startedAt: 0, elapsedSec: 0, untilTime: '20:00', hideWhenDone: false,
       addSub: 60, addGift: 60, addBits: 10, addFollow: 0, maxSec: 0 },
     music: { name: 'Now playing', w: 640, h: 150, fontSize: 38, bgAlpha: 0.85, showArt: true, showArtist: true, hidePaused: true, browser: false },
-    // Bauble tree: the built-in tree comes with spots; the colours are the built-in baubles.
-    tree: { name: 'Bauble tree', w: 640, h: 800, fontSize: 30, bgAlpha: 0, treeSrc: '', spots: [{"id":"s1","x":0.372,"y":0.3},{"id":"s2","x":0.628,"y":0.3},{"id":"s3","x":0.369,"y":0.4},{"id":"s4","x":0.631,"y":0.4},{"id":"s5","x":0.299,"y":0.49},{"id":"s6","x":0.5,"y":0.49},{"id":"s7","x":0.701,"y":0.49},{"id":"s8","x":0.325,"y":0.59},{"id":"s9","x":0.5,"y":0.59},{"id":"s10","x":0.676,"y":0.59},{"id":"s11","x":0.227,"y":0.69},{"id":"s12","x":0.409,"y":0.69},{"id":"s13","x":0.591,"y":0.69},{"id":"s14","x":0.773,"y":0.69},{"id":"s15","x":0.272,"y":0.785},{"id":"s16","x":0.424,"y":0.785},{"id":"s17","x":0.576,"y":0.785},{"id":"s18","x":0.728,"y":0.785},{"id":"s19","x":0.167,"y":0.87},{"id":"s20","x":0.333,"y":0.87},{"id":"s21","x":0.5,"y":0.87},{"id":"s22","x":0.667,"y":0.87},{"id":"s23","x":0.833,"y":0.87}],
-      baubles: ['red', 'gold', 'blue', 'green', 'purple', 'pink', 'silver', 'teal'].map((c) => ({ id: c, src: '/img/tree/bauble-' + c + '.svg' })),
+    // Bauble tree: starts empty. The streamer uploads their tree and baubles and places the spots.
+    tree: { name: 'Bauble tree', w: 640, h: 800, fontSize: 30, bgAlpha: 0, treeSrc: '', spots: [],
+      baubles: [],
       baubleSize: 0.1, bitsPerToken: 500, open: true, command: '!tree',
       msgToken: '@{name} you got {tokens} bauble token! Hang it on the tree: {link}', msgPlaced: '{name} hung a bauble on the tree!' },
     poll: { name: 'Polls', w: 640, h: 420, fontSize: 36, bgAlpha: 0.85, showPolls: true, showPredictions: true, showCounts: true, duration: 15, keepLocked: false },
@@ -2134,8 +2134,12 @@
     let h = `<div class="subhead">${{ chat: 'Chat box', alerts: 'Alerts', shoutout: 'Shoutouts', goal: 'Goal bar', timer: 'Timer', poll: 'Polls and predictions', music: 'Now playing', tree: 'Bauble tree' }[it.widget]}</div>`;
     if (it.widget === 'tree') {
       // Spots, baubles and the picture are edited with the buttons; tree.js fills in the link, tokens and chat.
-      return h + `<div class="btnrow pp-main">${btn('treeLink', 'link', 'Copy the link for your viewers', 'Viewer link')}${btn('treeSpots', 'target', 'Add, move and remove the spots where baubles can go', S.spotEdit === it.id ? 'Done' : 'Edit spots')}</div>
-        <div class="btnrow">${btn('treeBaubles', 'star', 'Which baubles viewers can pick', 'Baubles…')}${btn('treePicture', 'image', 'Use your own picture of a tree', 'Tree picture…')}</div>
+      // Set up in three steps: your tree, the spots on it, your baubles.
+      const step = (done, n, text) => `<li class="${done ? 'done' : ''}">${done ? icon('check', 13) : `<b>${n}</b>`}<span>${text}</span></li>`;
+      const ready = it.treeSrc && it.spots.length && it.baubles.length;
+      return h + (ready ? '' : `<ol class="tree-steps">${step(it.treeSrc, 1, 'Upload your tree picture')}${step(it.spots.length, 2, 'Place the spots where baubles go')}${step(it.baubles.length, 3, 'Upload your baubles')}</ol>`)
+        + `<div class="btnrow pp-main">${btn('treePicture', 'image', 'Upload your own picture of a tree', it.treeSrc ? 'Change tree…' : 'Upload tree…')}${btn('treeSpots', 'target', 'Add, move and remove the spots where baubles can go', S.spotEdit === it.id ? 'Done' : 'Edit spots')}</div>
+        <div class="btnrow">${btn('treeBaubles', 'star', 'Upload the baubles viewers can pick from', 'Baubles…')}${btn('treeLink', 'link', 'Copy the link for your viewers', 'Viewer link')}</div>
         <p class="pp-sum">${it.spots.length} spot${it.spots.length === 1 ? '' : 's'} · ${it.baubles.length} bauble${it.baubles.length === 1 ? '' : 's'} to pick from</p>`
         + rangeField('baubleSize', 'Bauble size', 2, 40, 1, 'pct', '%')
         + `<div class="grid2">${numField('bitsPerToken', 'Bits per token')}</div>`

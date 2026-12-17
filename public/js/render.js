@@ -791,7 +791,8 @@
       rec.w.placed = placed;
       const size = (it.baubleSize * 100).toFixed(2);
       const at = (sp) => `left:${(sp.x * 100).toFixed(2)}%;top:${(sp.y * 100).toFixed(2)}%;width:${size}%`;
-      el.innerHTML = `<img class="sc-tree-img" src="${escHtml(it.treeSrc || '/img/tree/tree.svg')}" alt="" draggable="false">`
+      // No picture yet: a hint in the editor, nothing on stream.
+      el.innerHTML = (it.treeSrc ? `<img class="sc-tree-img" src="${escHtml(it.treeSrc)}" alt="" draggable="false">` : editor ? '<div class="sc-ph">Bauble tree: upload your tree picture</div>' : '')
         + it.spots.map((sp) => (placed[sp.id]
           ? `<img class="sc-bauble${before && !before[sp.id] ? ' sc-bauble-new' : ''}" src="${escHtml(placed[sp.id])}" style="${at(sp)}" alt="" draggable="false">`
           : editor ? `<i class="sc-spot" style="${at(sp)}"></i>` : '')).join('');

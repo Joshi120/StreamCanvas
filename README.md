@@ -170,10 +170,13 @@ Triggers run on the server, so they work while the editor is closed, as long as 
 
 ### Bauble tree
 
-Add it under Studio → **Widgets**. It comes with a built-in tree, 23 spots and eight baubles; select it to change them:
+Add it under Studio → **Widgets**. It starts empty: everything on it is your own design. Select it and follow the three steps it shows:
 
-- **Edit spots**: click the tree to add a spot, drag one to move it, right-click one to remove it (or take off the bauble hanging there). **Default spots** puts back the built-in tree's spots. The spots are where baubles go, as a share of the widget's box, so they stay right when you resize it.
-- **Baubles…**: the baubles viewers can pick from: the built-in ones, your own pictures (uploaded) or any emote of your channel (by name). **Tree picture…** swaps in your own tree.
+1. **Upload tree…**: your picture of a tree (a PNG with a see-through background works best). The widget takes the picture's shape. **Change tree…** swaps it later; check the spots afterwards.
+2. **Edit spots**: click the tree to add a spot where a bauble can go, drag one to move it, right-click one to remove it (or take off the bauble hanging there). **Remove all** starts over. Spots are stored as a share of the widget's box, so they stay right when you resize it.
+3. **Baubles…**: upload the baubles viewers can pick from (several at once is fine), or add an emote of your channel by name.
+
+Nothing shows on stream or on the viewer page until the tree has a picture. Then:
 - **Bauble size**, **Bits per token**, and **Viewers can hang baubles** (untick it to close the tree).
 - **Viewer link** copies the link for your viewers (`…/tree/<key>`). It shows only the tree: free spots, the baubles to choose from and the viewer's tokens. Nobody's name is shown, on the page or on stream. **New link** makes the old one stop working.
 - The panel lists who has tokens and bits towards one. **Give tokens…** adds or takes away tokens by hand ("name 3", "name -1"); **Take all baubles off…** clears the tree. To take one bauble off, use **Edit spots** and right-click its spot.

@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Bauble tree</title>
-<link rel="icon" href="/img/tree/bauble-red.svg">
 <style>
   :root { --bg: #10131a; --panel: #1a1f2a; --line: #2b3242; --text: #eef1f6; --muted: #9aa3b5; --accent: #9146ff; --gold: #f2b632; }
   * { box-sizing: border-box; }
@@ -107,7 +106,8 @@
         return `<button class="spot free${isSel ? ' sel' : ''}${can && t.open ? '' : ' locked'}" style="${st}" data-item="${esc(t.id)}" data-spot="${esc(sp.id)}" title="${can ? 'Hang a bauble here' : 'Free spot'}">${ghost ? `<img src="${esc(pic(ghost.src))}" alt="">` : ''}</button>`;
       }).join('');
       const free = t.spots.filter((sp) => !t.placed[sp.id]).length;
-      const pick = can && t.open ? `<div class="pick"><h2>Choose a bauble</h2>
+      const pick = can && t.open && !t.baubles.length ? '<p class="note">There are no baubles to pick yet. Check back soon!</p>'
+        : can && t.open ? `<div class="pick"><h2>Choose a bauble</h2>
           <div class="baubles">${t.baubles.map((b) => `<button class="${sel.item === t.id && sel.bauble === b.id ? 'sel' : ''}" data-item="${esc(t.id)}" data-bauble="${esc(b.id)}"><img src="${esc(pic(b.src))}" alt=""></button>`).join('')}</div>
           <div class="row"><button class="btn primary" id="hang" data-item="${esc(t.id)}" ${sel.item === t.id && sel.spot && sel.bauble ? '' : 'disabled'}>Hang it</button>
           <span class="muted">${sel.item === t.id && sel.spot ? 'Spot picked.' : 'Click a free spot on the tree.'} ${free} free spot${free === 1 ? '' : 's'} left.</span></div></div>`

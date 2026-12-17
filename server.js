@@ -386,10 +386,9 @@ function sanitizeLooks(list, uid) {
   return out;
 }
 // Every uploaded file a canvas points to: items, Studio sounds and alert looks. fn(src) returns what to store instead.
-// A picture for the bauble tree: a built-in one, one of this canvas's uploads, or a web address (emotes).
+// A picture for the bauble tree: one of this canvas's uploads, or a web address (emotes).
 function treeMedia(v, uid) {
   const src = str(v, '', 4000);
-  if (/^\/img\/tree\/[a-z0-9-]+\.svg$/.test(src)) return src;
   if (src.startsWith('/media/' + uid + '/') && /^\/media\/[a-z0-9_]+\/[a-f0-9]+\.[a-z0-9]+$/i.test(src)) return MEDIA_EXT[src.split('.').pop().toLowerCase()] === 'image' ? src : '';
   return /^https:\/\//i.test(src) ? httpUrl(src) : '';
 }
@@ -1881,8 +1880,8 @@ function currentViewer(req) {
 // Everything the viewer page needs: the trees (picture, spots, baubles, what hangs where) and the viewer's tokens.
 function treePage(uid, viewer) {
   const u = users[uid], st = treeStore(uid);
-  const trees = treesOf(uid).map((t) => ({
-    id: t.id, name: t.name, src: t.treeSrc || '/img/tree/tree.svg', w: t.w, h: t.h, open: t.open, size: t.baubleSize,
+  const trees = treesOf(uid).filter((t) => t.treeSrc).map((t) => ({
+    id: t.id, name: t.name, src: t.treeSrc, w: t.w, h: t.h, open: t.open, size: t.baubleSize,
     spots: t.spots, baubles: t.baubles, placed: Object.fromEntries(Object.entries(st.placed[t.id] || {}).map(([k, p]) => [k, p.src])),
   }));
   const v = viewer && st.viewers[viewer.login];
