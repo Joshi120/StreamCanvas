@@ -26,7 +26,9 @@
   .tree { position: relative; margin: 0 auto 16px; width: min(100%, 520px); user-select: none; -webkit-user-select: none; }
   .tree > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
   .spot { position: absolute; transform: translate(-50%, -50%); aspect-ratio: 1; border-radius: 50%; padding: 0; border: 0; background: none; }
-  .spot img { width: 100%; height: auto; display: block; pointer-events: none; filter: drop-shadow(0 3px 4px rgba(0,0,0,.4)); }
+  .spot img, .spot svg { width: 100% !important; height: auto !important; display: block; pointer-events: none; filter: drop-shadow(0 3px 4px rgba(0,0,0,.4)); }
+  .spot { aspect-ratio: auto; min-height: 1px; }
+  .spot.free { aspect-ratio: 1; }
   .spot.free { border: 2px dashed rgba(255,255,255,.6); background: rgba(255,255,255,.12); cursor: pointer; }
   .spot.free:hover { background: rgba(255,255,255,.3); }
   .spot.free.locked { cursor: default; opacity: .5; }
@@ -40,6 +42,7 @@
   .baubles { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
   .baubles button { width: 58px; height: 58px; border-radius: 10px; border: 2px solid var(--line); background: #11151d; cursor: pointer; display: grid; place-items: center; padding: 4px; }
   .baubles button img { max-width: 100%; max-height: 100%; }
+  .baubles button svg { width: 100% !important; height: 100% !important; }
   .baubles button.sel { border-color: var(--gold); background: rgba(242,182,50,.12); }
   .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .muted { color: var(--muted); font-size: 13px; }
@@ -58,6 +61,7 @@
   <footer>Made with <a href="/" target="_blank" rel="noopener">Horizyx</a></footer>
 </main>
 <div class="toast" id="toast" hidden></div>
+<script src="/js/render.js"></script>
 <script>
 (() => {
   'use strict';
@@ -65,7 +69,8 @@
   const key = (location.pathname.match(/\/tree\/([A-Za-z0-9_-]+)/) || [])[1] || '';
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const pic = (src) => (src.startsWith('/') ? BASE + src : src);
+  // A bauble: a picture, or a group from the canvas drawn as SVG (render.js).
+  const art = (b) => SceneRenderer.baubleHtml(b, BASE);
   let data = null, sel = { item: '', spot: '', bauble: '' }, mine = '';
 
   const err = new URLSearchParams(location.search).get('error');
@@ -101,18 +106,18 @@
       const spots = t.spots.map((sp) => {
         const on = t.placed[sp.id], isSel = sel.item === t.id && sel.spot === sp.id;
         const st = `left:${sp.x * 100}%;top:${sp.y * 100}%;width:${size}%`;
-        if (on) return `<span class="spot${mine === t.id + '|' + sp.id ? ' mine' : ''}" style="${st}"><img src="${esc(pic(on))}" alt=""></span>`;
+        if (on) return `<span class="spot${mine === t.id + '|' + sp.id ? ' mine' : ''}" style="${st}">${art(on)}</span>`;
         const ghost = isSel && sel.bauble ? t.baubles.find((b) => b.id === sel.bauble) : null;
-        return `<button class="spot free${isSel ? ' sel' : ''}${can && t.open ? '' : ' locked'}" style="${st}" data-item="${esc(t.id)}" data-spot="${esc(sp.id)}" title="${can ? 'Hang a bauble here' : 'Free spot'}">${ghost ? `<img src="${esc(pic(ghost.src))}" alt="">` : ''}</button>`;
+        return `<button class="spot free${isSel ? ' sel' : ''}${can && t.open ? '' : ' locked'}" style="${st}" data-item="${esc(t.id)}" data-spot="${esc(sp.id)}" title="${can ? 'Hang a bauble here' : 'Free spot'}">${ghost ? art(ghost.art || ghost.src) : ''}</button>`;
       }).join('');
       const free = t.spots.filter((sp) => !t.placed[sp.id]).length;
       const pick = can && t.open && !t.baubles.length ? '<p class="note">There are no baubles to pick yet. Check back soon!</p>'
         : can && t.open ? `<div class="pick"><h2>Choose a bauble</h2>
-          <div class="baubles">${t.baubles.map((b) => `<button class="${sel.item === t.id && sel.bauble === b.id ? 'sel' : ''}" data-item="${esc(t.id)}" data-bauble="${esc(b.id)}"><img src="${esc(pic(b.src))}" alt=""></button>`).join('')}</div>
+          <div class="baubles">${t.baubles.map((b) => `<button class="${sel.item === t.id && sel.bauble === b.id ? 'sel' : ''}" data-item="${esc(t.id)}" data-bauble="${esc(b.id)}">${art(b.art || b.src)}</button>`).join('')}</div>
           <div class="row"><button class="btn primary" id="hang" data-item="${esc(t.id)}" ${sel.item === t.id && sel.spot && sel.bauble ? '' : 'disabled'}>Hang it</button>
           <span class="muted">${sel.item === t.id && sel.spot ? 'Spot picked.' : 'Click a free spot on the tree.'} ${free} free spot${free === 1 ? '' : 's'} left.</span></div></div>`
         : !t.open ? '<p class="note">The tree is closed right now.</p>' : '';
-      return `<section><div class="tree" style="aspect-ratio:${t.w} / ${t.h}"><img src="${esc(pic(t.src))}" alt="">${spots}</div>${pick}</section>`;
+      return `<section><div class="tree" style="aspect-ratio:${t.w} / ${t.h}"><img src="${esc(t.src.startsWith('/') ? BASE + t.src : t.src)}" alt="">${spots}</div>${pick}</section>`;
     }).join('');
   }
   document.addEventListener('click', async (e) => {

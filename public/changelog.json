@@ -5,6 +5,7 @@
     "items": [
       "New widget: Bauble tree (Studio → Widgets). Viewers cheer bits for bauble tokens (500 bits each by default, smaller cheers add up).",
       "It is all your own design: upload your tree picture, click on it to place the spots where baubles go, and upload your own baubles (or use emotes).",
+      "Design a bauble right on your canvas from pictures, GIFs, shapes, text and drawings, group it, and add it with “From a group…” in the Baubles window.",
       "With a token, viewers open your viewer link, log in with Twitch and hang a bauble on a free spot. It pops onto the tree on stream right away.",
       "Optional: let Horizyx post in your chat when someone gets a token or hangs a bauble, and answer !tree with the link."
     ]

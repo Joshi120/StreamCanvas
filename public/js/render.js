@@ -794,7 +794,7 @@
       // No picture yet: a hint in the editor, nothing on stream.
       el.innerHTML = (it.treeSrc ? `<img class="sc-tree-img" src="${escHtml(it.treeSrc)}" alt="" draggable="false">` : editor ? '<div class="sc-ph">Bauble tree: upload your tree picture</div>' : '')
         + it.spots.map((sp) => (placed[sp.id]
-          ? `<img class="sc-bauble${before && !before[sp.id] ? ' sc-bauble-new' : ''}" src="${escHtml(placed[sp.id])}" style="${at(sp)}" alt="" draggable="false">`
+          ? `<div class="sc-bauble${before && !before[sp.id] ? ' sc-bauble-new' : ''}" style="${at(sp)}">${baubleHtml(placed[sp.id])}</div>`
           : editor ? `<i class="sc-spot" style="${at(sp)}"></i>` : '')).join('');
     },
     redrawChat() {
@@ -978,7 +978,56 @@
     },
   });
 
+  // A bauble made from a group on the canvas: its parts (pictures, shapes, text, drawings) as one SVG that scales
+  // with the bauble. art = { w, h, layers: [{ t, x, y, w, h, rot, o, fx, fy, ... }] } in the group's own pixels.
+  // base: the app's path prefix for uploaded pictures (the viewer page needs it).
+  let artSeq = 0;
+  function baubleArt(art, base = '') {
+    const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0), uid = 'sb' + (++artSeq) + '_';
+    const W = Math.max(1, n(art.w)), H = Math.max(1, n(art.h));
+    let defs = '', body = '';
+    (art.layers || []).forEach((l, i) => {
+      const w = Math.max(0.01, n(l.w)), h = Math.max(0.01, n(l.h));
+      const tf = `translate(${n(l.x) + w / 2} ${n(l.y) + h / 2}) rotate(${n(l.rot)}) scale(${l.fx ? -1 : 1} ${l.fy ? -1 : 1}) translate(${-w / 2} ${-h / 2})`;
+      let g = '';
+      if (l.t === 'image') {
+        const src = String(l.src || ''), href = src.startsWith('/') ? base + src : src;
+        const par = { contain: 'xMidYMid meet', cover: 'xMidYMid slice' }[l.fit] || 'none';
+        let clip = '';
+        if (n(l.r) > 0) { defs += `<clipPath id="${uid}${i}"><rect width="${w}" height="${h}" rx="${n(l.r)}"/></clipPath>`; clip = ` clip-path="url(#${uid}${i})"`; }
+        g = `<image href="${escHtml(href)}" width="${w}" height="${h}" preserveAspectRatio="${par}"${clip}/>`;
+      } else if (l.t === 'shape') {
+        const bw = n(l.bw), fill = rgba(l.fill || '#ffffff', l.fa == null ? 1 : n(l.fa)), stroke = bw ? ` stroke="${escHtml(l.bc || '#ffffff')}" stroke-width="${bw}"` : '';
+        g = l.shape === 'ellipse'
+          ? `<ellipse cx="${w / 2}" cy="${h / 2}" rx="${Math.max(0, w / 2 - bw / 2)}" ry="${Math.max(0, h / 2 - bw / 2)}" fill="${fill}"${stroke}/>`
+          : `<rect x="${bw / 2}" y="${bw / 2}" width="${Math.max(0, w - bw)}" height="${Math.max(0, h - bw)}" rx="${n(l.r)}" fill="${fill}"${stroke}/>`;
+      } else if (l.t === 'text') {
+        const fs = Math.max(1, n(l.fs)), lh = fs * (n(l.lh) || 1.2), pad = n(l.pad), lines = String(l.text || '').split('\n');
+        const total = lines.length * lh, y0 = l.va === 'top' ? pad : l.va === 'bottom' ? h - pad - total : (h - total) / 2;
+        const x = l.al === 'left' ? pad : l.al === 'right' ? w - pad : w / 2, anchor = l.al === 'left' ? 'start' : l.al === 'right' ? 'end' : 'middle';
+        const sw = n(l.sw);
+        if (n(l.ba) > 0) g += `<rect width="${w}" height="${h}" rx="${n(l.r)}" fill="${rgba(l.bg || '#000000', n(l.ba))}"/>`;
+        g += `<text font-family="${escHtml(fontStack(l.font))}" font-size="${fs}" font-weight="${escHtml(l.fw || '700')}" font-style="${l.it ? 'italic' : 'normal'}" fill="${escHtml(l.color || '#ffffff')}" text-anchor="${anchor}" letter-spacing="${n(l.ls)}"`
+          + (sw ? ` stroke="${escHtml(l.sc || '#000000')}" stroke-width="${sw * 2}" paint-order="stroke" stroke-linejoin="round"` : '')
+          + (l.sh ? ` style="filter:drop-shadow(0 ${Math.round(n(l.sb) / 3)}px ${n(l.sb) / 2}px ${escHtml(l.shc || '#000000')})"` : '') + '>'
+          + lines.map((t, k) => `<tspan x="${x}" y="${y0 + k * lh + lh / 2}" dominant-baseline="central">${escHtml(t)}</tspan>`).join('') + '</text>';
+      } else if (l.t === 'draw') {
+        g = `<g transform="scale(${w / Math.max(1, n(l.nw))} ${h / Math.max(1, n(l.nh))})">`
+          + (l.strokes || []).map((st) => `<path d="${strokePath(st.p || [])}" stroke="${escHtml(st.c)}" stroke-width="${n(st.w)}" stroke-opacity="${n(st.o)}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`).join('') + '</g>';
+      }
+      body += `<g transform="${tf}" opacity="${l.o == null ? 1 : n(l.o)}">${g}</g>`;
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto;overflow:visible">${defs ? `<defs>${defs}</defs>` : ''}${body}</svg>`;
+  }
+  // A bauble on the tree: a picture (address) or a group (art). The fonts of its text are loaded too.
+  function baubleHtml(b, base = '') {
+    if (b && typeof b === 'object') { for (const l of b.layers || []) if (l.t === 'text') ensureFont(l.font); return baubleArt(b, base); }
+    const src = String(b || '');
+    return `<img src="${escHtml(src.startsWith('/') ? base + src : src)}" alt="" draggable="false">`;
+  }
+
   global.SceneRenderer = SceneRenderer;
+  global.SceneRenderer.baubleHtml = baubleHtml;
   global.SceneRenderer.rgba = rgba;
   global.SceneRenderer.isVideo = isVideo;
 })(window);

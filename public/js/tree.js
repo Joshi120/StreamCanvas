@@ -116,22 +116,69 @@
   SC.onSelect = () => { if (prevSelect) prevSelect(); if (S.spotEdit && !SC.selItems().some((i) => i.id === S.spotEdit)) setSpotEdit(null); };
 
   // ------------------------------------------------------------ baubles and picture
-  function baubleModal(it) {
-    const row = (b) => `<div class="tb-b" data-id="${esc(b.id)}"><img src="${esc(pic(b.src))}" alt=""><button class="ibtn" data-rm="${esc(b.id)}" title="Remove">×</button></div>`;
+  // A group on the canvas as a bauble: a copy of its pictures, shapes, text and drawings, placed as they are in the group.
+  // Videos, browser sources and widgets are left out. Later changes to the group don't change the bauble.
+  const KINDS = { image: 1, shape: 1, text: 1, draw: 1 };
+  function groupArt(g) {
+    const all = S.scene.items.filter((i) => i.groupId === g.id);
+    const items = all.filter((i) => KINDS[i.type] && (i.type !== 'image' || !/^http:/i.test(i.src || '')));
+    if (!items.length) return { art: null, skipped: all.length };
+    const corners = (it) => {
+      const cx = it.x + it.w / 2, cy = it.y + it.h / 2, a = (it.rotation || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+      return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([dx, dy]) => [cx + (dx * it.w / 2) * c - (dy * it.h / 2) * s, cy + (dx * it.w / 2) * s + (dy * it.h / 2) * c]);
+    };
+    const pts = items.flatMap(corners);
+    const l = Math.min(...pts.map((p) => p[0])), t = Math.min(...pts.map((p) => p[1]));
+    const r = Math.max(...pts.map((p) => p[0])), b = Math.max(...pts.map((p) => p[1]));
+    const layers = items.map((it) => {
+      const o = { t: it.type, x: it.x - l, y: it.y - t, w: it.w, h: it.h, rot: it.rotation || 0, o: it.opacity == null ? 1 : it.opacity, fx: !!it.flipX, fy: !!it.flipY };
+      if (it.type === 'image') Object.assign(o, { src: it.src, fit: it.fit || 'fill', r: it.radius || 0 });
+      else if (it.type === 'shape') Object.assign(o, { shape: it.shape, fill: it.fill, fa: it.fillAlpha, bc: it.borderColor, bw: it.borderWidth, r: it.radius });
+      else if (it.type === 'text') Object.assign(o, { text: it.text, font: it.fontFamily, fs: it.fontSize, color: it.color, fw: it.fontWeight, it: it.italic, al: it.align, va: it.valign,
+        lh: it.lineHeight, ls: it.letterSpacing, sc: it.strokeColor, sw: it.strokeWidth, sh: it.shadow, shc: it.shadowColor, sb: it.shadowBlur, bg: it.bgColor, ba: it.bgAlpha, pad: it.padding, r: it.radius });
+      else Object.assign(o, { nw: it.natW, nh: it.natH, strokes: it.strokes });
+      return o;
+    });
+    return { art: { w: Math.max(1, r - l), h: Math.max(1, b - t), layers }, skipped: all.length - items.length };
+  }
+  const thumb = (b) => SceneRenderer.baubleHtml(b.art || b.src, base);
+  function baubleModal(start) {
+    const T = () => SC.byId(start.id) || start; // the tree as it is now (edits from others replace the object)
+    const row = (b) => `<div class="tb-b" data-id="${esc(b.id)}" title="${esc(b.name || '')}">${thumb(b)}<button class="ibtn" data-rm="${esc(b.id)}" title="Remove">×</button></div>`;
     const draw = (root) => {
-      $('#tb-list', root).innerHTML = it.baubles.map(row).join('') || '<p class="tip">None yet: upload your own below.</p>';
+      $('#tb-list', root).innerHTML = T().baubles.map(row).join('') || '<p class="tip">None yet: upload your own below.</p>';
     };
     const body = `<p class="tip">Viewers pick one of these when they hang a bauble. Upload your own (PNGs with a see-through background or GIFs work best; you can pick several at once), or use an emote.</p>
       <div id="tb-list" class="tb-list"></div>
-      <div class="btnrow"><button class="btn primary" data-up="1">Upload baubles…</button><button class="btn" data-emote="1">Add an emote…</button></div>
+      <div class="btnrow"><button class="btn primary" data-up="1">Upload baubles…</button><button class="btn" data-groups="1">From a group…</button><button class="btn" data-emote="1">Add an emote…</button></div>
+      <div id="tb-groups" class="tb-groups" hidden></div>
       <input type="file" id="tb-file" accept="image/*" multiple hidden>`;
     const p = modal({ title: 'Baubles', body, buttons: [{ label: 'Done', primary: true, value: () => 1 }] });
     const root = $('#modal-root .modal-back:last-child');
     draw(root);
-    const add = (src) => { if (it.baubles.some((b) => b.src === src)) return; mutate(() => { it.baubles.push({ id: 'b' + newId(), src }); }); draw(root); };
+    const add = (src) => { if (T().baubles.some((b) => b.src === src)) return; mutate(() => { T().baubles.push({ id: 'b' + newId(), src }); }); draw(root); };
     root.addEventListener('click', async (e) => {
-      const rm = e.target.closest('[data-rm]');
-      if (rm) { mutate(() => { it.baubles = it.baubles.filter((b) => b.id !== rm.dataset.rm); }); draw(root); }
+      const rm = e.target.closest('[data-rm]'), pickG = e.target.closest('[data-group]');
+      if (e.target.closest('[data-groups]')) {
+        // Every group on the canvas, with a preview of how it looks as a bauble.
+        const box = $('#tb-groups', root), groups = S.scene.groups || [];
+        box.hidden = false;
+        box.innerHTML = groups.length ? `<p class="tip">Click a group to add it. It is copied as it looks now: pictures, GIFs, shapes, text and drawings.</p><div class="tb-glist">${groups.map((g) => {
+          const { art } = groupArt(g);
+          return `<button class="tb-g" data-group="${esc(g.id)}" ${art ? '' : 'disabled title="Nothing in this group can be a bauble"'}><span class="tb-gp">${art ? SceneRenderer.baubleHtml(art, base) : ''}</span><span>${esc(g.name || 'Group')}</span></button>`;
+        }).join('')}</div>` : '<p class="tip">You have no groups yet. Build your bauble on the canvas, select its parts and press Ctrl+G, then come back here.</p>';
+        return;
+      }
+      if (pickG) {
+        const g = (S.scene.groups || []).find((x) => x.id === pickG.dataset.group);
+        const { art, skipped } = g ? groupArt(g) : {};
+        if (!art) return;
+        mutate(() => { T().baubles.push({ id: 'b' + newId(), art, name: g.name || 'Group' }); });
+        draw(root);
+        toast(skipped ? `Added. ${skipped} part${skipped === 1 ? '' : 's'} (videos, browser sources, widgets) left out.` : `“${g.name || 'Group'}” is a bauble now`, 'info', 2500);
+        return;
+      }
+      if (rm) { mutate(() => { T().baubles = T().baubles.filter((b) => b.id !== rm.dataset.rm); }); draw(root); }
       else if (e.target.closest('[data-up]')) $('#tb-file', root).click();
       else if (e.target.closest('[data-emote]')) {
         const name = await SC.promptModal({ title: 'Add an emote', label: 'Emote name', placeholder: 'for example catJAM', note: 'Any emote of your channel or a global one (Twitch, 7TV, BetterTTV, FrankerFaceZ).' });

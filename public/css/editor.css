@@ -1151,3 +1151,12 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 .tree-steps li b { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 11px; }
 .tree-steps li.done { color: var(--muted); text-decoration: line-through; }
 .tree-steps li.done .ico { color: #3ddc97; }
+.tb-b > svg { width: 44px !important; height: 44px !important; }
+.tb-groups { margin-top: 10px; }
+.tb-glist { display: flex; flex-wrap: wrap; gap: 8px; }
+.tb-g { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 92px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); cursor: pointer; font: inherit; font-size: 11.5px; }
+.tb-g:hover:not(:disabled) { border-color: var(--accent); }
+.tb-g:disabled { opacity: .4; cursor: default; }
+.tb-g > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-gp { width: 64px; height: 64px; display: grid; place-items: center; }
+.tb-gp > svg { width: 64px !important; height: 64px !important; }

@@ -316,12 +316,14 @@ function sanitizeItem(it, uid) {
         sseen.add(sp.id);
         spots.push({ id: sp.id, x: r4(num(sp.x, 0.5, 0, 1)), y: r4(num(sp.y, 0.5, 0, 1)) });
       }
+      // A bauble is a picture (src) or a group copied from the canvas (art).
       const baubles = [], bseen = new Set();
       for (const b of Array.isArray(it.baubles) ? it.baubles.slice(0, 60) : []) {
-        const src = b && treeMedia(b.src, uid);
-        if (!b || !id(b.id) || bseen.has(b.id) || !src) continue;
+        if (!b || !id(b.id) || bseen.has(b.id)) continue;
+        const src = treeMedia(b.src, uid), art = !src && baubleArt(b.art, uid);
+        if (!src && !art) continue;
         bseen.add(b.id);
-        baubles.push({ id: b.id, src });
+        baubles.push(src ? { id: b.id, src } : { id: b.id, art, name: str(b.name, '', 60) });
       }
       Object.assign(o, {
         treeSrc: treeMedia(it.treeSrc, uid), spots, baubles, baubleSize: num(it.baubleSize, 0.1, 0.02, 0.4),
@@ -392,6 +394,48 @@ function treeMedia(v, uid) {
   if (src.startsWith('/media/' + uid + '/') && /^\/media\/[a-z0-9_]+\/[a-f0-9]+\.[a-z0-9]+$/i.test(src)) return MEDIA_EXT[src.split('.').pop().toLowerCase()] === 'image' ? src : '';
   return /^https:\/\//i.test(src) ? httpUrl(src) : '';
 }
+// A group copied as a bauble: only known layer kinds and plain values (the pages build the SVG from these).
+function baubleArt(a, uid) {
+  if (!a || typeof a !== 'object' || !Array.isArray(a.layers)) return null;
+  const w = num(a.w, 0, 1, 1e5), h = num(a.h, 0, 1, 1e5);
+  const r1 = (v) => Math.round(v * 100) / 100;
+  const layers = [];
+  let budget = 20000;
+  for (const l of a.layers.slice(0, 40)) {
+    if (!l || typeof l !== 'object' || !['image', 'shape', 'text', 'draw'].includes(l.t)) continue;
+    const o = { t: l.t, x: r1(num(l.x, 0, -1e5, 1e5)), y: r1(num(l.y, 0, -1e5, 1e5)), w: r1(num(l.w, 1, 0.01, 1e5)), h: r1(num(l.h, 1, 0.01, 1e5)),
+      rot: r1(num(l.rot, 0, -3600, 3600)), o: num(l.o, 1, 0, 1), fx: l.fx === true, fy: l.fy === true };
+    if (l.t === 'image') {
+      o.src = treeMedia(l.src, uid);
+      if (!o.src) continue;
+      o.fit = oneOf(l.fit, ['fill', 'contain', 'cover'], 'fill');
+      o.r = num(l.r, 0, 0, 1e5);
+    } else if (l.t === 'shape') {
+      Object.assign(o, { shape: oneOf(l.shape, ['rect', 'ellipse'], 'rect'), fill: color(l.fill, '#9146ff'), fa: num(l.fa, 1, 0, 1),
+        bc: color(l.bc, '#ffffff'), bw: num(l.bw, 0, 0, 1000), r: num(l.r, 0, 0, 1e5) });
+    } else if (l.t === 'text') {
+      Object.assign(o, { text: str(l.text, '', 500), font: str(l.font, 'Segoe UI', 100).replace(/["'<>;{}\\]/g, ''), fs: num(l.fs, 64, 1, 5000),
+        color: color(l.color, '#ffffff'), fw: oneOf(String(l.fw), ['100', '200', '300', '400', '500', '600', '700', '800', '900'], '700'), it: l.it === true,
+        al: oneOf(l.al, ['left', 'center', 'right'], 'center'), va: oneOf(l.va, ['top', 'middle', 'bottom'], 'middle'), lh: num(l.lh, 1.2, 0.5, 5),
+        ls: num(l.ls, 0, -50, 200), sc: color(l.sc, '#000000'), sw: num(l.sw, 0, 0, 200), sh: l.sh === true, shc: color(l.shc, '#000000'),
+        sb: num(l.sb, 8, 0, 200), bg: color(l.bg, '#000000'), ba: num(l.ba, 0, 0, 1), pad: num(l.pad, 0, 0, 2000), r: num(l.r, 0, 0, 1e5) });
+    } else {
+      o.nw = num(l.nw, o.w, 1, 1e6);
+      o.nh = num(l.nh, o.h, 1, 1e6);
+      o.strokes = [];
+      for (const st of Array.isArray(l.strokes) ? l.strokes.slice(0, 300) : []) {
+        if (!st || !Array.isArray(st.p) || budget <= 0) continue;
+        const p = st.p.slice(0, budget).map((v) => r1(num(v, 0, -1e6, 1e6)));
+        if (p.length % 2) p.pop();
+        if (!p.length) continue;
+        budget -= p.length;
+        o.strokes.push({ c: color(st.c, '#ff4fa3'), w: num(st.w, 6, 0.5, 400), o: num(st.o, 1, 0.05, 1), p });
+      }
+    }
+    layers.push(o);
+  }
+  return layers.length ? { w, h, layers } : null;
+}
 const TREE_MSG = {
   token: '@{name} you got {tokens} bauble token! Hang it on the tree: {link}',
   placed: '{name} hung a bauble on the tree!',
@@ -402,7 +446,10 @@ function eachMedia(sc, fn) {
     if (typeof x.src === 'string') x.src = fn(x.src, x.name);
     for (const l of Array.isArray(x.looks) ? x.looks : []) for (const k of ['img', 'snd']) if (l && typeof l[k] === 'string' && l[k]) l[k] = fn(l[k], '');
     if (typeof x.treeSrc === 'string' && x.treeSrc) x.treeSrc = fn(x.treeSrc, '');
-    for (const b of Array.isArray(x.baubles) ? x.baubles : []) if (b && typeof b.src === 'string' && b.src) b.src = fn(b.src, '');
+    for (const b of Array.isArray(x.baubles) ? x.baubles : []) {
+      if (b && typeof b.src === 'string' && b.src) b.src = fn(b.src, '');
+      for (const l of (b && b.art && Array.isArray(b.art.layers)) ? b.art.layers : []) if (l && typeof l.src === 'string' && l.src) l.src = fn(l.src, '');
+    }
   }
 }
 
@@ -1811,7 +1858,7 @@ function treePlace(uid, login, itemId, spotId, baubleId) {
   if (!v || v.tokens < 1) return 'You have no bauble token. Cheer bits on stream to get one.';
   const on = st.placed[itemId] || (st.placed[itemId] = {});
   if (on[spotId]) return 'Someone was faster: that spot is taken. Pick another one.';
-  on[spotId] = { src: bauble.src, by: login, at: Date.now() };
+  on[spotId] = { src: bauble.src || bauble.art, by: login, at: Date.now() };
   v.tokens -= 1;
   saveTree(uid);
   toWidgets(uid, treeMsg(uid));
