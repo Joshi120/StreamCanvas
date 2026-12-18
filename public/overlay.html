@@ -27,17 +27,16 @@
   // Add ?debug to the URL to see the stage frame and connection status in a normal browser.
   if (new URLSearchParams(location.search).has('debug')) document.body.classList.add('debug');
   const key = (location.pathname.match(/\/overlay\/([^/]+)/) || [])[1] || '';
-  // ?layer=tree: only the bauble trees that have their own layer, so OBS can put them behind the streamer.
-  // That layer plays no sounds and shows no chat emotes (the main overlay does). The main overlay leaves those trees out.
+  // ?layer=tree: only the bauble trees that have their own layer, and what is in their zone, so OBS can put them behind the streamer.
+  // That layer plays no Studio sounds and shows no chat emotes (the main overlay does). The main overlay leaves those trees out.
   const LAYER = new URLSearchParams(location.search).get('layer') === 'tree' ? 'tree' : '';
   // ?zone=<id>: only what is in that zone, cropped to it. Studio sounds and chat emotes stay in the main overlay.
   const ZONE = new URLSearchParams(location.search).get('zone') || '';
   const EXTRA = !!(LAYER || ZONE);
-  const ownLayer = (it) => it.type === 'widget' && it.widget === 'tree' && it.ownLayer !== false;
   // Every item shows in exactly one overlay: its zone's, the tree layer, or the main one.
   function layerItems(scene, zone) {
-    if (ZONE) return zone ? scene.items.filter((it) => SceneRenderer.zoneOf(scene, it) === zone).map((it) => ({ ...it, x: it.x - zone.x, y: it.y - zone.y })) : [];
-    return scene.items.filter((it) => !SceneRenderer.zoneOf(scene, it) && ownLayer(it) === !!LAYER);
+    if (ZONE) return zone ? scene.items.filter((it) => SceneRenderer.layerOf(scene, it) === 'zone:' + zone.id).map((it) => ({ ...it, x: it.x - zone.x, y: it.y - zone.y })) : [];
+    return scene.items.filter((it) => SceneRenderer.layerOf(scene, it) === LAYER);
   }
   const stage = document.getElementById('stage');
   const status = document.getElementById('status');

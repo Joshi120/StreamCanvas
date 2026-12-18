@@ -22,11 +22,22 @@
   const bar = document.createElement('div');
   bar.id = 'spot-bar';
   bar.hidden = true;
-  bar.innerHTML = '<span>Click the tree to add a spot · drag a spot to move it · right-click one to remove it or its bauble</span><button class="btn small" data-x="none">Remove all</button><button class="btn small primary" data-x="done">Done</button>';
+  const HINT = { add: 'Click the tree to add a spot · drag a spot to move it · right-click one to remove it or its bauble',
+    mod: 'Click a spot to reserve it for moderators, or to free it again' };
+  let modMode = false;
+  bar.innerHTML = '<span id="spot-hint"></span><button class="btn small" data-x="mod" title="Reserved spots: each moderator may hang one bauble there, without a token">Reserve for mods</button><button class="btn small" data-x="none">Remove all</button><button class="btn small primary" data-x="done">Done</button>';
   viewport.appendChild(bar);
 
+  function setModMode(on) {
+    modMode = on;
+    $('#spot-hint', bar).textContent = on ? HINT.mod : HINT.add;
+    $('[data-x=mod]', bar).classList.toggle('on', on);
+    $('[data-x=mod]', bar).setAttribute('aria-pressed', String(on));
+    layer.classList.toggle('mods', on);
+  }
   function setSpotEdit(id) {
     S.spotEdit = id || null;
+    setModMode(false);
     layer.hidden = bar.hidden = !S.spotEdit;
     drawLayer();
     SC.refreshProps();
@@ -50,7 +61,7 @@
     const b = box(it), d = Math.max(14, it.baubleSize * b.w);
     layer.style.cssText = `left:${b.left}px;top:${b.top}px;width:${b.w}px;height:${b.h}px;transform:rotate(${b.rot}deg)`;
     const on = (SC.renderer.trees || {})[it.id] || {};
-    const html = it.spots.map((sp, n) => `<i data-spot="${esc(sp.id)}"${on[sp.id] ? ' class="has" title="A bauble hangs here: right-click to take it off"' : ''} style="left:${sp.x * 100}%;top:${sp.y * 100}%;width:${d}px;height:${d}px"><b>${n + 1}</b></i>`).join('');
+    const html = it.spots.map((sp, n) => `<i data-spot="${esc(sp.id)}"${on[sp.id] || sp.mod ? ` class="${on[sp.id] ? 'has' : ''}${sp.mod ? ' mod' : ''}" title="${sp.mod ? 'Reserved for moderators. ' : ''}${on[sp.id] ? 'A bauble hangs here: right-click to take it off' : ''}"` : ''} style="left:${sp.x * 100}%;top:${sp.y * 100}%;width:${d}px;height:${d}px"><b>${n + 1}</b></i>`).join('');
     if (layer.innerHTML !== html) layer.innerHTML = html;
   }
   SC.onRenderUI = drawLayer;
@@ -77,25 +88,31 @@
     e.stopPropagation();
     e.preventDefault();
     if (dot) {
-      drag = { id: dot.dataset.spot, el: dot, moved: false };
+      drag = { id: dot.dataset.spot, el: dot, moved: false, x: e.clientX, y: e.clientY };
       layer.setPointerCapture(e.pointerId);
       return;
     }
+    if (modMode) return;
     const p = local(it, e);
     mutate(() => { it.spots.push({ id: 's' + newId(), x: Math.round(p.x * 10000) / 10000, y: Math.round(p.y * 10000) / 10000 }); });
   });
   layer.addEventListener('pointermove', (e) => {
     const it = tree();
     if (!drag || !it) return;
+    if (modMode || (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 3)) return;
     const p = local(it, e);
     drag.moved = true;
     drag.p = p;
     drag.el.style.left = p.x * 100 + '%';
     drag.el.style.top = p.y * 100 + '%';
   });
-  const endDrag = () => {
+  const endDrag = (e) => {
     const it = tree(), d = drag;
     drag = null;
+    if (it && d && modMode && e.type === 'pointerup') {
+      mutate(() => { const sp = it.spots.find((s) => s.id === d.id); if (sp) { if (sp.mod) delete sp.mod; else sp.mod = true; } });
+      return;
+    }
     if (!it || !d || !d.moved) return;
     mutate(() => { const sp = it.spots.find((s) => s.id === d.id); if (sp) { sp.x = Math.round(d.p.x * 10000) / 10000; sp.y = Math.round(d.p.y * 10000) / 10000; } });
   };
@@ -108,6 +125,7 @@
     const it = tree();
     if (!x) return;
     if (x.dataset.x === 'done' || !it) { setSpotEdit(null); return; }
+    if (x.dataset.x === 'mod') setModMode(!modMode);
     if (x.dataset.x === 'none') mutate(() => { it.spots = []; });
   });
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.spotEdit) setSpotEdit(null); });
@@ -341,6 +359,7 @@
     if (!it) return;
     if (cmd === 'treeSpots') setSpotEdit(S.spotEdit === it.id ? null : it.id);
     if (cmd === 'treeBaubles') baubleModal(it);
+    if (cmd === 'treeZone') SC.treeZone(it);
     if (cmd === 'treePicture') pictureUpload(it);
     if (cmd === 'treeLayerCopy') {
       try { await navigator.clipboard.writeText(layerLink(false)); toast('Tree layer link copied. Add it in OBS as a browser source below your camera.', 'info', 3500); }

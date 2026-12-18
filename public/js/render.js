@@ -800,7 +800,7 @@
       el.innerHTML = (it.treeSrc ? `<img class="sc-tree-img" src="${escHtml(it.treeSrc)}" alt="" draggable="false">` : editor ? '<div class="sc-ph">Bauble tree: upload your tree picture</div>' : '')
         + it.spots.map((sp) => (placed[sp.id]
           ? `<div class="sc-bauble${before && !before[sp.id] ? ' sc-bauble-new' : ''}" style="${at(sp)}">${baubleHtml(placed[sp.id])}</div>`
-          : editor ? `<i class="sc-spot" style="${at(sp)}"></i>` : '')).join('');
+          : editor ? `<i class="sc-spot${sp.mod ? ' mod' : ''}" style="${at(sp)}"></i>` : '')).join('');
     },
     redrawChat() {
       for (const rec of this.els.values()) if (rec.type === 'widget' && rec.kind === 'chat') this.drawWidget(rec);
@@ -1033,6 +1033,17 @@
 
   global.SceneRenderer = SceneRenderer;
   global.SceneRenderer.baubleHtml = baubleHtml;
+  // Which overlay shows an item: 'zone:<id>', 'tree' (the tree layer) or '' (the main one).
+  // What is in a tree's zone goes wherever that tree goes.
+  global.SceneRenderer.layerOf = (scene, it) => {
+    const own = global.SceneRenderer.zoneOf(scene, it), isTree = (i) => i.type === 'widget' && i.widget === 'tree';
+    if (own) return 'zone:' + own.id;
+    if (isTree(it)) return it.ownLayer !== false ? 'tree' : '';
+    const x = it.x + it.w / 2, y = it.y + it.h / 2;
+    const z = (scene.zones || []).find((q) => q.tree && x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
+    const tree = z && scene.items.find((i) => i.id === z.tree && isTree(i));
+    return tree ? global.SceneRenderer.layerOf(scene, tree) : '';
+  };
   // The zone with its own OBS overlay that an item belongs to (its centre is inside), or null. Such an item shows only there.
   global.SceneRenderer.zoneOf = (scene, it) => {
     const x = it.x + it.w / 2, y = it.y + it.h / 2;

@@ -1,5 +1,14 @@
 [
   {
+    "id": "treezone",
+    "title": "Bauble tree: your own things on it, and spots for moderators",
+    "items": [
+      "Add a zone around it (in the tree’s settings): your own pictures, text and GIFs in that zone show together with the tree, on the tree layer behind you. Bring them to the front to have them on top of the tree.",
+      "Reserve spots for moderators: Edit spots → Reserve for mods, then click the spots. Each moderator can hang one bauble there, without a token.",
+      "Moderators are people added to your canvas and everyone with the mod badge in your chat, once they have written a message."
+    ]
+  },
+  {
     "id": "zoneoverlay",
     "title": "Zones as their own OBS overlay",
     "items": [

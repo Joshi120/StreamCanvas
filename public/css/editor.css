@@ -1132,6 +1132,9 @@ input[type=text], input[type=number], input[type=url], textarea, [contenteditabl
 #spot-layer[hidden], #spot-bar[hidden] { display: none; }
 #spot-layer i { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid #fff; background: rgba(145, 70, 255, .45); box-shadow: 0 0 0 2px rgba(0,0,0,.45); cursor: grab; display: grid; place-items: center; }
 #spot-layer i:active { cursor: grabbing; }
+#spot-layer i.mod { border-color: #00e676; background: rgba(0, 200, 83, .45); }
+#spot-layer.mods, #spot-layer.mods i { cursor: pointer; }
+#spot-bar .btn.on { border-color: #00e676; color: #8ff5bd; }
 #spot-layer i.has { background: rgba(242, 182, 50, .25); border-color: #f2b632; }
 #spot-layer i b { font: 600 11px system-ui; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none; }
 #spot-bar { position: absolute; z-index: 7; left: 50%; top: 52px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px;

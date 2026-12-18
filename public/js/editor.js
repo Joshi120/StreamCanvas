@@ -1210,7 +1210,7 @@
       const danger = z.inbox && zoneOnStream(z);
       html += `<div class="zone-label ${S.zoneSel === z.id ? 'sel' : ''} ${danger ? 'danger' : ''}" data-zone="${z.id}" style="left:${sx}px;top:${sy}px;--zc:${z.color}"
         title="${z.locked ? 'Locked: click for its settings (unlock there or with L)' : `Drag to move this zone${z.carry ? ' and everything in it' : ''}. Click for its settings.`}">${icon(z.locked ? 'lock' : z.inbox ? 'inbox' : 'folder', 12)}<span>${esc(z.name)}</span>
-        ${z.inbox ? '<em>new items</em>' : ''}${z.overlay ? '<em title="Has its own OBS overlay">OBS</em>' : ''}${danger ? '<b>overlaps stream</b>' : ''}${videosInZone(z).length ? `<span class="zone-media">${zoneMediaButtons(z, true)}</span>` : ''}</div>`;
+        ${z.inbox ? '<em>new items</em>' : ''}${z.overlay ? '<em title="Has its own OBS overlay">OBS</em>' : z.tree && byId(z.tree) ? '<em title="What is in here shows together with the tree">goes with the tree</em>' : ''}${danger ? '<b>overlaps stream</b>' : ''}${videosInZone(z).length ? `<span class="zone-media">${zoneMediaButtons(z, true)}</span>` : ''}</div>`;
       if (S.zoneSel === z.id && !(S.drag && S.drag.kind === 'zmove')) {
         // A locked zone gets a plain frame: no handles to resize it.
         html += `<div class="zone-frame ${z.locked ? 'locked' : ''}" style="left:${sx}px;top:${sy}px;width:${sw}px;height:${sh}px">` + (held(z) ? '' :
@@ -1298,6 +1298,17 @@
     const z = { id: rid(), name: `Zone ${n}`, x: Math.round(c.x - w / 2), y: Math.round(c.y - h / 2), w, h,
       color: ZONE_COLORS[n % ZONE_COLORS.length], inbox: false, catchDrops: true, carry: true };
     mutate(() => zones().push(z));
+    selectZone(z.id);
+  }
+  // A zone around a bauble tree: your own things in it show together with the tree. Once there, the button selects it.
+  function treeZone(it) {
+    let z = zones().find((q) => q.tree === it.id);
+    if (!z) {
+      const a = aabb(it), m = Math.round(Math.max(40, Math.max(it.w, it.h) * 0.1));
+      z = { id: rid(), name: `${it.name} zone`.slice(0, 60), x: Math.round(a.l - m), y: Math.round(a.t - m), w: Math.round(a.r - a.l + 2 * m), h: Math.round(a.b - a.t + 2 * m),
+        color: '#3ddc97', inbox: false, catchDrops: true, carry: true, overlay: false, tree: it.id };
+      mutate(() => zones().push(z));
+    }
     selectZone(z.id);
   }
   // ---- media in a zone: everything whose centre sits inside it
@@ -1395,6 +1406,7 @@
     const z = zoneById(S.zoneSel);
     if (!z) { S.zoneSel = null; return false; }
     $('#props-title').textContent = z.name;
+    const zt = z.tree && byId(z.tree); // the zone of a bauble tree
     const danger = z.inbox && zoneOnStream(z);
     el.innerHTML = `
       ${danger ? `<p class="note-chip warn">${icon('eyeoff', 13)}<span>This zone overlaps the stream frame. New items still land here, but hidden from stream until you show them.</span></p>` : ''}
@@ -1404,11 +1416,13 @@
       <div class="subhead" data-sec="place">Position and size</div>
       <div class="grid2">${['x', 'y', 'w', 'h'].map((k) => `<label class="num"><b>${k.toUpperCase()}</b><input type="number" data-zkey="${k}" ${z.locked ? 'disabled' : ''}></label>`).join('')}</div>
       <div class="subhead" data-sec="zone">What it does</div>
-      <label class="row check"><input type="checkbox" data-zkey="inbox"> <span><b>New media zone</b>: everything imported or created goes here</span></label>
+      ${zt ? '' : '<label class="row check"><input type="checkbox" data-zkey="inbox"> <span><b>New media zone</b>: everything imported or created goes here</span></label>'}
       ${z.inbox ? '<label class="row check"><input type="checkbox" data-zkey="catchDrops"> Also catch files dropped anywhere on the canvas</label>' : ''}
       <label class="row check"><input type="checkbox" data-zkey="carry"> Moving the zone moves what's inside it</label>
       <p class="tip">The zone's frame and name are only visible here in the editor, never on stream. Drag the name tag to move a zone.</p>
-      ${z.inbox ? '' : `<div class="subhead" data-sec="zobs">In OBS</div>
+      ${z.inbox ? '' : zt ? `<div class="subhead" data-sec="zobs">In OBS</div>
+      <p class="pp-sum">What's in this zone shows together with “${esc(zt.name)}”: ${zt.ownLayer !== false ? 'on the tree layer, behind you' : 'in your normal overlay'}. To have it on top of the tree, bring it to the front.</p>`
+      : `<div class="subhead" data-sec="zobs">In OBS</div>
       <label class="row check"><input type="checkbox" data-zkey="overlay"> Its own overlay</label>
       ${z.overlay ? `${isOwner() ? `<div class="btnrow"><a class="btn small primary zone-obs" draggable="true" href="#" title="Drag me into OBS">${icon('obs', 14)}<span>Drag zone into OBS</span></a><button class="btn small" data-zcmd="link">Copy link</button></div>` : ''}
       <p class="pp-sum"><span class="zone-size">${Math.round(z.w)} × ${Math.round(z.h)}</span> browser source. ${isOwner() ? 'What\'s in this zone shows there instead of in your normal overlay.' : 'Only the canvas owner can add it to OBS: they find the button and link here.'}</p>
@@ -2168,7 +2182,8 @@
       return h + (ready ? '' : `<ol class="tree-steps">${step(it.treeSrc, 1, 'Upload your tree picture')}${step(it.spots.length, 2, 'Place the spots where baubles go')}${step(it.baubles.length, 3, 'Upload your baubles')}</ol>`)
         + `<div class="btnrow pp-main">${btn('treePicture', 'image', 'Upload your own picture of a tree', it.treeSrc ? 'Change tree…' : 'Upload tree…')}${btn('treeSpots', 'target', 'Add, move and remove the spots where baubles can go', S.spotEdit === it.id ? 'Done' : 'Edit spots')}</div>
         <div class="btnrow">${btn('treeBaubles', 'star', 'Upload the baubles viewers can pick from', 'Baubles…')}${btn('treeLink', 'link', 'Copy the link for your viewers', 'Viewer link')}</div>
-        <p class="pp-sum">${it.spots.length} spot${it.spots.length === 1 ? '' : 's'} · ${it.baubles.length} bauble${it.baubles.length === 1 ? '' : 's'} to pick from</p>`
+        <div class="btnrow">${btn('treeZone', 'zone', 'A zone around the tree: your own pictures, text and more in it show together with the tree', zones().some((q) => q.tree === it.id) ? 'Show tree zone' : 'Add a zone around it')}</div>
+        <p class="pp-sum">${it.spots.length} spot${it.spots.length === 1 ? '' : 's'}${it.spots.some((s) => s.mod) ? ` (${it.spots.filter((s) => s.mod).length} for moderators)` : ''} · ${it.baubles.length} bauble${it.baubles.length === 1 ? '' : 's'} to pick from</p>`
         + rangeField('baubleSize', 'Bauble size', 2, 40, 1, 'pct', '%')
         + `<label class="row" title="Bits for one token"><span>Bits / token</span><input type="number" data-key="bitsPerToken" data-kind="int" min="1" step="50"></label>`
         + `<label class="row" title="Gifted subs for one token. 0: gifted subs don't count"><span>Gifts / token</span><input type="number" data-key="giftsPerToken" data-kind="int" min="0" step="1"></label>`
@@ -2176,7 +2191,7 @@
         + `<div class="subhead">In OBS</div>` + checkField('ownLayer', 'Own layer, behind me')
         + (SceneRenderer.zoneOf(S.scene, it) ? `<p class="tip">The tree is in the zone “${esc(SceneRenderer.zoneOf(S.scene, it).name)}”, so it shows in that zone's own overlay.</p>`
           : it.ownLayer ? `<div class="btnrow"><a class="btn small primary tree-obs" draggable="true" href="#" title="Drag me into OBS">${icon('obs', 14)}<span>Drag tree layer into OBS</span></a><button class="btn small" data-cmd="treeLayerCopy">Copy link</button></div>
-          <p class="tip">The tree gets its own browser source: put it below your camera or avatar in OBS. Your normal overlay leaves the tree out. This layer plays no sounds.</p>`
+          <p class="tip">The tree gets its own browser source: put it below your camera or avatar in OBS. Your normal overlay leaves the tree out. Studio sounds stay in the normal overlay.</p>`
           : `<p class="tip">The tree is part of your normal overlay, in front of you like everything else.</p>`)
         + `<p class="tip">Every ${it.bitsPerToken} bits a viewer cheers${it.giftsPerToken ? `, and every ${it.giftsPerToken} sub${it.giftsPerToken === 1 ? '' : 's'} they gift,` : ''} is one bauble token; smaller amounts add up.${it.giftsPerToken ? '' : ' Gifts per token 0: gifted subs don’t count.'} With a token they open the viewer link, log in with Twitch and pick a free spot and a bauble.</p>`
         + `<div id="tree-info" data-item="${esc(it.id)}"></div>`
@@ -3416,7 +3431,7 @@
     waitForView: () => { changingView = true; setTimeout(() => { changingView = false; }, 3000); },
     S, CLIENT_ID, rid, esc, toast, save, mutate, upload, modal, readJsonLS, addFromUrl, isOwner, apiBase, addWidget, showItem,
     placeMedia, addClip, setSel, timerCmd, togglePin, parseDuration, offStage, groupById, pickFromCanvas, selItems: () => selItems(), promptModal,
-    renderAll: () => renderAll(), V: (it) => V(it),
+    treeZone: (it) => treeZone(it), renderAll: () => renderAll(), V: (it) => V(it),
     setHover: (id) => { if (S.hover !== id) { S.hover = id; renderUI(); } },
     onSelect: null, // layers.js: highlight the selection
     overlayUrl: () => overlayUrl(), stageW: () => stageW(), stageH: () => stageH(), openSettings: () => openSettings(), byId: (id) => byId(id),

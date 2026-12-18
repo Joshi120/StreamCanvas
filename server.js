@@ -314,7 +314,7 @@ function sanitizeItem(it, uid) {
       for (const sp of Array.isArray(it.spots) ? it.spots.slice(0, 300) : []) {
         if (!sp || !id(sp.id) || sseen.has(sp.id)) continue;
         sseen.add(sp.id);
-        spots.push({ id: sp.id, x: r4(num(sp.x, 0.5, 0, 1)), y: r4(num(sp.y, 0.5, 0, 1)) });
+        spots.push({ id: sp.id, x: r4(num(sp.x, 0.5, 0, 1)), y: r4(num(sp.y, 0.5, 0, 1)), ...(sp.mod === true ? { mod: true } : {}) }); // mod: reserved for moderators
       }
       // A bauble is a picture (src) or a group copied from the canvas (art).
       const baubles = [], bseen = new Set();
@@ -505,12 +505,15 @@ function sanitizeScene(s, uid) {
     zseen.add(id);
     const inbox = bool(z.inbox, false) && !inboxSeen;
     if (inbox) inboxSeen = true;
+    // The tree's zone: what is in it goes on the same overlay as that bauble tree.
+    const tree = !inbox && typeof z.tree === 'string' && out.items.some((it) => it.id === z.tree && it.widget === 'tree') ? z.tree : '';
     out.zones.push({
       id, name: str(z.name, 'Zone', 60) || 'Zone',
       x: num(z.x, 0), y: num(z.y, 0), w: num(z.w, 800, 50, 1e6), h: num(z.h, 600, 50, 1e6),
       color: color(z.color, '#4fa3ff'), inbox, catchDrops: bool(z.catchDrops, true), carry: bool(z.carry, true),
       locked: bool(z.locked, false), // locked zones can't be moved or resized
-      overlay: bool(z.overlay, false) && !inbox, // its own OBS overlay (?zone=<id>); never the New media zone
+      ...(tree ? { tree } : {}),
+      overlay: bool(z.overlay, false) && !inbox && !tree, // its own OBS overlay (?zone=<id>); never the New media zone
     });
   }
 
@@ -1755,7 +1758,7 @@ async function handleTwitchEvent(uid, ev, simulated = false) {
   const now = Date.now();
   if (ev.kind === 'clear') { clearChat(uid, ev); return []; }
   if (!simulated) countStats(uid, ev);
-  if (!simulated && ev.kind === 'message') { if (ev.bits) treeEarn(uid, ev, 'bits', ev.bits); treeCommand(uid, ev); }
+  if (!simulated && ev.kind === 'message') { treeMods(uid, ev); if (ev.bits) treeEarn(uid, ev, 'bits', ev.bits); treeCommand(uid, ev); }
   if (!simulated && ev.kind === 'gift') treeEarn(uid, ev, 'gifts', ev.count || 1);
   feedWidgets(uid, sc, ev, simulated).catch((e) => console.error('Widget update failed:', e.message));
   const fired = [];
@@ -1798,7 +1801,7 @@ function toWidgets(uid, msg, overlaysToo = true) {
 // ---------------------------------------------------------------- bauble tree
 // Viewers earn tokens with bits (bitsPerToken each, leftover bits carry over) and spend them on a public page:
 // pick a free spot on the tree and one of the streamer's baubles. Stored in tree.json next to the scene:
-// { viewers: { login: { name, tokens, bits } }, placed: { itemId: { spotId: { src, by, at } } } }
+// { viewers: { login: { name, tokens, bits } }, placed: { itemId: { spotId: { src, by, at, mod } } }, mods: { login: true } }
 const treeFile = (uid) => path.join(userDir(uid), 'tree.json');
 const treeStores = new Map();
 function treeStore(uid) {
@@ -1807,6 +1810,7 @@ function treeStore(uid) {
     t = readJson(treeFile(uid), {});
     if (!t.viewers || typeof t.viewers !== 'object') t.viewers = {};
     if (!t.placed || typeof t.placed !== 'object') t.placed = {};
+    if (!t.mods || typeof t.mods !== 'object') t.mods = {};
     treeStores.set(uid, t);
   }
   return t;
@@ -1852,8 +1856,23 @@ function treeEarn(uid, ev, kind, amount) {
   toRoom(uid, { type: 'tree-viewers' });
   if (got) treeChat(uid, tree.msgToken, { name: v.name, login, tokens: got, total: v.tokens, link: treeLink(uid) });
 }
+// Spots can be reserved for moderators: each one may hang one bauble there per tree, without a token.
+// A moderator is someone with the mod badge in the streamer's own chat (kept as they chat), or added to this canvas.
+function treeMods(uid, ev) {
+  const login = String(ev.user.login || '').toLowerCase();
+  if (!login || !treesOf(uid).length || ev.channel !== homeChannel(uid)) return;
+  const mods = treeStore(uid).mods, is = !!(ev.user.moderator || ev.user.broadcaster);
+  if (is === Object.hasOwn(mods, login)) return;
+  if (is) mods[login] = true; else delete mods[login];
+  saveTree(uid);
+}
+function isTreeMod(uid, login) {
+  const u = users[uid];
+  return !!login && !!u && (login === loginOf(u) || login === homeChannel(uid) || (u.mods || []).includes(login) || Object.hasOwn(treeStore(uid).mods, login));
+}
+const modUsed = (uid, itemId, login) => Object.values(treeStore(uid).placed[itemId] || {}).some((p) => p.mod && p.by === login);
 // Hang a bauble. Returns an error message, or '' when it worked.
-function treePlace(uid, login, itemId, spotId, baubleId) {
+function treePlace(uid, { login, name }, itemId, spotId, baubleId) {
   const tree = treesOf(uid).find((t) => t.id === itemId);
   if (!tree) return 'This tree is gone.';
   if (!tree.open) return 'The tree is closed right now.';
@@ -1861,15 +1880,18 @@ function treePlace(uid, login, itemId, spotId, baubleId) {
   if (!spot) return 'That spot is gone.';
   if (!bauble) return 'Pick one of the baubles.';
   const st = treeStore(uid), v = st.viewers[login];
-  if (!v || v.tokens < 1) return 'You have no bauble token. Cheer bits on stream to get one.';
+  if (spot.mod && !isTreeMod(uid, login)) return 'This spot is reserved for moderators.';
+  if (spot.mod && modUsed(uid, itemId, login)) return 'You already hung your moderator bauble. Each moderator gets one.';
+  if (!spot.mod && (!v || v.tokens < 1)) return 'You have no bauble token. Cheer bits on stream to get one.';
   const on = st.placed[itemId] || (st.placed[itemId] = {});
   if (on[spotId]) return 'Someone was faster: that spot is taken. Pick another one.';
-  on[spotId] = { src: bauble.src || bauble.art, by: login, at: Date.now() };
-  v.tokens -= 1;
+  on[spotId] = { src: bauble.src || bauble.art, by: login, at: Date.now(), ...(spot.mod ? { mod: true } : {}) };
+  if (!spot.mod) v.tokens -= 1;
   saveTree(uid);
   toWidgets(uid, treeMsg(uid));
   toRoom(uid, { type: 'tree-viewers' });
-  treeChat(uid, tree.msgPlaced, { name: v.name, login, tokens: v.tokens, total: v.tokens, link: treeLink(uid) });
+  const left = v ? v.tokens : 0;
+  treeChat(uid, tree.msgPlaced, { name: (v && v.name) || name || login, login, tokens: left, total: left, link: treeLink(uid) });
   return '';
 }
 // Posting in chat: the streamer allows it once (Connect in the tree's settings). Messages go out as the streamer's
@@ -1937,11 +1959,12 @@ function treePage(uid, viewer) {
     id: t.id, name: t.name, src: t.treeSrc, w: t.w, h: t.h, open: t.open, size: t.baubleSize,
     spots: t.spots, baubles: t.baubles, placed: Object.fromEntries(Object.entries(st.placed[t.id] || {}).map(([k, p]) => [k, p.src])),
   }));
-  const v = viewer && st.viewers[viewer.login];
+  const v = viewer && st.viewers[viewer.login], mod = !!viewer && isTreeMod(uid, viewer.login);
   const first = treesOf(uid)[0], cost = first ? first.bitsPerToken : 0, gifts = first ? first.giftsPerToken : 0;
   return {
     streamer: u.displayName || u.login || 'the streamer', channel: homeChannel(uid), trees, cost, gifts,
-    me: viewer ? { login: viewer.login, name: viewer.name, tokens: v ? v.tokens : 0, bits: v ? v.bits : 0, gifts: v ? v.gifts || 0 : 0 } : null,
+    me: viewer ? { login: viewer.login, name: viewer.name, tokens: v ? v.tokens : 0, bits: v ? v.bits : 0, gifts: v ? v.gifts || 0 : 0,
+      mod, modFree: mod ? trees.filter((t) => !modUsed(uid, t.id, viewer.login)).map((t) => t.id) : [] } : null,
     login: twitchEnabled ? 'twitch' : cfg.allowLocalLogin ? 'local' : '',
   };
 }
@@ -2601,7 +2624,7 @@ async function handle(req, res) {
       const k = owner.id + '|' + viewer.login, now = Date.now();
       if (now - (treeAsked.get('p' + k) || 0) < 800) return sendJson(res, 429, { error: 'One moment…' });
       treeAsked.set('p' + k, now);
-      const err = treePlace(owner.id, viewer.login, String(b.item || ''), String(b.spot || ''), String(b.bauble || ''));
+      const err = treePlace(owner.id, viewer, String(b.item || ''), String(b.spot || ''), String(b.bauble || ''));
       if (err) return sendJson(res, 409, { error: err, ...treePage(owner.id, viewer) });
       return sendJson(res, 200, { ok: true, ...treePage(owner.id, viewer) });
     }

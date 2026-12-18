@@ -33,6 +33,10 @@
   .spot.free:hover { background: rgba(255,255,255,.3); }
   .spot.free.locked { cursor: default; opacity: .5; }
   .spot.free.locked:hover { background: rgba(255,255,255,.12); }
+  .spot.free.mod { border-color: #00c853; background: rgba(0,200,83,.2); opacity: 1; }
+  .spot.free.mod.locked { opacity: .55; }
+  .spot.free.mod::before { content: 'MOD'; position: absolute; inset: 0; display: grid; place-items: center; font: 700 9px system-ui; color: #fff; text-shadow: 0 1px 2px #000; }
+  .spot.free.mod.sel::before { content: none; }
   .spot.sel { border: 3px solid var(--gold); background: rgba(242,182,50,.25); box-shadow: 0 0 0 4px rgba(242,182,50,.25); }
   .spot.sel img { opacity: .75; }
   .spot.mine { animation: pop .9s cubic-bezier(.2,1.6,.4,1) both; }
@@ -99,25 +103,29 @@
     const how = !me ? `To get a bauble token, ${earn} in <b>${esc(d.channel || d.streamer)}</b>'s chat, then log in with Twitch here to hang it on the tree. Logging in only tells this page your Twitch name.`
       : !me.tokens ? `You have no bauble token right now. To get one, ${earn} in <b>${esc(d.channel || d.streamer)}</b>'s chat${toward ? ` (you have ${toward} towards the next)` : ''}.`
         : `Pick a free spot on the tree and a bauble, then press <b>Hang it</b>.`;
-    $('#how').innerHTML = how;
+    const left = (t) => t.spots.filter((sp) => !t.placed[sp.id]);
+    const modTree = (t) => !!me && me.modFree.includes(t.id) && left(t).some((sp) => sp.mod); // may hang a moderator bauble here
+    $('#how').innerHTML = (d.trees.some((t) => t.open && modTree(t)) ? 'You are a moderator: you can hang <b>one free bauble</b> on a spot marked <b>MOD</b>.<br>' : '') + how;
     $('#how').hidden = false;
     if (!d.trees.length) { $('#trees').innerHTML = '<p class="note">There is no tree up right now.</p>'; return; }
-    const can = me && me.tokens > 0;
+    const token = !!me && me.tokens > 0;
     $('#trees').innerHTML = d.trees.map((t) => {
+      const modCan = modTree(t), can = token || modCan;
       const size = (t.size * 100).toFixed(2);
       const spots = t.spots.map((sp) => {
         const on = t.placed[sp.id], isSel = sel.item === t.id && sel.spot === sp.id;
         const st = `left:${sp.x * 100}%;top:${sp.y * 100}%;width:${size}%`;
         if (on) return `<span class="spot${mine === t.id + '|' + sp.id ? ' mine' : ''}" style="${st}">${art(on)}</span>`;
         const ghost = isSel && sel.bauble ? t.baubles.find((b) => b.id === sel.bauble) : null;
-        return `<button class="spot free${isSel ? ' sel' : ''}${can && t.open ? '' : ' locked'}" style="${st}" data-item="${esc(t.id)}" data-spot="${esc(sp.id)}" title="${can ? 'Hang a bauble here' : 'Free spot'}">${ghost ? art(ghost.art || ghost.src) : ''}</button>`;
+        const ok = sp.mod ? modCan : token;
+        return `<button class="spot free${sp.mod ? ' mod' : ''}${isSel ? ' sel' : ''}${ok && t.open ? '' : ' locked'}" style="${st}" data-item="${esc(t.id)}" data-spot="${esc(sp.id)}" title="${ok ? 'Hang a bauble here' : sp.mod ? 'Reserved for moderators' : 'Free spot'}">${ghost ? art(ghost.art || ghost.src) : ''}</button>`;
       }).join('');
-      const free = t.spots.filter((sp) => !t.placed[sp.id]).length;
+      const free = left(t).filter((sp) => (sp.mod ? modCan : token)).length;
       const pick = can && t.open && !t.baubles.length ? '<p class="note">There are no baubles to pick yet. Check back soon!</p>'
         : can && t.open ? `<div class="pick"><h2>Choose a bauble</h2>
           <div class="baubles">${t.baubles.map((b) => `<button class="${sel.item === t.id && sel.bauble === b.id ? 'sel' : ''}" data-item="${esc(t.id)}" data-bauble="${esc(b.id)}">${art(b.art || b.src)}</button>`).join('')}</div>
           <div class="row"><button class="btn primary" id="hang" data-item="${esc(t.id)}" ${sel.item === t.id && sel.spot && sel.bauble ? '' : 'disabled'}>Hang it</button>
-          <span class="muted">${sel.item === t.id && sel.spot ? 'Spot picked.' : 'Click a free spot on the tree.'} ${free} free spot${free === 1 ? '' : 's'} left.</span></div></div>`
+          <span class="muted">${sel.item === t.id && sel.spot ? 'Spot picked.' : 'Click a free spot on the tree.'} ${free} free spot${free === 1 ? '' : 's'} left for you.</span></div></div>`
         : !t.open ? '<p class="note">The tree is closed right now.</p>' : '';
       return `<section><div class="tree" style="aspect-ratio:${t.w} / ${t.h}"><img src="${esc(t.src.startsWith('/') ? BASE + t.src : t.src)}" alt="">${spots}</div>${pick}</section>`;
     }).join('');

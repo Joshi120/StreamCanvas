@@ -174,12 +174,14 @@ Triggers run on the server, so they work while the editor is closed, as long as 
 Add it under Studio → **Widgets**. It starts empty: everything on it is your own design. Select it and follow the three steps it shows:
 
 1. **Upload tree…**: your picture of a tree (a PNG with a see-through background works best). The widget takes the picture's shape. **Change tree…** swaps it later; check the spots afterwards.
-2. **Edit spots**: click the tree to add a spot where a bauble can go, drag one to move it, right-click one to remove it (or take off the bauble hanging there). **Remove all** starts over. Spots are stored as a share of the widget's box, so they stay right when you resize it.
+2. **Edit spots**: click the tree to add a spot where a bauble can go, drag one to move it, right-click one to remove it (or take off the bauble hanging there). **Remove all** starts over. **Reserve for mods** in the bar switches to reserving: click spots to keep them for moderators (green), click again to free them. Each moderator can hang one bauble there per tree, without a token; take it off and they can hang another. Moderators are people added to your canvas, and everyone with the mod badge in your chat: Horizyx notices the badge when they write a message while it reads your chat. Spots are stored as a share of the widget's box, so they stay right when you resize it.
 3. **Baubles…**: upload the baubles viewers can pick from (several at once is fine), add an emote of your channel by name, or use **From a group…**: design a bauble on the canvas from pictures, GIFs, shapes, text and drawings, group it (Ctrl+G), and pick the group. It is copied as it looks then (later changes to the group don't change the bauble; add it again for that), and GIFs keep moving. Videos, browser sources and widgets in the group are left out.
 
 Nothing shows on stream or on the viewer page until the tree has a picture.
 
 **Own layer, behind me** (on by default): the tree gets its own OBS browser source, so it can sit behind your camera or avatar while everything else stays in front. Drag **Drag tree layer into OBS** into your OBS scene (or **Copy link**: your overlay link with `?layer=tree`) and put it below your camera. Your normal overlay then leaves the tree out, and the tree layer plays no sounds and shows no chat emotes, so nothing doubles. Untick it to keep the tree in the normal overlay. Both layers use the same stream size, so the tree stays exactly where you placed it.
+
+**Add a zone around it** puts your own things on the tree: pictures, text, GIFs or widgets whose middle is inside that zone show together with the tree, on the tree layer behind you. Bring them to the front to have them on top of the tree. Resize the zone as you like, and drag its name tag to move the tree and everything in it together (dragging only the tree leaves the zone behind).
 
 Then:
 - **Bauble size**, **Bits / token**, **Gifts / token** and **Viewers can hang baubles** (untick it to close the tree).
