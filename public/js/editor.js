@@ -1411,8 +1411,8 @@
       ${z.inbox ? '' : `<div class="subhead" data-sec="zobs">In OBS</div>
       <label class="row check"><input type="checkbox" data-zkey="overlay"> Its own overlay</label>
       ${z.overlay ? `${isOwner() ? `<div class="btnrow"><a class="btn small primary zone-obs" draggable="true" href="#" title="Drag me into OBS">${icon('obs', 14)}<span>Drag zone into OBS</span></a><button class="btn small" data-zcmd="link">Copy link</button></div>` : ''}
-      <p class="pp-sum"><span class="zone-size">${Math.round(z.w)} × ${Math.round(z.h)}</span> · not in your normal overlay</p>
-      <p class="tip">What's in this zone shows in its own browser source and no longer in your normal overlay. If you resize the zone, set the new size in OBS too.${isOwner() ? '' : ' The canvas owner can copy its link.'}</p>`
+      <p class="pp-sum"><span class="zone-size">${Math.round(z.w)} × ${Math.round(z.h)}</span> browser source. ${isOwner() ? 'What\'s in this zone shows there instead of in your normal overlay.' : 'Only the canvas owner can add it to OBS: they find the button and link here.'}</p>
+      <p class="tip">What's in this zone shows in its own browser source and no longer in your normal overlay. If you resize the zone, set the new size in OBS too.</p>`
     : '<p class="tip">Gives this zone its own browser source in OBS, so you can place it anywhere, like behind your camera.</p>'}`}
       ${(() => { const vids = videosInZone(z); return vids.length ? `<div class="subhead">Media in this zone</div>
         <p class="tip" style="margin-top:2px">${vids.length} video${vids.length > 1 ? 's' : ''}. Mute changes the sound on stream.</p>
