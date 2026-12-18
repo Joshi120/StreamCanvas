@@ -30,8 +30,15 @@
   // ?layer=tree: only the bauble trees that have their own layer, so OBS can put them behind the streamer.
   // That layer plays no sounds and shows no chat emotes (the main overlay does). The main overlay leaves those trees out.
   const LAYER = new URLSearchParams(location.search).get('layer') === 'tree' ? 'tree' : '';
+  // ?zone=<id>: only what is in that zone, cropped to it. Studio sounds and chat emotes stay in the main overlay.
+  const ZONE = new URLSearchParams(location.search).get('zone') || '';
+  const EXTRA = !!(LAYER || ZONE);
   const ownLayer = (it) => it.type === 'widget' && it.widget === 'tree' && it.ownLayer !== false;
-  const layerItems = (items) => items.filter((it) => (LAYER ? ownLayer(it) : !ownLayer(it)));
+  // Every item shows in exactly one overlay: its zone's, the tree layer, or the main one.
+  function layerItems(scene, zone) {
+    if (ZONE) return zone ? scene.items.filter((it) => SceneRenderer.zoneOf(scene, it) === zone).map((it) => ({ ...it, x: it.x - zone.x, y: it.y - zone.y })) : [];
+    return scene.items.filter((it) => !SceneRenderer.zoneOf(scene, it) && ownLayer(it) === !!LAYER);
+  }
   const stage = document.getElementById('stage');
   const status = document.getElementById('status');
   const root = document.createElement('div');
@@ -177,7 +184,7 @@
     clearTimeout(infoTimer);
     infoTimer = setTimeout(() => {
       if (!ws || ws.readyState !== 1) return;
-      ws.send(JSON.stringify({ type: 'info', w: innerWidth, h: innerHeight, obs: !!window.obsstudio, layer: LAYER,
+      ws.send(JSON.stringify({ type: 'info', w: innerWidth, h: innerHeight, obs: !!window.obsstudio, layer: LAYER, zone: ZONE,
         audioBlocked: renderer.audioBlocked, broken: [...renderer.broken].slice(0, 50) }));
     }, 300);
   }
@@ -195,16 +202,18 @@
       return;
     }
     if (msg.type === 'scene') {
-      W = msg.scene.stage.width;
-      H = msg.scene.stage.height;
+      const zone = ZONE ? (msg.scene.zones || []).find((z) => z.id === ZONE && z.overlay) : null;
+      W = zone ? zone.w : msg.scene.stage.width;
+      H = zone ? zone.h : msg.scene.stage.height;
       fit();
-      renderer.setStage(W, H); // DVD bounce stays inside the stream frame
-      renderer.render(layerItems(msg.scene.items));
-      if (!LAYER) syncSounds(msg.scene);
-      emoteFx = LAYER ? null : msg.scene.emoteFx || null;
+      renderer.setStage(W, H); // DVD bounce stays inside the stream frame (or the zone)
+      renderer.master = msg.scene.soundMaster == null ? 1 : msg.scene.soundMaster;
+      renderer.render(layerItems(msg.scene, zone));
+      if (!EXTRA) syncSounds(msg.scene);
+      emoteFx = EXTRA ? null : msg.scene.emoteFx || null;
       if (!emoteFx || !emoteFx.enabled) fxLayer.textContent = '';
-    } else if (LAYER && (msg.type === 'sound' || msg.type === 'sounds' || msg.type === 'emotes')) {
-      // the tree layer stays silent
+    } else if (EXTRA && (msg.type === 'sound' || msg.type === 'sounds' || msg.type === 'emotes')) {
+      // the main overlay plays these
     } else if (msg.type === 'sound') {
       applySound(msg.id, msg);
     } else if (msg.type === 'sounds') {

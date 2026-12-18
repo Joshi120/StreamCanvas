@@ -1,5 +1,14 @@
 [
   {
+    "id": "zoneoverlay",
+    "title": "Zones as their own OBS overlay",
+    "items": [
+      "Any zone can be its own browser source in OBS: select the zone, tick “Its own overlay” and drag “Drag zone into OBS” into your OBS scene. Put it wherever you like, for example behind your camera.",
+      "What is in the zone shows there, cropped to the zone, and not in your normal overlay. The zone can be anywhere on the canvas.",
+      "Stream check tells you when a zone’s overlay isn’t open in OBS or has the wrong size."
+    ]
+  },
+  {
     "id": "baubletree",
     "title": "Bauble tree",
     "items": [

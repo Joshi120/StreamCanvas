@@ -99,6 +99,7 @@
     renderer = new SceneRenderer(itemsEl, { mode: 'editor', previewFx: localStorage.getItem('sc-preview-fx') !== '0', // effects move here too, unless switched off
       audio: S.audio, volumeScale: bv === null || !Number.isFinite(Number(bv)) ? 1 : Math.min(1, Math.max(0, Number(bv))) });
     // Selection frames go along with bouncing items.
+    renderer.frameOf = (it) => SceneRenderer.zoneOf(S.scene, it); // in a zone with its own overlay, bounces and slides stay inside it
     renderer.onFrame = (ids) => {
       if (S.drag && S.drag.kind !== 'marquee') return;
       const watch = new Set([...S.sel, S.hover, ...[...S.peers.values()].flatMap((p) => p.sel || [])]);
@@ -309,7 +310,7 @@
     if (l === Infinity) return { l: 0, t: 0, r: 0, b: 0 };
     return { l, t, r, b };
   }
-  const offStage = (it) => { const a = aabb(it); return a.r <= 0 || a.b <= 0 || a.l >= stageW() || a.t >= stageH(); };
+  const offStage = (it) => { const a = aabb(it); return (a.r <= 0 || a.b <= 0 || a.l >= stageW() || a.t >= stageH()) && !SceneRenderer.zoneOf(S.scene, it); };
 
   // ------------------------------------------------------------------ rendering
   function renderAll() {
@@ -1184,7 +1185,8 @@
   }
   let lastPlacedZone = null;
   // ------------------------------------------------------------------ zones
-  // Labelled areas of the canvas for organising (never shown on stream). The "new media" zone (inbox)
+  // Labelled areas of the canvas for organising (the frame never shows on stream). A zone can be its own OBS overlay:
+  // what is in it then shows only there. The "new media" zone (inbox)
   // receives everything you import or create, so nothing lands on the stream by accident.
   const zonesEl = $('#zones');
   const ZONE_COLORS = ['#3ddc97', '#4fa3ff', '#ffb547', '#ff4fa3', '#a970ff', '#2dd4bf', '#ff7a45'];
@@ -1208,7 +1210,7 @@
       const danger = z.inbox && zoneOnStream(z);
       html += `<div class="zone-label ${S.zoneSel === z.id ? 'sel' : ''} ${danger ? 'danger' : ''}" data-zone="${z.id}" style="left:${sx}px;top:${sy}px;--zc:${z.color}"
         title="${z.locked ? 'Locked: click for its settings (unlock there or with L)' : `Drag to move this zone${z.carry ? ' and everything in it' : ''}. Click for its settings.`}">${icon(z.locked ? 'lock' : z.inbox ? 'inbox' : 'folder', 12)}<span>${esc(z.name)}</span>
-        ${z.inbox ? '<em>new items</em>' : ''}${danger ? '<b>overlaps stream</b>' : ''}${videosInZone(z).length ? `<span class="zone-media">${zoneMediaButtons(z, true)}</span>` : ''}</div>`;
+        ${z.inbox ? '<em>new items</em>' : ''}${z.overlay ? '<em title="Has its own OBS overlay">OBS</em>' : ''}${danger ? '<b>overlaps stream</b>' : ''}${videosInZone(z).length ? `<span class="zone-media">${zoneMediaButtons(z, true)}</span>` : ''}</div>`;
       if (S.zoneSel === z.id && !(S.drag && S.drag.kind === 'zmove')) {
         // A locked zone gets a plain frame: no handles to resize it.
         html += `<div class="zone-frame ${z.locked ? 'locked' : ''}" style="left:${sx}px;top:${sy}px;width:${sw}px;height:${sh}px">` + (held(z) ? '' :
@@ -1337,7 +1339,7 @@
     toast('Zone removed. Everything that was in it is still on the canvas.', 'info', 3000);
   }
   function setInbox(id) {
-    mutate(() => { for (const z of zones()) z.inbox = z.id === id ? !z.inbox : false; });
+    mutate(() => { for (const z of zones()) { z.inbox = z.id === id ? !z.inbox : false; if (z.inbox) z.overlay = false; } });
   }
 
   // Where does a new w × h thing go? Into the new-media zone, packed next to what's already there.
@@ -1405,7 +1407,13 @@
       <label class="row check"><input type="checkbox" data-zkey="inbox"> <span><b>New media zone</b>: everything imported or created goes here</span></label>
       ${z.inbox ? '<label class="row check"><input type="checkbox" data-zkey="catchDrops"> Also catch files dropped anywhere on the canvas</label>' : ''}
       <label class="row check"><input type="checkbox" data-zkey="carry"> Moving the zone moves what's inside it</label>
-      <p class="tip">Zones are only visible here in the editor, never on stream. Drag the name tag to move a zone.</p>
+      <p class="tip">The zone's frame and name are only visible here in the editor, never on stream. Drag the name tag to move a zone.</p>
+      ${z.inbox ? '' : `<div class="subhead" data-sec="zobs">In OBS</div>
+      <label class="row check"><input type="checkbox" data-zkey="overlay"> Its own overlay</label>
+      ${z.overlay ? `${isOwner() ? `<div class="btnrow"><a class="btn small primary zone-obs" draggable="true" href="#" title="Drag me into OBS">${icon('obs', 14)}<span>Drag zone into OBS</span></a><button class="btn small" data-zcmd="link">Copy link</button></div>` : ''}
+      <p class="pp-sum"><span class="zone-size">${Math.round(z.w)} × ${Math.round(z.h)}</span> · not in your normal overlay</p>
+      <p class="tip">What's in this zone shows in its own browser source and no longer in your normal overlay. If you resize the zone, set the new size in OBS too.${isOwner() ? '' : ' The canvas owner can copy its link.'}</p>`
+    : '<p class="tip">Gives this zone its own browser source in OBS, so you can place it anywhere, like behind your camera.</p>'}`}
       ${(() => { const vids = videosInZone(z); return vids.length ? `<div class="subhead">Media in this zone</div>
         <p class="tip" style="margin-top:2px">${vids.length} video${vids.length > 1 ? 's' : ''}. Mute changes the sound on stream.</p>
         <div class="btnrow zone-media-row">${zoneMediaButtons(z, false)}</div>` : ''; })()}
@@ -1427,6 +1435,8 @@
       const k = inp.dataset.zkey;
       if (inp.type === 'checkbox') inp.checked = !!z[k]; else inp.value = z[k];
     }
+    const size = $('#props .zone-size');
+    if (size) size.textContent = `${Math.round(z.w)} × ${Math.round(z.h)}`;
   }
   $('#props').addEventListener('input', (e) => {
     const inp = e.target.closest('[data-zkey]');
@@ -1454,7 +1464,22 @@
     commitProps();
     renderProps();
   });
+  // A zone's own overlay: the overlay link with ?zone=<id> (plus name and size hints for dropping into OBS).
+  function zoneLink(z, hints) {
+    const u = new URL(overlayUrl());
+    u.searchParams.set('zone', z.id);
+    if (hints) { u.searchParams.set('layer-name', `Horizyx ${z.name}`); u.searchParams.set('layer-width', Math.round(z.w)); u.searchParams.set('layer-height', Math.round(z.h)); }
+    return u.toString();
+  }
+  $('#props').addEventListener('dragstart', (e) => {
+    const z = e.target.closest && e.target.closest('.zone-obs') && zoneById(S.zoneSel);
+    if (!z) return;
+    e.dataTransfer.setData('text/uri-list', zoneLink(z, true));
+    e.dataTransfer.setData('text/plain', zoneLink(z, true));
+    e.dataTransfer.effectAllowed = 'copyLink';
+  });
   $('#props').addEventListener('click', (e) => {
+    if (e.target.closest('.zone-obs')) { e.preventDefault(); toast('Drag this button into your OBS scene', 'info', 3500); return; }
     const m = e.target.closest('[data-zmedia]');
     if (m && zoneById(S.zoneSel)) { zoneMedia(zoneById(S.zoneSel), m.dataset.zmedia); return; }
     const b = e.target.closest('[data-zcmd]');
@@ -1462,6 +1487,9 @@
     if (!z) return;
     if (b.dataset.zcmd === 'delete') deleteZone(z.id);
     if (b.dataset.zcmd === 'lock') toggleZoneLock(z);
+    if (b.dataset.zcmd === 'link') {
+      navigator.clipboard.writeText(zoneLink(z)).then(() => toast(`Link copied. Add it in OBS as a browser source, ${Math.round(z.w)} × ${Math.round(z.h)}.`, 'ok', 3500), () => toast(zoneLink(z), 'info', 8000));
+    }
     if (b.dataset.zcmd === 'show') { const r = zoneRect(z); fitRect(r.l, r.t, r.r, r.b); }
   });
 
@@ -2146,7 +2174,8 @@
         + `<label class="row" title="Gifted subs for one token. 0: gifted subs don't count"><span>Gifts / token</span><input type="number" data-key="giftsPerToken" data-kind="int" min="0" step="1"></label>`
         + checkField('open', 'Viewers can hang baubles')
         + `<div class="subhead">In OBS</div>` + checkField('ownLayer', 'Own layer, behind me')
-        + (it.ownLayer ? `<div class="btnrow"><a class="btn small primary tree-obs" draggable="true" href="#" title="Drag me into OBS">${icon('obs', 14)}<span>Drag tree layer into OBS</span></a><button class="btn small" data-cmd="treeLayerCopy">Copy link</button></div>
+        + (SceneRenderer.zoneOf(S.scene, it) ? `<p class="tip">The tree is in the zone “${esc(SceneRenderer.zoneOf(S.scene, it).name)}”, so it shows in that zone's own overlay.</p>`
+          : it.ownLayer ? `<div class="btnrow"><a class="btn small primary tree-obs" draggable="true" href="#" title="Drag me into OBS">${icon('obs', 14)}<span>Drag tree layer into OBS</span></a><button class="btn small" data-cmd="treeLayerCopy">Copy link</button></div>
           <p class="tip">The tree gets its own browser source: put it below your camera or avatar in OBS. Your normal overlay leaves the tree out. This layer plays no sounds.</p>`
           : `<p class="tip">The tree is part of your normal overlay, in front of you like everything else.</p>`)
         + `<p class="tip">Every ${it.bitsPerToken} bits a viewer cheers${it.giftsPerToken ? `, and every ${it.giftsPerToken} sub${it.giftsPerToken === 1 ? '' : 's'} they gift,` : ''} is one bauble token; smaller amounts add up.${it.giftsPerToken ? '' : ' Gifts per token 0: gifted subs don’t count.'} With a token they open the viewer link, log in with Twitch and pick a free spot and a bauble.</p>`
@@ -2346,7 +2375,7 @@
       const d = document.createElement('details');
       d.className = 'pp';
       d.dataset.sec = x.id;
-      d.open = open[x.id] ?? (n === 0 || x.id === 'place');
+      d.open = open[x.id] ?? (n === 0 || x.id === 'place' || x.id === 'zobs');
       d.innerHTML = `<summary>${icon('chevronDown', 14)}<span>${esc(x.title)}</span>${x.hint ? `<em>${esc(x.hint)}</em>` : ''}</summary><div class="pp-in"></div>`;
       d.lastElementChild.append(...x.nodes);
       return d;

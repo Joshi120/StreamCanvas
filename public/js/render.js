@@ -84,6 +84,7 @@
       this.audioBlocked = false; // the browser refused to play sound (a normal browser tab, not OBS)
       this.onMediaState = null;
       this.stageW = 1920; this.stageH = 1080;
+      this.frameOf = null; // editor: the zone an item plays in if it has its own overlay ({ x, y, w, h }), else the stream
       this.previewFx = opts.previewFx == null ? this.mode !== 'editor' : !!opts.previewFx; // effects move in the editor only on request
       this.movers = new Map(); // DVD bounce: one per item, or per group
       this.fxRaf = 0;
@@ -437,7 +438,7 @@
         for (const it of items) {
           if (!isDvd(it.fx) || !it.visible) continue;
           const key = (!it.fxSolo && it.groupId) || it.id;
-          const g = groups.get(key) || { ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false, rainbow: false, corner: false, aim: 0 };
+          const g = groups.get(key) || { frame: this.frameOf ? this.frameOf(it) : null, ids: [], l: Infinity, t: Infinity, r: -Infinity, b: -Infinity, speed: it.fxSpeed || 1, hue: it.fxHue !== false, rainbow: false, corner: false, aim: 0 };
           if (['both', 'sparks'].includes(it.cornerMode || 'both')) g.corner = true;
           g.aim = Math.max(g.aim, AIM[it.cornerLuck] ?? AIM.some);
           if (it.fx === 'dvdrainbow') g.rainbow = true;
@@ -457,7 +458,7 @@
           if (old) for (const id of old.ids) if (!g.ids.includes(id)) this.clearDvd(id);
           this.movers.set(key, m);
         } else {
-          m.ids = g.ids; m.hue = g.hue; m.rainbow = g.rainbow; m.corner = g.corner; m.aim = g.aim;
+          m.frame = g.frame; m.ids = g.ids; m.hue = g.hue; m.rainbow = g.rainbow; m.corner = g.corner; m.aim = g.aim;
           if (m.speed !== g.speed) { const v = 180 * g.speed; m.speed = g.speed; m.vx = Math.sign(m.vx) * v; m.vy = Math.sign(m.vy) * v * 0.75; }
         }
       }
@@ -477,9 +478,12 @@
       if (!this.movers.size) return;
       const dt = Math.min(0.1, (now - this.fxLast) / 1000);
       this.fxLast = now;
-      const W = this.stageW, H = this.stageH, moved = [];
+      const moved = [];
       for (const m of this.movers.values()) {
-        const bounced = this.dvdStep(m, dt, W, H);
+        const f = m.frame || { x: 0, y: 0, w: this.stageW, h: this.stageH };
+        m.x -= f.x; m.y -= f.y;
+        const bounced = this.dvdStep(m, dt, f.w, f.h);
+        m.x += f.x; m.y += f.y;
         moved.push(...m.ids);
         if (m.rainbow) m.hueDeg = (m.hueDeg + 90 * dt * m.speed) % 360;
         else if (bounced && m.hue) m.hueDeg = (m.hueDeg + 70 + Math.random() * 140) % 360;
@@ -515,7 +519,7 @@
         if (hitY) { m.y = m.vy > 0 ? Ly : 0; m.vy = -m.vy; }
         bounced = true;
         if (hitX && hitY) {
-          if (m.corner) this.cornerBurst(m.x ? W : 0, m.y ? H : 0);
+          if (m.corner) this.cornerBurst((m.x ? W : 0) + (m.frame ? m.frame.x : 0), (m.y ? H : 0) + (m.frame ? m.frame.y : 0), m.x, m.y);
           if (this.onCorner) this.onCorner(m.ids); // the overlay tells the server: triggers can react
           m.vy = Math.sign(m.vy) * Math.abs(m.vx) * 0.75; // back to its normal angle
         } else if (hitX && fy) this.aimCorner(m, Lx, Ly);
@@ -535,15 +539,15 @@
       }
       m.vy = sy * (best || norm);
     },
-    // Corner hit: a flash and a burst of colourful sparks out of the corner (x, y: 0 or the stream size).
-    cornerBurst(x, y) {
+    // Corner hit: a flash and a burst of colourful sparks out of the corner at x, y (right, bottom: which corner it is).
+    cornerBurst(x, y, right = x, bottom = y) {
       const now = performance.now();
       if (now - (this.lastCorner || 0) < 400) return; // a group's members hit at once: one burst
       this.lastCorner = now;
       const S = Math.min(this.stageW, this.stageH), el = document.createElement('div');
       el.className = 'sc-corner';
       el.style.left = x + 'px'; el.style.top = y + 'px';
-      const sx = x ? -1 : 1, sy = y ? -1 : 1, flash = document.createElement('i');
+      const sx = right ? -1 : 1, sy = bottom ? -1 : 1, flash = document.createElement('i');
       flash.className = 'sc-corner-flash';
       flash.style.width = flash.style.height = S * 0.9 + 'px';
       el.appendChild(flash);
@@ -640,7 +644,8 @@
       }
     },
     playShow({ rec, it, dir, kind, ms, x, y }, u) {
-      const K = SHOW[kind], far = { x: 0, y: 0, s: 1, r: 0, ...(dir === 'out' && K.out ? K.out : K.in)(u, this.stageW, this.stageH) };
+      const f = (this.frameOf && this.frameOf(it)) || { x: 0, y: 0, w: this.stageW, h: this.stageH };
+      const K = SHOW[kind], far = { x: 0, y: 0, s: 1, r: 0, ...(dir === 'out' && K.out ? K.out : K.in)({ l: u.l - f.x, r: u.r - f.x, t: u.t - f.y, b: u.b - f.y }, f.w, f.h) };
       // Added after the item's own rotation, so directions are turned back by it.
       const a = (-(it.rotation || 0) * Math.PI) / 180, c = Math.cos(a), n = Math.sin(a), turn = (px, py) => [px * c - py * n, px * n + py * c];
       const [cx, cy] = turn((u.l + u.r) / 2 - x, (u.t + u.b) / 2 - y);
@@ -1028,6 +1033,11 @@
 
   global.SceneRenderer = SceneRenderer;
   global.SceneRenderer.baubleHtml = baubleHtml;
+  // The zone with its own OBS overlay that an item belongs to (its centre is inside), or null. Such an item shows only there.
+  global.SceneRenderer.zoneOf = (scene, it) => {
+    const x = it.x + it.w / 2, y = it.y + it.h / 2;
+    return (scene.zones || []).find((z) => z.overlay && !z.inbox && x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h) || null;
+  };
   global.SceneRenderer.rgba = rgba;
   global.SceneRenderer.isVideo = isVideo;
 })(window);

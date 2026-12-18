@@ -16,6 +16,15 @@
   const tw = () => (SC.twitchStatus ? SC.twitchStatus() : null);
   let chatConnectingSince = 0;
 
+  // A zone or the tree can have its own overlay. Each one has its own name and size.
+  const zoneName = (id) => ((scene().zones || []).find((z) => z.id === id && z.overlay) || {}).name;
+  const isMain = (o) => !o.layer && !o.zone;
+  function sizeOf(o) {
+    const z = o.zone && (scene().zones || []).find((x) => x.id === o.zone && x.overlay);
+    return z ? { w: Math.round(z.w), h: Math.round(z.h) } : { w: SC.stageW(), h: SC.stageH() };
+  }
+  const badSize = (o) => { const s = sizeOf(o); return o.obs && o.w && (o.w !== s.w || o.h !== s.h) && !(o.zone && !zoneName(o.zone)); };
+
   // ------------------------------------------------------------ OBS setup
   let setupEl = null;
   function obsLink() {
@@ -28,13 +37,13 @@
   }
   function statusBox() {
     const d = overlays.details || [];
-    const W = SC.stageW(), H = SC.stageH();
     if (!overlays.count) return `<div class="obs-live wait"><span class="dot"></span><div><b>Waiting for OBS…</b><small>As soon as the browser source loads, it shows up here.</small></div></div>`;
     const rows = d.map((o, n) => {
-      const where = (o.sse ? 'Overlay (fallback connection)' : o.obs ? 'OBS browser source' : 'Browser tab (not OBS)') + (o.layer === 'tree' ? ' · bauble tree layer' : '');
+      const where = (o.sse ? 'Overlay (fallback connection)' : o.obs ? 'OBS browser source' : 'Browser tab (not OBS)') + (o.layer === 'tree' ? ' · bauble tree layer' : o.zone ? ` · zone “${zoneName(o.zone) || 'removed'}”` : '');
       const size = o.w ? `${o.w} × ${o.h}` : '';
       const bad = !o.current ? 'Old version: right-click it in OBS → Refresh'
-        : o.obs && o.w && (o.w !== W || o.h !== H) ? `Size is ${size}, set it to ${W} × ${H}` : '';
+        : o.zone && !zoneName(o.zone) ? 'This zone has no overlay of its own any more: remove this source in OBS'
+          : badSize(o) ? `Size is ${size}, set it to ${sizeOf(o).w} × ${sizeOf(o).h}` : '';
       return `<li class="${bad ? 'bad' : 'ok'}">${I(bad ? 'eyeoff' : 'check', 14)}<span><b>${esc(where)}</b>${size ? ` · ${size}` : ''}${bad ? `<small>${esc(bad)}</small>` : ''}</span></li>`;
     }).join('');
     return `<div class="obs-live ok"><span class="dot"></span><div><b>Connected${overlays.count > 1 ? ` (${overlays.count})` : ''}</b><ul>${rows}</ul></div></div>`;
@@ -109,7 +118,7 @@
   }
 
   // ------------------------------------------------------------ checks
-  const inStage = (it) => it.x < SC.stageW() && it.y < SC.stageH() && it.x + it.w > 0 && it.y + it.h > 0;
+  const inStage = (it) => !!SceneRenderer.zoneOf(scene(), it) || it.x < SC.stageW() && it.y < SC.stageH() && it.x + it.w > 0 && it.y + it.h > 0; // on the stream, or in a zone with its own overlay
   function runChecks() {
     const out = [], passed = [];
     const sc = scene();
@@ -118,12 +127,15 @@
     const add = (level, title, text, action) => out.push({ level, title, text, action });
 
     // OBS overlay
-    if (!overlays.count) add('warn', 'No OBS overlay connected', 'Nothing you place shows on stream until the overlay is open in OBS.', { label: 'OBS setup', run: openSetup });
+    if (!overlays.count || (d.length && !d.some(isMain))) add('warn', overlays.count ? 'The main overlay is not connected' : 'No OBS overlay connected', overlays.count ? 'Only a zone or the tree layer is open. The stream frame shows nothing until the main overlay is open in OBS.' : 'Nothing you place shows on stream until the overlay is open in OBS.', { label: 'OBS setup', run: openSetup });
     else passed.push('OBS overlay connected');
     if (overlays.outdated) add('error', 'OBS runs an old overlay version', 'It ignores some changes (like stopping videos). In OBS: right-click the browser source → Refresh.', { label: 'How', run: openSetup });
     else if (overlays.count) passed.push('Overlay is up to date');
-    const wrongSize = d.filter((o) => o.obs && o.w && (o.w !== W || o.h !== H));
-    if (wrongSize.length) add('warn', 'OBS browser source has the wrong size', `It is ${wrongSize[0].w} × ${wrongSize[0].h}, your stream is ${W} × ${H}. Set Width and Height in the browser source properties.`, { label: 'OBS setup', run: openSetup });
+    if (overlays.count && !d.some((o) => o.sse)) for (const z of (sc.zones || []).filter((x) => x.overlay && !d.some((o) => o.zone === x.id))) {
+      if (sc.items.some((it) => it.visible && SceneRenderer.zoneOf(sc, it) === z)) add('warn', `The overlay of “${z.name}” is not connected`, 'What is in this zone shows only there. Select the zone and drag its overlay into OBS, or untick “Its own overlay”.');
+    }
+    const wrongSize = d.filter(badSize);
+    if (wrongSize.length) add('warn', 'OBS browser source has the wrong size', `${wrongSize[0].zone ? `The overlay of “${zoneName(wrongSize[0].zone)}”` : 'It'} is ${wrongSize[0].w} × ${wrongSize[0].h}, ${wrongSize[0].zone ? 'the zone' : 'your stream'} is ${sizeOf(wrongSize[0]).w} × ${sizeOf(wrongSize[0]).h}. Set Width and Height in the browser source properties.`, { label: 'OBS setup', run: openSetup });
     else if (d.some((o) => o.obs)) passed.push('Overlay size matches the stream');
     if (overlays.count && d.length && d.every((o) => !o.sse && o.obs === false)) add('info', 'The overlay is open in a browser, not in OBS', 'Fine for testing. Viewers only see what OBS shows.');
     if (d.some((o) => o.audioBlocked)) add('warn', 'An overlay is not allowed to play sound', d.some((o) => o.obs) ? 'Check that the browser source is not muted in OBS.' : 'Browsers block sound until you click the page. In OBS this never happens.');

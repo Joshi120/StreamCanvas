@@ -491,7 +491,8 @@ function sanitizeScene(s, uid) {
   for (const it of out.items) if (it.groupId && pinnedGroups.has(it.groupId)) it.pinned = true;
   if (out.items.some((i) => i.pinned)) out.items = [...out.items.filter((i) => !i.pinned), ...out.items.filter((i) => i.pinned)];
 
-  // Zones: labelled areas of the canvas for organising (editor only, never on stream). The "inbox" zone
+  // Zones: labelled areas of the canvas for organising (their frame never shows on stream). A zone can be its own OBS
+  // overlay: what is in it then shows there instead of in the main overlay. The "inbox" zone
   // receives every newly imported or created item. Canvases from before zones existed get one next to the stream.
   const rawZones = Array.isArray(s.zones) ? s.zones : s.zones === undefined ? [defaultInbox(out.stage)] : [];
   out.zones = [];
@@ -509,6 +510,7 @@ function sanitizeScene(s, uid) {
       x: num(z.x, 0), y: num(z.y, 0), w: num(z.w, 800, 50, 1e6), h: num(z.h, 600, 50, 1e6),
       color: color(z.color, '#4fa3ff'), inbox, catchDrops: bool(z.catchDrops, true), carry: bool(z.carry, true),
       locked: bool(z.locked, false), // locked zones can't be moved or resized
+      overlay: bool(z.overlay, false) && !inbox, // its own OBS overlay (?zone=<id>); never the New media zone
     });
   }
 
@@ -3105,6 +3107,7 @@ server.on('upgrade', (req, socket) => {
       if (!m || m.type !== 'info') return;
       ows.info = {
         w: Math.round(num(m.w, 0, 0, 1e5)), h: Math.round(num(m.h, 0, 0, 1e5)), obs: m.obs === true, audioBlocked: m.audioBlocked === true, layer: m.layer === 'tree' ? 'tree' : '',
+        zone: typeof m.zone === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(m.zone) ? m.zone : '',
         broken: (Array.isArray(m.broken) ? m.broken : []).filter((x) => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(x)).slice(0, 50),
       };
       notifyOverlayCount(owner.id);
